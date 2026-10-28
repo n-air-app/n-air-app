@@ -545,7 +545,11 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 4. **N Air統合:** UI・サービス・保存モデルを維持し、変更を接続境界へ集約する。既存ソース・音声・映像・ニコニコ機能をOSN版と比較する。
 5. **製品受入:** 実機依存plugin・性能・終了・既存profile・packageを確認する。未実施をPASSにせず、説明できない退行が残る間は既定backendを切り替えない。
 
-詳細契約表と成立判断はセッション成果物 `osn-preflight-acceptance.json`／`osn-preflight-feasibility.json` に保存した。282項目の一意性・734使用箇所・詳細反映待ち0・置換受入全項目未実施・両成果物の分類一致を検証する。今回の変更は調査記録のみで、本実装・ブランチ切替・commit・pushは行っていない。
+詳細契約表と成立判断はセッション成果物 `osn-preflight-acceptance.json`／`osn-preflight-feasibility.json` に保存した。282項目の一意性・734使用箇所・詳細反映待ち0・置換受入全項目未実施・両成果物の分類一致を検証済み。調査完了時点では本実装・ブランチ切替・commit・pushは行っていない。
+
+### 再実装ブランチへの切替
+
+2026-10-28、承認済み基点 `169ac0e520716b53dabd89c182eddf0a78645583` から `feature/nair-obs-bridge` を作成した。旧実装と調査完了記録は `feature/nair-obs-backend`（`154d8a2f4`）に保存し、新ブランチにはこの調査記録だけを引き継いだ。上記の旧native実装に関する動作記録は参考資料であり、新ブランチでの実装・受入結果ではない。既存のローカルVS Code設定変更は保持し、コミット対象から除外した。
 
 ## 完了判定と引き継ぎルール
 
