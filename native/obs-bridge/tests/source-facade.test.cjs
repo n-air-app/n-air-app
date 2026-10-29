@@ -18,7 +18,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let session;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -381,6 +381,54 @@ test('OSN source, filter and scene facades run synchronously against the real li
     canvasItem.remove();
     assert.ok(surviving.video.baseWidth > 0);
     secondCanvas.destroy();
+
+    const { createTransitionFacade } = require(path.join(directory, 'transition-facade.js'));
+    const { TransitionFactory } = createTransitionFacade(session);
+    assert.ok(TransitionFactory.types().includes('cut_transition'));
+    assert.ok(TransitionFactory.types().includes('fade_transition'));
+    const cut = TransitionFactory.create('cut_transition', '切替 🎬');
+    assert.equal(cut.id, 'cut_transition');
+    assert.equal(cut.type, 2);
+    assert.equal(cut.name, '切替 🎬');
+    assert.throws(() => cut.getActiveSource(), { code: 'invalid_reference' });
+    const cutLookup = TransitionFactory.fromName(cut.name);
+    assert.notEqual(cutLookup, cut);
+    cut.name = 'cut renamed';
+    assert.equal(cutLookup.name, 'cut renamed');
+    cut.update({ bridge_test: 7 });
+    cut.save();
+    assert.equal(cutLookup.settings.bridge_test, 7);
+    assert.equal(cut.slowUncachedSettings.bridge_test, 7);
+    assert.equal(typeof cut.outputFlags, 'number');
+    assert.equal(typeof cut.configurable, 'boolean');
+    assert.equal(cut.properties, undefined);
+    cut.set(retained);
+    assert.equal(cut.getActiveSource().name, retained.name);
+    assert.equal(cut.start(100, scene), true);
+    assert.equal(cut.getActiveSource().name, scene.name);
+    cut.clear();
+    assert.throws(() => cut.getActiveSource(), { code: 'invalid_reference' });
+    const fade = TransitionFactory.createPrivate('fade_transition', 'private facade fade');
+    assert.equal(TransitionFactory.fromName(fade.name), null);
+    fade.set(scene.source);
+    assert.equal(fade.start(100, retained), true);
+    const fadeDeadline = Date.now() + 5000;
+    while (fade.getActiveSource().name !== retained.name) {
+      assert.ok(Date.now() < fadeDeadline, 'Facade fade transition did not select its target');
+      await delay(20);
+    }
+    fade.clear();
+    fade.release();
+    assert.throws(() => fade.name, { code: 'invalid_reference' });
+    const transitionHolder = TransitionFactory.createPrivate('cut_transition', 'holder');
+    transitionHolder.set(cut);
+    cut.release();
+    assert.equal(cutLookup.name, 'cut renamed');
+    transitionHolder.clear();
+    transitionHolder.release();
+    const removedTransition = TransitionFactory.createPrivate('cut_transition', 'remove wrapper');
+    removedTransition.remove();
+    assert.throws(() => removedTransition.name, { code: 'invalid_handle' });
 
     const mediaFile = path.join(directory, 'playback.mp4');
     execFileSync(path.join(runtime, 'ffmpeg.exe'), [

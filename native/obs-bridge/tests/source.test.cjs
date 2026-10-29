@@ -72,6 +72,48 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
       graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
       baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
     }]), 0);
+    assert.ok(request('transition.types').includes('cut_transition'));
+    assert.ok(request('transition.types').includes('fade_transition'));
+    const transition = request('transition.create', ['cut_transition', '切替', {}]);
+    assert.equal(transition.kind, 'transition');
+    assert.deepEqual(request('transition.fromName', ['切替']), transition);
+    assert.equal(request('transition.fromName', ['生成ソース 🎨']), null);
+    assert.equal(request('transition.getActiveSource', [transition.id]), null);
+    request('transition.set', [transition.id, source.id]);
+    assert.deepEqual(request('transition.getActiveSource', [transition.id]), source);
+    const target = request('source.create', ['color_source_v3', '切替先', { width: 320, height: 180 }]);
+    assert.equal(request('transition.start', [transition.id, 300, target.id]), true);
+    assert.deepEqual(request('transition.getActiveSource', [transition.id]), target);
+    assert.throws(() => request('transition.start', [transition.id, -1, source.id]), { code: 'invalid_argument' });
+    assert.throws(() => request('transition.set', [transition.id, transition.id]), { code: 'invalid_argument' });
+    assert.throws(() => request('transition.clear', [source.id]), { code: 'invalid_argument' });
+    request('transition.clear', [transition.id]);
+    assert.equal(request('transition.getActiveSource', [transition.id]), null);
+    const privateTransition = request('transition.createPrivate', ['fade_transition', 'private fade', {}]);
+    assert.equal(privateTransition.kind, 'transition');
+    assert.equal(request('transition.fromName', ['private fade']), null);
+    request('transition.set', [privateTransition.id, source.id]);
+    assert.equal(request('transition.start', [privateTransition.id, 100, target.id]), true);
+    const transitionDeadline = Date.now() + 5000;
+    while (request('transition.getActiveSource', [privateTransition.id])?.id !== target.id) {
+      assert.ok(Date.now() < transitionDeadline, 'Fade transition did not complete');
+      await delay(20);
+    }
+    request('source.release', [target.id]);
+    assert.equal(request('source.get', [target.id, 'name']), '切替先');
+    request('transition.clear', [privateTransition.id]);
+    assert.throws(() => request('source.get', [target.id, 'name']), { code: 'invalid_reference' });
+    request('source.release', [privateTransition.id]);
+    const holder = request('transition.create', ['cut_transition', 'transition holder', {}]);
+    request('transition.set', [holder.id, transition.id]);
+    request('source.release', [transition.id]);
+    assert.deepEqual(request('transition.fromName', ['切替']), transition);
+    request('transition.clear', [transition.id]);
+    request('transition.clear', [holder.id]);
+    request('source.release', [holder.id]);
+    const unheld = request('transition.createPrivate', ['cut_transition', 'unheld transition', {}]);
+    request('source.release', [unheld.id]);
+    assert.throws(() => request('transition.clear', [unheld.id]), { code: 'invalid_reference' });
     const pcm = Buffer.alloc(44 + 48000 * 2 * 4);
     pcm.write('RIFF');
     pcm.writeUInt32LE(pcm.length - 8, 4);

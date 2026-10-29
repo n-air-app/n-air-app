@@ -636,7 +636,7 @@ class Backend {
     if (found == ids.end()) throw Error("invalid_reference", "Source is not registered");
     const auto type = obs_source_get_type(source);
     return {{"id", found->second}, {"kind", type == OBS_SOURCE_TYPE_SCENE ? "scene" :
-      type == OBS_SOURCE_TYPE_FILTER ? "filter" : "input"}};
+      type == OBS_SOURCE_TYPE_FILTER ? "filter" : type == OBS_SOURCE_TYPE_TRANSITION ? "transition" : "input"}};
   }
   Json Register(obs_source_t* source) {
     if (!source) throw Error("source_create_failed", "Cannot create source");
@@ -972,6 +972,58 @@ class Backend {
     }
     if (operation.rfind("scene.", 0) == 0) return SceneOperation(operation, args);
     if (operation.rfind("item.", 0) == 0) return ItemOperation(operation, args);
+    if (operation == "transition.types") {
+      Json result = Json::array();
+      const char* type = nullptr;
+      for (size_t index = 0; obs_enum_transition_types(index, &type); ++index) result.push_back(type);
+      return result;
+    }
+    if (operation == "transition.create" || operation == "transition.createPrivate") {
+      const auto type = Text(args.at(0)), name = Text(args.at(1));
+      const char* registered = nullptr;
+      bool found = false;
+      for (size_t index = 0; obs_enum_transition_types(index, &registered); ++index) {
+        if (type == registered) { found = true; break; }
+      }
+      if (!found) throw Error("invalid_source_type", "Transition type is not registered");
+      obs_video_info video{};
+      if (!obs_get_video_info(&video)) throw Error("not_initialized", "Initialize video before creating a transition");
+      Data settings(args.at(2));
+      if (operation == "transition.createPrivate")
+        return Register(obs_source_create_private(type.c_str(), name.c_str(), settings.value));
+      Data hotkeys(args.size() > 3 ? args.at(3) : Json::object());
+      return Register(obs_source_create(type.c_str(), name.c_str(), settings.value, hotkeys.value));
+    }
+    if (operation == "transition.fromName") {
+      SourceRef source(obs_get_source_by_name(Text(args.at(0)).c_str()), obs_source_release);
+      if (source && obs_source_get_type(source.get()) != OBS_SOURCE_TYPE_TRANSITION) return nullptr;
+      return Describe(source.get());
+    }
+    if (operation.rfind("transition.", 0) == 0) {
+      auto transition = Source(args.at(0));
+      if (obs_source_get_type(transition.get()) != OBS_SOURCE_TYPE_TRANSITION)
+        throw Error("invalid_argument", "Source is not a transition");
+      if (operation == "transition.getActiveSource") {
+        SourceRef active(obs_transition_get_active_source(transition.get()), obs_source_release);
+        return Describe(active.get());
+      }
+      if (operation == "transition.clear") { obs_transition_clear(transition.get()); return nullptr; }
+      if (operation == "transition.set") {
+        auto target = Source(args.at(1));
+        if (target.get() == transition.get()) throw Error("invalid_argument", "A transition cannot target itself");
+        obs_transition_set(transition.get(), target.get());
+        return nullptr;
+      }
+      if (operation == "transition.start") {
+        if (!args.at(1).is_number_integer() || args.at(1).get<double>() < 0 ||
+            args.at(1).get<double>() > 4294967295.0)
+          throw Error("invalid_argument", "Transition duration must be uint32");
+        auto target = Source(args.at(2));
+        if (target.get() == transition.get()) throw Error("invalid_argument", "A transition cannot target itself");
+        return obs_transition_start(transition.get(), OBS_TRANSITION_MODE_AUTO, args.at(1).get<uint32_t>(), target.get());
+      }
+      throw Error("unsupported_operation", "Transition operation is not implemented");
+    }
     if (operation == "source.create" || operation == "filter.create") {
       const auto type = Text(args.at(0)), name = Text(args.at(1));
       const auto enumerate = operation == "filter.create" ? obs_enum_filter_types : obs_enum_input_types;
@@ -1069,8 +1121,9 @@ class Backend {
       return SceneOperation("scene.release", args);
     if (operation == "source.release" || operation == "source.remove") {
       auto& entry = sources.at(Text(args.at(0)));
-      obs_source_remove(source);
-      // Removal releases the creation reference, not references held by scenes.
+      if (operation == "source.remove" || obs_source_get_type(source) != OBS_SOURCE_TYPE_TRANSITION)
+        obs_source_remove(source);
+      // Release the creation reference, not references held by scenes or transitions.
       obs_source_release(entry.owned);
       entry.owned = nullptr;
       return nullptr;

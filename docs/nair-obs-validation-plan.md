@@ -661,6 +661,13 @@ outputsの接続停止とcanvas再設定の連動はoutputs実装時に接続す
 - native試験の一時メディア削除は、Windowsでbackend終了直後にファイルが開かれている場合に備えて再試行する。Audio試験はcleanupエラーと元の試験エラーを両方保持し、finally内throwを除去した。
 - 既存N Airのメディア操作画面、Source interaction／transition、製品統合は未受入。全体完成や既定OSN切替を意味しない。
 
+### Transitionの限定受入
+
+- Transition factoryのtypes／create／createPrivate／fromNameと、set／start／clear／getActiveSource、共通Source属性・設定・propertiesを同期native経路へ接続した。durationは固定OSNのuint32変換を維持し、公開factoryのhotkeys引数は固定client同様に転送しない。空のactive sourceは公開facadeで`invalid_reference`とする。
+- `source-libobs`／`source-facade-libobs`でcutとfadeの生成、Input／Scene／scene.sourceの切替先指定、active sourceの型別wrapper、private検索対象外、設定更新と保存、保持中のrelease、private sourceの失効、remove後のwrapper拒否を確認した。Transitionのreleaseは固定server同様にremoveを呼ばず、Inputのrelease挙動は変更しない。
+- CMake Tools build成功、全6CTest成功。`pnpm run test:unit:app --runInBand --testPathPatterns=app/obs`はtypecheckと9スイート・399テスト成功。関連4ファイルのESLintと差分空白チェックも成功。最初のpnpm引数に余分な`--`を付けた試行はテスト未検出で失敗し、上記の正しい形式で再実行した。
+- active sourceの選択は確認したが、fadeの実映像描画・時間経過・完了イベントは未受入。Transitionを他のTransitionに保持させるfixtureはclearと所有参照解放後も公開検索に残るため、破棄完了を断定しない。未保持private Transitionの解放・失効は確認済み。複雑interaction／load、Globalの多態wrapper、既存UI・出力・保存往復は引き続き未受入で、既定OSN経路は切り替えない。
+
 ## 完了判定と引き継ぎルール
 
 - P1～P5について実UIで再現→修正→OSN比較受入まで完了し、ユーザー報告との対応を記録する。
