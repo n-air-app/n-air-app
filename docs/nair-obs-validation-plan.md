@@ -551,10 +551,120 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 
 2026-10-28、承認済み基点 `169ac0e520716b53dabd89c182eddf0a78645583` から `feature/nair-obs-bridge` を作成した。旧実装と調査完了記録は `feature/nair-obs-backend`（`154d8a2f4`）に保存し、新ブランチにはこの調査記録だけを引き継いだ。上記の旧native実装に関する動作記録は参考資料であり、新ブランチでの実装・受入結果ではない。既存のローカルVS Code設定変更は保持し、コミット対象から除外した。
 
+### 新実装: 同期通信sessionの基盤
+
+[BridgeSession](../app/obs/bridge-session.ts) と[契約テスト](../app/obs/bridge-session.test.ts)を追加した。既存の `obs-api`、UI、サービス、保存モデル、既定OSN経路は変更していない。
+
+- request/replyをprotocol version・session・連番で照合する。戻り値は同期の型付き値で、Promiseや不正payloadは拒否する。backend操作エラーは同期例外として返し、通信失敗／期限超過／応答不整合はsessionを閉じ、暗黙retryしない。
+- handleは発行session・型・解放状態を検証する。backend死亡後や別sessionのhandle、複製した偽handleを拒否する。これはfacadeのobject identityやnative参照countの実装ではない。
+- eventは同期replyの後にmicrotaskで配送し、callback内の同期getterを許容する。古いsession、解除済み購読、close後の配送を遮断し、callback例外は他のcallback配送を中断しない。
+- transportは注入interfaceのみ。実native addonの期限管理・IPC framing・backend共有、OSN互換facade、libobs backendはまだ未実装。テストのdisconnect／timeoutは模擬であり、実processの死亡・ハング試験ではない。内部のnull戻り値から公開APIのvoidへの変換などもfacade側で今後実装する。
+
+検証: `pnpm run test:unit:app --runInBand app\obs\bridge-session.test.ts` **PASS**（typecheck、1 suite／31 tests）、`pnpm exec eslint app\obs\bridge-session.ts app\obs\bridge-session.test.ts` **PASS**、`git diff --check` **PASS**。この結果で282項目の置換受入statusは変更しない。
+
+### 新実装: native transport adapter
+
+[NativeBridgeTransport](../app/obs/native-transport.ts)を追加した。addonの `create(executable, argv, eventCallback)`／同期 `request(body, deadlineMs)`／`close()` をsession interfaceへ接続する。argvをshell commandへ連結せず、実行ファイル・引数のNULと期限値を検証する。JSON不正、backend切断、native例外は接続を閉じる。close後のeventを遮断し、addon生成中に切断通知が来た場合も返された接続を解放する。既定経路には接続していない。
+
+`pnpm run test:unit:app --runInBand app\obs\bridge-session.test.ts app\obs\native-transport.test.ts` **PASS**（typecheck、2 suites／50 tests）。対象adapter2ファイルのESLint **PASS**。このテストはaddon mockによる検証であり、実process・native addon・libobsの受入ではない。
+
+### 新実装: Windows同期通信addon（通信基盤の限定受入済み）
+
+[native/obs-bridge](../native/obs-bridge/)に通信本体と実process試験を追加した。接続ごとの専用pipe・reader／writer thread・job objectを使用し、sequence／length framing、16 MiB上限、同期reply、TSFN経由event、期限超過後の接続破棄、明示closeと環境終了時cleanupを実装する。eventは件数と総byte数を制限し、overflowは切断する。CreateProcessWのargv quotingと継承handle制限を使用する。これは実装状態の記録であり、動作保証ではない。
+
+実process試験はUnicode／NUL／大きなpayload、接続分離、Windows引数、callback内同期request、backend死亡、不正sequence／length、読み取り停止によるwrite stall、event overflow、明示close、worker環境終了を対象とする。
+
+検証: `node --check native\\obs-bridge\\tests\\backend.cjs` と `node --check native\\obs-bridge\\tests\\transport.test.cjs` **PASS**。CMake Toolsのbuildは **FAIL（Unable to configure the project）**、診断toolには追加診断なし。ユーザー承認後にローカルCMake設定を新addonへ切り替えたが、再試行も **FAIL（No usable generator found）**。追加のdebugログで `no kit selected` を確認した。以前成功したビルドはMSVC 14.44＋Ninjaであり、同じ環境をローカルの `CMakeUserPresets.json` に保存した（commit対象外）。CMake Toolsはpresetのschema検証・展開に成功し、presetモードのdriver初期化まで進んだが、buildは `No configure preset is active for this CMake project` で停止している。ユーザーの選択完了報告後も対象projectのログには `No preset selected. Abort configure` が残っており、選択状態の反映は未確認。環境修復の承認後、CMake拡張の保存状態に当該repositoryの選択値が存在しないことを確認し、変更前の3キーをsession内へバックアップしてconfigure/build/test preset名のみを修復した。他projectの値は変更していない。保存値の保持は確認済みだが、実行中の拡張は依然preset未選択で、修復値の読み込みとbuild成功は未確認。コンパイラ不足やソースのコンパイルエラーとは判定しない。また、異常切断通知を登録する前に同期requestが終了してTSFNを解放するraceを防ぐため、停止状態と切断通知の登録を同じlock内に変更した（実行未検証）。公開Node 24.22.1 SDKのheaders／x64 node.libを作業用session directoryに取得済み。native build／CTest／Electron実行は未実施で、282契約の受入statusは変更しない。
+
+#### 2026-10-29 環境復旧後の実行結果
+
+上記のCMake設定失敗と「未実施」は復旧前の履歴。選択状態の修復後、VS Code再起動でpresetが反映された。MSVC 14.44＋Ninja、公開Node 24.22.1 SDKによりCMake Tools build **PASS**（`transport.cpp`／`delay_load.cpp`のcompile、`obs_bridge.node` link）。既存OSNのバイナリや試作addonはコピーしていない。
+
+- CMake Tools CTest `transport` **PASS**。実Node backendとのUnicode／NUL／空／4 MiB・100連続要求、接続分離、argv、通知順序、callback内同期request、異常6種、明示close、callback内close、worker cleanupを検証。libobs backendではない。
+- CMake Tools CTest `transport-electron` **PASS**。Electron 44.7.2のmain／renderer双方で同じaddonをロードし、Unicode／NUL／4 MiB、通知callback内同期request、通知順序、timeout後の不可逆close／切断通知1回を確認。隔離一時profileを使い、試験後に削除する。CMakeの任意cache変数 `ELECTRON_EXECUTABLE` を指定するとこの試験を登録する。
+- Electron試験runnerの初回は `require.main === module` が成立せず入口が実行されなかった。`process.type === 'browser'` へ修正後にmain／rendererとも成功。製品の起動経路は変更していない。
+- `pnpm run test:unit:app --runInBand app\obs\bridge-session.test.ts app\obs\native-transport.test.ts` **PASS**（typecheck、2 suites／50 tests）。
+
+- 対象TypeScript／CJS 8ファイルの `pnpm exec eslint` **PASS**、`git diff --check`／`git diff --cached --check` **PASS**。手動試験の隔離profileも削除済み。
+
+通信基盤の成立を確認したが、OSN互換facade・libobs操作・既存N Air統合は未実装であり、282契約の置換受入statusや既定OSN経路は変更しない。
+
+### 新実装: Input facadeと実libobsバックエンド（限定受入）
+
+[Source facade](../app/obs/source-facade.ts)と[別プロセスbackend](../native/obs-bridge/src/backend.cpp)を追加した。同期getter／setter、InputFactoryのcreate／fromName／types、update／save／remove／releaseを固定libobsに接続する。種別IDとbridge UIDを分離し、取得ごとのwrapper、共有native source、lookupからのreleaseも旧OSNに合わせる。syncOffsetは `{sec,nsec}`、typesは文字列配列。settings更新はlibobsのmergeを使用する。
+
+- native registryは作成時の所有refとweak refを分離する。input remove／releaseで作成refを解放し、scene等が保持している間は同じUIDで参照可能、最後のref解放後は `invalid_reference` となる。
+- libobsログはstderr、stdoutはframed reply専用。指定runtimeのplugin directoryのみロードする。`OBS_SDK_ROOT`／`JSON_INCLUDE_DIR`を指定するとbackendをbuildし、`OBS_RUNTIME_DIR`で実libobs試験を有効にする。絶対ローカルSDKパスはcommit対象外presetにのみ保存する。
+- CMake Tools build **PASS**。SDK headerの匿名structについてMSVC C4201警告あり。アプリ固有のcompile errorなし。
+- CMake Tools CTest `source-libobs` **PASS**。実生成color sourceのcreate／lookup／rename／settings merge／save／mute／remove／release、operation error後の継続を検証。Sceneのcreate／lookup／一覧／item追加・位置・列挙・削除、scene保持中と最後のitem削除後のinput寿命、scene release後のitem失効も限定確認。
+- CMake Tools CTest `source-facade-libobs` **PASS**。[統合試験](../native/obs-bridge/tests/source-facade.test.cjs)でfacade → BridgeSession → NativeBridgeTransport → addon → 実libobsを接続。同期戻り値、別wrapperからの同source参照、設定往復、負のsyncOffset、borrowed release、古いnative参照／session終了後の拒否を確認。テスト時のTS transpileは実行用であり、型検査の代わりにはしない。
+- `pnpm run test:unit:app --runInBand --runTestsByPath app\obs\bridge-session.test.ts app\obs\native-transport.test.ts app\obs\source-facade.test.ts` **PASS**（typecheck、3 suites／103 tests）。追加実libobs試験2ファイルのESLint **PASS**。
+
+### 新実装: Scene／SceneItem facade（コア実統合受入）
+
+[Scene facade](../app/obs/scene-facade.ts)のcreate／lookup／列挙／add／getItems、source共有、scene／item参照、位置／scale／rotation／alignment／bounds／crop／scaleFilter／blending／transformInfo、並び順、remove／releaseを実libobsへ接続した。`getItems`とitem moveはbottom-first、scene moveItemはtop-first、orderItemsはOSN同様にID配列をそのままlibobsへ渡すためenum結果は逆順となる。無効な並び順配列は変更前に拒否する。
+
+- facade単体59 testsとtypecheck／対象ESLint **PASS**。
+- CMake Tools buildとCTest全4種（transport／source-libobs／source-facade-libobs／transport-electron）**PASS**。拡張後のsource-facade-libobsも **PASS**。Scene facade経由でUnicode名、source寿命、transformInfo／crop／blending往復、各順序規則、item削除／scene解放を確認した。
+- backend.destroy後に同じプロセスでpluginを再ロードするとWindows access violation（3221225477）が発生することを、addonを通さない直接framing試験でも確認。停止後のbackend.initは `restart_required` で明示拒否し、新backendプロセスで初期化する境界を定義した。破棄後の操作拒否／繰り返しdestroyを実試験で確認した。session再接続による製品側再起動処理は今後の統合対象。
+- transformInfoは固定OSNが使う旧libobs get/set_infoに合わせており、MSVC C4996警告がある。新APIへ変更して意味が変わらないことは未確認。
+
+Sceneの全契約（追加options等）、filters／properties／media／audio／display／settings／outputs／multi-windowと既存N Air統合は未完了。実capture・配信・認証情報は使っていない。既定OSN経路は変更せず、282契約全体の受入完了とは扱わない。
+
+### 新実装: Filterと音声・映像初期化（限定実統合受入）
+
+[Source facade](../app/obs/source-facade.ts)のFilterFactoryとfilter操作を[backend](../native/obs-bridge/src/backend.cpp)へ接続した。生成／types／名前検索／列挙／追加／明示detach／順序／settings更新を実libobsで検証した。Filter.releaseは固定OSN同様に親からdetachしない。作成所有refのみ解放しwrapper UIDを保持するため、親が保持中は参照可能、最後の保持refをdetachすると `invalid_reference` となる。removeはwrapperを無効化する。
+
+- 音声／映像初期化前に対応Filterを生成するとlibobs内部でクラッシュし得るため、未初期化は `not_initialized` で拒否する。内部足場APIの `backend.resetAudio`／`backend.resetVideo` を追加した。公開Video互換APIの限定実統合受入は次節に記録する。
+- 映像初期化の失敗はshaderの相対 `#include` のパス解決によるものだった。libobsへ登録するdata検索パスをforward slash＋末尾separatorへ正規化し、default／opaque effectsが生成できることと初期化結果0を直接診断で確認した。pluginのbinary／dataパスもlibobs内部のmodule名抽出に合わせて同じ区切りへ正規化する。Windowsの外部ファイル操作パスは変更しない。graphics_moduleには静的文字列を渡し、libobsが保存するpointerの寿命を維持する。
+- 旧ローカルruntimeとSDKのobs.dll hashは一致しなかった。固定SDK `30.2.4sl41` のDLL／data／plugins／補助exeからローカルruntimeを構成し直し、CMakeの実試験cache／CTest環境がそのruntimeを参照することを確認した。絶対パス／生成runtimeはcommit対象外。SDKにないgraphics-offsets補助exeのcapture経路は未検証。
+- CMake Tools build **PASS**、固定SDK runtimeでCTest全4種（transport／source-libobs／source-facade-libobs／transport-electron）**PASS**。映像設定の連続reset／不正fps拒否後の正常reset、speaker enumの未定義値拒否、映像Filterのfacade経由生成／親保持中release／detach後失効も追加実試験で **PASS**。架空device IDの音声入力と生成color sourceだけを使用し、実capture・配信・認証情報は使っていない。
+- `pnpm run test:unit:app --runInBand --runTestsByPath app\obs\bridge-session.test.ts app\obs\native-transport.test.ts app\obs\source-facade.test.ts app\obs\filter-facade.test.ts app\obs\scene-facade.test.ts` **PASS**（typecheck、5 suites／207 tests）。対象TypeScriptとnative試験CJSの `pnpm exec eslint`、`git diff --check`／`git diff --cached --check` **PASS**。
+
+### 新実装: Videoとlegacy設定（限定実統合受入）
+
+[Video facade](../app/obs/video-facade.ts)から[backend](../native/obs-bridge/src/backend.cpp)のcanvas生成／取得／設定／破棄／frame統計と、既存形式の `basic.ini` `[Video]` へ接続した。`Video`／`VideoFactory` alias、instance getter cache、legacy global getter、uint32変換と破棄後の再転送を固定OSNに合わせる。
+
+- createはモニター解像度から初期値を設定し、video setterで初期化する。FPSのゼロ補正、出力幅4／高さ2への切捨て、`[AdvVideo]` のformat／colorspace／range適用を実装した。成功時だけ `[Video]` の `SdrWhiteLevel`（default 300）／`HdrNominalPeakLevel`（default 1000）をlibobsへ適用する。
+- 複数canvasのFPSは独立ではない。固定libobsの `obs_init_video_mix` は補助canvasのFPSをmain canvasに揃える。初回試験の1/1期待に対する30/1はこのSDK挙動であり、主canvasの0/0→1/1を別途確認し、補助canvasはmain FPSを期待する回帰試験に修正した。
+- legacyの11フィールドを既存key名で保存する。FPSCommon／FPSInt／分数の分岐、format／scale／色設定変換と未知値fallbackを固定OSNへ合わせる。旧OSNでFullもPARTIALとして取得される非対称を互換のため保持する。
+- CMake Tools build **PASS**、CTest `video-facade-libobs` **PASS**。複数canvas／正規化／cache／legacy設定書込／frame統計／破棄／shutdownを実libobsで確認した。同じ設定directoryで新processを起動してlegacy全11フィールドの復元、保存済みAdvVideoの適用、sRGB／HDR／Fullの非対称、FPSCommon variants／FPSInt、未知値fallbackも追加実試験で **PASS**。
+- runtime helperをbackend exe隣へCMakeで配置し、直接stderr診断でAMF／QSV helper起動警告が解消したこととD3D11初期化 **PASS**／正常終了を確認した。SDKにない `get-graphics-offsets32.exe` のcapture経路は未受入。Spout補助DLLをmoduleとして開く警告等も残る。
+- 6 suites／232 testsとtypecheckの直前試験は **PASS**。対象TypeScript／native CJSの `pnpm exec eslint` **PASS**。追加試験後のCMake Tools buildと全5CTest（transport／source-libobs／source-facade-libobs／video-facade-libobs／transport-electron）、Video CJS lint、`git diff --check`／`git diff --cached --check`はすべて **PASS**。
+
+outputsの接続停止とcanvas再設定の連動はoutputs実装時に接続する必要がある。Scene追加options／display／properties／media／transitions／audio meter／Video以外のsettings／outputs／multi-window／既存N Air統合／packageは引き続き未完了。既定OSN経路は切り替えていない。
+
+### Audio／Scene拡張の実装中検証
+
+- Faderのcreate／get／set／attach／detach／destroyをnative側へ接続した。attach成功時はnull応答、libobsが拒否した場合はエラーを返す。
+- 実libobsの`source-libobs`で、無音時の負の無限大、source volumeとの双方向同期、detach、破棄後の参照拒否を確認した。
+- `pnpm run test:unit:app --runInBand --runTestsByPath app\obs\bridge-session.test.ts app\obs\native-transport.test.ts app\obs\source-facade.test.ts app\obs\filter-facade.test.ts app\obs\scene-facade.test.ts app\obs\video-facade.test.ts app\obs\audio-facade.test.ts`：型チェックと7スイート・275テストが成功。
+- Scene追加時のtransform／canvas指定と、SceneItemのcanvas／配信表示／録画表示をnative側へ接続した。無効canvasは追加前に拒否し、canvas破棄前には全追跡itemから非所有参照を解除する。nullの公開canvas setterは固定OSNと同じく非対応。canvas未指定・破棄後のgetterは`invalid_reference`を返し、無効wrapperを生成しない。
+- `source-facade-libobs`は成功。transform往復、複数sceneのcanvas再割当と破棄、無効参照時の非変更、配信／録画表示を実libobsで確認した。
+- Volmeterのnativeイベント配送を接続した。専用publisherが50ms周期で最新snapshotを配信し、reply／eventは同じ出力mutexでframe単位に直列化する。音声callbackはsnapshot更新のみで、JSON生成やpipe書込みを行わない。終了時はpublisherの同期I/Oを取り消し、join後にcallbackとsource弱参照を解放する。
+- `backend.init`は固定OSN同様に音声contextを初期化する。既存`basic.ini`のSampleRate／ChannelSetupを用い、既定は44100Hz／Stereo。音声Filterを未初期化エラーとする旧試験を更新し、`source-libobs`は成功した。
+- 生成ステレオPCM WAVをffmpeg sourceで再生し、有限・非無音のmagnitude／peak／inputPeak、EOF後のstale silence、muteとWASAPI例外、再attach時のsnapshot初期化、callback取消／destroy／disconnectを`audio-facade-libobs`で確認した。固定OSNも300ms超のstale時はmuteを一時的に無効扱いにしてsilenceを配信するため、この挙動を維持する。空local_fileへの変更は再生停止にならないため、停止試験にはEOFを使用する。
+- 更新後のCMake Tools buildは成功。Source facade fixtureのproperties依存漏れを修正後、全6CTest（Audio／Source直接／Source facade／Video／Node通信／Electron通信）はすべて成功。global設定の低遅延buffering連動も残っており、Audio全体の完了とはしない。
+
+### Sourceプロパティの限定受入
+
+- 同期properties取得／modified／clickedをnativeへ接続した。型別metadataとsettings値を返し、groupの再帰flatten、ColorAlphaのColor扱い、FrameRateの文字列List化を固定OSNへ合わせる。取得後にsource settingsをupdateする既存挙動も維持する。font／editable-listの一時libobs参照はRAIIで解放する。
+- 実libobsの`source-libobs`／`source-facade-libobs`で、color／integer／gain float／ffmpeg path・list・bool・text／text_gdiplus font、property列挙と検索、更新後refreshと旧snapshot維持、modifiedによるvisibility切替、save、存在しないpropertyの拒否と非変更、release後の参照拒否を確認した。
+- `pnpm run test:unit:app --runInBand --runTestsByPath app\obs\bridge-session.test.ts app\obs\native-transport.test.ts app\obs\source-facade.test.ts app\obs\source-properties.test.ts app\obs\filter-facade.test.ts app\obs\scene-facade.test.ts app\obs\video-facade.test.ts app\obs\audio-facade.test.ts`：typecheckと8スイート・308テスト成功。
+- 実sourceでのeditable-list／frame-rate／capture、groupが存在するfixture、外部UIを起動しない成功button callbackは未受入。既存N Airのプロパティ画面・保存往復は製品統合時に検証する。Source全体や既定OSN切替の完了とはしない。
+
+### Sourceメディア操作の限定受入
+
+- Inputのseek／getDuration／getMediaState／play／pause／restart／stopを同期native経路へ接続した。seek setterはNumber変換後に小数を切り捨て、JSONで精度を保てるsafe integer範囲を通信前に検証する。nativeはset_time後のget_timeを返し、要求時刻そのものを返す実装にはしない。
+- 生成した2秒の映像・音声MP4を用い、`source-libobs`／`source-facade-libobs`でduration、再生、一時停止、シーク後の時刻安定、停止、再開、release後の参照拒否を確認した。映像contextの初期化が必要で、シーク完了は非同期のため状態と実時刻を期限付きで待機する。非メディアsourceの操作はlibobsのno-op／0応答を維持する。
+- CMake Tools build成功、全6CTest成功。`pnpm run test:unit:app --runInBand --runTestsByPath app\obs\bridge-session.test.ts app\obs\native-transport.test.ts app\obs\source-facade.test.ts app\obs\source-properties.test.ts app\obs\filter-facade.test.ts app\obs\scene-facade.test.ts app\obs\video-facade.test.ts app\obs\audio-facade.test.ts`はtypecheckと8スイート・349テスト成功。関連facade／テストとnative CJSのESLint、差分空白チェックも成功。
+- native試験の一時メディア削除は、Windowsでbackend終了直後にファイルが開かれている場合に備えて再試行する。Audio試験はcleanupエラーと元の試験エラーを両方保持し、finally内throwを除去した。
+- 既存N Airのメディア操作画面、Source interaction／transition、製品統合は未受入。全体完成や既定OSN切替を意味しない。
+
 ## 完了判定と引き継ぎルール
 
 - P1～P5について実UIで再現→修正→OSN比較受入まで完了し、ユーザー報告との対応を記録する。
 - 元版の必須画面・候補・操作・ニコニコ機能がそろい、暫定的な機能停止や専用UIが残っていないことを確認する。
 - 状態／見た目／応答性／実入力・外部連携／保存復元／配布版を別々のゲートとして管理する。承認された仕様差以外が残る場合は同等化完了と呼ばない。
 - 修正していないものを、謝罪や「認識した」という説明だけで解決済みにしない。試験PASS数や操作snapshot数を完成率に換算しない。
-- 今後の作業開始時はこのメモと[同等化記録](./nair-obs-parity.md)の最新ステータスを読む。過去の「統合受入完了」は限定範囲の履歴であり、全体完了を意味しない。
+- 今後の作業開始時はこのメモの最新ステータスを読む。旧実装ブランチの同等化記録や過去の「統合受入完了」は限定範囲の履歴であり、このブランチの全体完了を意味しない。

@@ -1,0 +1,258 @@
+const assert = require('node:assert/strict');
+const { mkdtempSync, writeFileSync } = require('node:fs');
+const { rm } = require('node:fs/promises');
+const { setTimeout: delay } = require('node:timers/promises');
+const { execFileSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const runtime = process.env.OBS_BRIDGE_RUNTIME;
+process.env.PATH = `${runtime};${process.env.PATH}`;
+const addon = require(process.env.OBS_BRIDGE_ADDON);
+
+test('real libobs input lifecycle uses framed synchronous transport', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'nair-libobs-'));
+  const connection = addon.create(process.env.OBS_BRIDGE_BACKEND, [], () => {});
+  let sequence = 0;
+  function request(operation, args = []) {
+    const current = ++sequence;
+    const reply = JSON.parse(connection.request(JSON.stringify({
+      version: 1, session: 'real-libobs-test', sequence: current, operation, args,
+    }), 10000));
+    assert.equal(reply.version, 1);
+    assert.equal(reply.session, 'real-libobs-test');
+    assert.equal(reply.sequence, current);
+    if (!reply.ok) throw Object.assign(new Error(reply.error.message), { code: reply.error.code });
+    return reply.value;
+  }
+  try {
+    assert.equal(request('backend.init', ['ja-JP', directory, runtime]), 0);
+    const types = request('source.types');
+    assert.ok(types.includes('color_source_v3'));
+    const source = request('source.create', ['color_source_v3', '生成ソース 🎨', { width: 320, height: 180, color: 0xff112233 }]);
+    assert.equal(source.kind, 'input');
+    assert.deepEqual(request('source.fromName', ['生成ソース 🎨']), source);
+    assert.equal(request('source.get', [source.id, 'name']), '生成ソース 🎨');
+    assert.equal(request('source.get', [source.id, 'width']), 320);
+    assert.equal(request('source.get', [source.id, 'height']), 180);
+    request('source.update', [source.id, { width: 640, color: 0xff445566 }]);
+    request('source.save', [source.id]);
+    assert.equal(request('source.get', [source.id, 'settings']).width, 640);
+    assert.equal(request('source.get', [source.id, 'settings']).height, 180);
+    request('source.set', [source.id, 'name', '名前変更']);
+    assert.equal(request('source.fromName', ['生成ソース 🎨']), null);
+    assert.deepEqual(request('source.fromName', ['名前変更']), source);
+    request('source.set', [source.id, 'muted', true]);
+    assert.equal(request('source.get', [source.id, 'muted']), true);
+    assert.throws(() => request('source.get', [source.id, 'unknown']), { code: 'unsupported_property' });
+    assert.equal(request('source.get', [source.id, 'name']), '名前変更');
+    const initializedAudioFilter = request('filter.create', ['gain_filter', '初期化済み音声', {}]);
+    assert.equal(initializedAudioFilter.kind, 'filter');
+    const gainProperties = request('source.properties', [initializedAudioFilter.id]);
+    const gainDb = gainProperties.find(property => property.name === 'db');
+    assert.equal(gainDb.type, 3);
+    assert.equal(gainDb.value, 0);
+    assert.equal(gainDb.details.step, 0.1);
+    assert.equal(typeof request('source.propertyModified', [initializedAudioFilter.id, 'db', { db: 3 }]), 'boolean');
+    assert.throws(() => request('source.propertyModified', [initializedAudioFilter.id, 'missing', {}]), { code: 'invalid_property' });
+    assert.throws(() => request('source.propertyModified', [initializedAudioFilter.id, 'db', []]), { code: 'invalid_argument' });
+    const colorProperties = request('source.properties', [source.id]);
+    assert.equal(colorProperties.find(property => property.name === 'width').value, 640);
+    assert.equal(colorProperties.find(property => property.name === 'height').value, 180);
+    assert.equal(colorProperties.find(property => property.name === 'color').type, 7);
+    assert.equal(typeof request('source.propertyModified', [source.id, 'width', null]), 'boolean');
+    assert.throws(() => request('source.propertyClicked', [source.id, 'missing']), { code: 'invalid_property' });
+    request('source.release', [initializedAudioFilter.id]);
+    assert.throws(() => request('source.properties', [initializedAudioFilter.id]), { code: 'invalid_reference' });
+    assert.throws(() => request('filter.create', ['color_filter_v2', '映像未初期化', {}]), { code: 'not_initialized' });
+    assert.throws(() => request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 7 }]), { code: 'invalid_argument' });
+    assert.equal(request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 2 }]), true);
+    assert.equal(request('backend.resetVideo', [{
+      graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
+      baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
+    }]), 0);
+    const pcm = Buffer.alloc(44 + 48000 * 2 * 4);
+    pcm.write('RIFF');
+    pcm.writeUInt32LE(pcm.length - 8, 4);
+    pcm.write('WAVEfmt ', 8);
+    pcm.writeUInt32LE(16, 16);
+    pcm.writeUInt16LE(1, 20);
+    pcm.writeUInt16LE(2, 22);
+    pcm.writeUInt32LE(48000, 24);
+    pcm.writeUInt32LE(192000, 28);
+    pcm.writeUInt16LE(4, 32);
+    pcm.writeUInt16LE(16, 34);
+    pcm.write('data', 36);
+    pcm.writeUInt32LE(pcm.length - 44, 40);
+    const wavPath = path.join(directory, 'generated.wav');
+    writeFileSync(wavPath, pcm);
+    const mediaPath = path.join(directory, 'generated.mp4');
+    execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+      '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:r=30',
+      '-i', wavPath, '-t', '2', '-c:v', 'mpeg4', '-c:a', 'aac', mediaPath,
+    ], { timeout: 10000, windowsHide: true });
+    const media = request('source.create', ['ffmpeg_source', '再生試験', {
+      local_file: mediaPath, is_local_file: true, looping: true, restart_on_activate: false,
+    }]);
+    async function waitState(state) {
+      const deadline = Date.now() + 5000;
+      while (request('source.mediaGet', [media.id, 'state']) !== state) {
+        assert.ok(Date.now() < deadline, `Media did not reach state ${state}`);
+        await delay(20);
+      }
+    }
+    await waitState(1);
+    const openDeadline = Date.now() + 5000;
+    while (request('source.mediaGet', [media.id, 'duration']) === 0) {
+      assert.ok(Date.now() < openDeadline, 'Media duration was not loaded');
+      await delay(20);
+    }
+    assert.equal(request('source.mediaGet', [media.id, 'duration']), 2000);
+    assert.equal(request('source.mediaControl', [media.id, 'pause']), null);
+    await waitState(4);
+    assert.equal(typeof request('source.mediaSetTime', [media.id, 500]), 'number');
+    const seekDeadline = Date.now() + 5000;
+    while (Math.abs(request('source.mediaGet', [media.id, 'time']) - 500) > 100) {
+      assert.ok(Date.now() < seekDeadline, 'Media seek did not settle');
+      await delay(20);
+    }
+    await delay(100);
+    const pausedTime = request('source.mediaGet', [media.id, 'time']);
+    await delay(100);
+    assert.equal(request('source.mediaGet', [media.id, 'time']), pausedTime);
+    request('source.mediaControl', [media.id, 'play']);
+    await waitState(1);
+    request('source.mediaControl', [media.id, 'stop']);
+    await waitState(5);
+    request('source.mediaControl', [media.id, 'restart']);
+    await waitState(1);
+    assert.throws(() => request('source.mediaControl', [media.id, 'unknown']), { code: 'invalid_argument' });
+    assert.throws(() => request('source.mediaSetTime', [media.id, 1.5]), { code: 'invalid_argument' });
+    assert.throws(() => request('source.mediaSetTime', [media.id, Number.MAX_SAFE_INTEGER + 1]), { code: 'invalid_argument' });
+    request('source.release', [media.id]);
+    assert.throws(() => request('source.mediaGet', [media.id, 'time']), { code: 'invalid_reference' });
+    const audioSource = request('source.create', ['wasapi_input_capture', '音声入力', { device_id: 'nair-test-no-device' }]);
+    const fader = request('fader.create', [0]);
+    assert.equal(fader.kind, 'fader');
+    request('fader.set', [fader.id, 'mul', 0]);
+    assert.equal(request('fader.get', [fader.id, 'db']), '-Infinity');
+    request('fader.set', [fader.id, 'db', '-Infinity']);
+    assert.equal(request('fader.get', [fader.id, 'mul']), 0);
+    request('fader.attach', [fader.id, audioSource.id]);
+    request('fader.set', [fader.id, 'mul', 0.5]);
+    assert.ok(Math.abs(request('source.get', [audioSource.id, 'volume']) - 0.5) < 1e-6);
+    request('source.set', [audioSource.id, 'volume', 0.25]);
+    assert.ok(Math.abs(request('fader.get', [fader.id, 'mul']) - 0.25) < 1e-6);
+    request('fader.detach', [fader.id]);
+    request('fader.set', [fader.id, 'mul', 0.75]);
+    assert.equal(request('source.get', [audioSource.id, 'volume']), 0.25);
+    request('fader.destroy', [fader.id]);
+    assert.throws(() => request('fader.get', [fader.id, 'mul']), { code: 'invalid_reference' });
+    const filter = request('filter.create', ['gain_filter', '音量補正', { db: 2 }]);
+    const secondFilter = request('filter.create', ['gain_filter', '音量補正2', {}]);
+    assert.equal(filter.kind, 'filter');
+    assert.deepEqual(request('source.filters', [audioSource.id]), []);
+    assert.equal(request('source.findFilter', [audioSource.id, 'missing']), null);
+    request('source.addFilter', [audioSource.id, filter.id]);
+    request('source.addFilter', [audioSource.id, secondFilter.id]);
+    assert.deepEqual(request('source.findFilter', [audioSource.id, '音量補正']), filter);
+    assert.deepEqual(request('source.filters', [audioSource.id]), [filter, secondFilter]);
+    request('source.setFilterOrder', [audioSource.id, secondFilter.id, 0]);
+    assert.deepEqual(request('source.filters', [audioSource.id]), [secondFilter, filter]);
+    request('source.update', [filter.id, { db: 5 }]);
+    assert.equal(request('source.get', [filter.id, 'settings']).db, 5);
+    request('source.removeFilter', [audioSource.id, secondFilter.id]);
+    assert.deepEqual(request('source.filters', [audioSource.id]), [filter]);
+    assert.equal(request('source.get', [secondFilter.id, 'name']), '音量補正2');
+    request('source.release', [secondFilter.id]);
+    request('source.release', [audioSource.id]);
+    const videoSettings = {
+      graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
+      baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
+    };
+    assert.equal(request('backend.resetVideo', [videoSettings]), 0);
+    assert.throws(() => request('backend.resetVideo', [{ ...videoSettings, fpsDen: 0 }]), { code: 'invalid_argument' });
+    assert.equal(request('backend.resetVideo', [{ ...videoSettings, baseWidth: 640, outputWidth: 640 }]), 0);
+    assert.equal(request('backend.resetVideo', [videoSettings]), 0);
+    const videoFilter = request('filter.create', ['color_filter_v2', '色補正', { brightness: 0.2 }]);
+    request('source.addFilter', [source.id, videoFilter.id]);
+    assert.deepEqual(request('source.filters', [source.id]), [videoFilter]);
+    assert.equal(request('source.get', [videoFilter.id, 'settings']).brightness, 0.2);
+    request('source.release', [videoFilter.id]);
+    assert.deepEqual(request('source.filters', [source.id]), [videoFilter]);
+    request('source.removeFilter', [source.id, videoFilter.id]);
+    assert.throws(() => request('source.get', [videoFilter.id, 'name']), { code: 'invalid_reference' });
+    request('source.remove', [source.id]);
+    assert.equal(request('source.fromName', ['名前変更']), null);
+    assert.throws(() => request('source.get', [source.id, 'name']), { code: 'invalid_reference' });
+    const second = request('source.create', ['color_source_v3', 'release-test', {}]);
+    assert.notEqual(second.id, source.id);
+    request('source.release', [second.id]);
+    assert.equal(request('source.fromName', ['release-test']), null);
+    const scene = request('scene.create', ['scene']);
+    assert.equal(scene.kind, 'scene');
+    assert.deepEqual(request('scene.fromName', ['scene']), scene);
+    assert.deepEqual(request('scene.list'), [scene]);
+    const child = request('source.create', ['color_source_v3', 'scene-child', { width: 100 }]);
+    const item = request('scene.add', [scene.id, child.id]);
+    assert.deepEqual(request('scene.items', [scene.id]), [item]);
+    request('item.set', [item.id, 'position', { x: 10, y: 20 }]);
+    assert.deepEqual(request('item.get', [item.id, 'position']), { x: 10, y: 20 });
+    const properties = {
+      scale: { x: 1.5, y: 2 }, rotation: 45, alignment: 5,
+      bounds: { x: 200, y: 100 }, boundsType: 2, boundsAlignment: 10,
+      crop: { left: 1, top: 2, right: 3, bottom: 4 }, scaleFilter: 1,
+      selected: true, locked: true, visible: false, blendingMethod: 1, blendingMode: 2,
+      transformInfo: {
+        pos: { x: 30, y: 40 }, rot: 90, scale: { x: 2, y: 3 }, alignment: 5,
+        boundsType: 2, boundsAlignment: 10, bounds: { x: 300, y: 200 },
+      },
+    };
+    for (const [property, value] of Object.entries(properties)) {
+      request('item.set', [item.id, property, value]);
+      assert.deepEqual(request('item.get', [item.id, property]), value);
+    }
+    const sibling = request('scene.add', [scene.id, child.id]);
+    const order = () => request('scene.items', [scene.id]).map(value => value.id);
+    assert.deepEqual(order(), [item.id, sibling.id]);
+    request('item.move', [item.id, 'top']);
+    assert.deepEqual(order(), [sibling.id, item.id]);
+    request('item.move', [item.id, 'bottom']);
+    assert.deepEqual(order(), [item.id, sibling.id]);
+    request('scene.moveItem', [scene.id, 0, 1]);
+    assert.deepEqual(order(), [sibling.id, item.id]);
+    request('scene.orderItems', [scene.id, [
+      request('item.get', [item.id, 'id']), request('item.get', [sibling.id, 'id']),
+    ]]);
+    assert.deepEqual(order(), [sibling.id, item.id]);
+    assert.throws(() => request('scene.orderItems', [scene.id, [999]]), { code: 'invalid_argument' });
+    assert.deepEqual(order(), [sibling.id, item.id]);
+    request('item.remove', [sibling.id]);
+    request('source.release', [child.id]);
+    assert.equal(request('source.get', [child.id, 'name']), 'scene-child');
+    assert.deepEqual(request('item.get', [item.id, 'source']), child);
+    request('item.remove', [item.id]);
+    assert.throws(() => request('source.get', [child.id, 'name']), { code: 'invalid_reference' });
+    assert.throws(() => request('item.get', [item.id, 'source']), { code: 'invalid_reference' });
+    const finalChild = request('source.create', ['color_source_v3', 'scene-release-child', {}]);
+    const finalItem = request('scene.add', [scene.id, finalChild.id]);
+    request('scene.release', [scene.id]);
+    assert.equal(request('scene.fromName', ['scene']), null);
+    assert.throws(() => request('item.get', [finalItem.id, 'source']), { code: 'invalid_reference' });
+    assert.equal(request('source.get', [finalChild.id, 'name']), 'scene-release-child');
+    const sourceScene = request('scene.create', ['source-release-scene']);
+    const sourceSceneItem = request('scene.add', [sourceScene.id, finalChild.id]);
+    request('source.release', [sourceScene.id]);
+    assert.throws(() => request('item.get', [sourceSceneItem.id, 'source']), { code: 'invalid_reference' });
+    assert.deepEqual(request('scene.list'), []);
+    request('backend.destroy');
+    assert.throws(() => request('source.get', [source.id, 'name']), { code: 'not_initialized' });
+    assert.throws(() => request('backend.init', ['ja-JP', directory, runtime]), { code: 'restart_required' });
+    assert.throws(() => request('scene.create', ['restarted']), { code: 'not_initialized' });
+    request('backend.destroy');
+  } finally {
+    connection.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  }
+});
