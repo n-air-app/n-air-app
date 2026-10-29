@@ -18,7 +18,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let session;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -384,6 +384,29 @@ test('OSN source, filter and scene facades run synchronously against the real li
 
     const { createTransitionFacade } = require(path.join(directory, 'transition-facade.js'));
     const { TransitionFactory } = createTransitionFacade(session);
+    const { createGlobalFacade } = require(path.join(directory, 'global-facade.js'));
+    const { Global } = createGlobalFacade(session);
+    assert.equal(Global.locale, 'ja-JP');
+    Global.locale = 'en-US';
+    assert.equal(Global.locale, 'en-US');
+    Global.locale = 'ja-JP';
+    const flagsFilter = FilterFactory.create('gain_filter', 'global flags fixture');
+    assert.equal(Global.getOutputFlagsFromId('gain_filter'), flagsFilter.outputFlags);
+    flagsFilter.release();
+    assert.equal(Global.getOutputFlagsFromId('missing_bridge_type'), 0);
+    assert.ok(Number.isInteger(Global.laggedFrames) && Global.laggedFrames >= 0);
+    assert.ok(Number.isInteger(Global.totalFrames) && Global.totalFrames >= 0);
+    assert.equal(Global.getOutputSource(0), undefined);
+    Global.setOutputSource(0, retained);
+    assert.equal(Global.getOutputSource(0).name, retained.name);
+    Global.setOutputSource(0, scene);
+    assert.equal(Global.getOutputSource(0).name, scene.name);
+    Global.setOutputSource(0, scene.source);
+    assert.equal(Global.getOutputSource(0).name, scene.name);
+    Global.setOutputSource(0, null);
+    assert.throws(() => Global.setOutputSource(64, retained), { code: 'out_of_bounds' });
+    assert.throws(() => Global.getOutputSource(64), { code: 'out_of_bounds' });
+    assert.equal(Global.getOutputSource(0), undefined);
     assert.ok(TransitionFactory.types().includes('cut_transition'));
     assert.ok(TransitionFactory.types().includes('fade_transition'));
     const cut = TransitionFactory.create('cut_transition', '切替 🎬');
@@ -420,12 +443,13 @@ test('OSN source, filter and scene facades run synchronously against the real li
     fade.clear();
     fade.release();
     assert.throws(() => fade.name, { code: 'invalid_reference' });
-    const transitionHolder = TransitionFactory.createPrivate('cut_transition', 'holder');
-    transitionHolder.set(cut);
+    Global.setOutputSource(0, cut);
+    assert.equal(Global.getOutputSource(0).id, 'cut_transition');
     cut.release();
     assert.equal(cutLookup.name, 'cut renamed');
-    transitionHolder.clear();
-    transitionHolder.release();
+    assert.equal(Global.getOutputSource(0).name, 'cut renamed');
+    Global.setOutputSource(0, null);
+    assert.equal(Global.getOutputSource(0), undefined);
     const removedTransition = TransitionFactory.createPrivate('cut_transition', 'remove wrapper');
     removedTransition.remove();
     assert.throws(() => removedTransition.name, { code: 'invalid_handle' });

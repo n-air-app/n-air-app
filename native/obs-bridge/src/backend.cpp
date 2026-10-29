@@ -972,6 +972,38 @@ class Backend {
     }
     if (operation.rfind("scene.", 0) == 0) return SceneOperation(operation, args);
     if (operation.rfind("item.", 0) == 0) return ItemOperation(operation, args);
+    if (operation == "global.getOutputFlagsFromId")
+      return obs_get_source_output_flags(Text(args.at(0)).c_str());
+    if (operation == "global.get") {
+      const auto property = Text(args.at(0));
+      if (property == "locale") return String(obs_get_locale());
+      if (property == "laggedFrames" || property == "totalFrames") {
+        obs_video_info info{};
+        if (!obs_get_video_info(&info)) throw Error("not_initialized", "Video is not initialized");
+        return property == "laggedFrames" ? obs_get_lagged_frames() : obs_get_total_frames();
+      }
+      throw Error("unsupported_property", "Global property is not implemented");
+    }
+    if (operation == "global.set") {
+      if (Text(args.at(0)) != "locale") throw Error("unsupported_property", "Global property is not implemented");
+      obs_set_locale(Text(args.at(1)).c_str());
+      return nullptr;
+    }
+    if (operation == "global.getOutputSource" || operation == "global.setOutputSource") {
+      if (!args.at(0).is_number_integer() || args.at(0).get<double>() < 0 ||
+          args.at(0).get<double>() >= MAX_CHANNELS)
+        throw Error("out_of_bounds", "Invalid output channel");
+      const auto channel = args.at(0).get<uint32_t>();
+      if (operation == "global.getOutputSource") {
+        SourceRef source(obs_get_output_source(channel), obs_source_release);
+        return Describe(source.get());
+      }
+      auto source = args.at(1).is_null() ? SourceRef(nullptr, obs_source_release) : Source(args.at(1));
+      obs_set_output_source(channel, source.get());
+      SourceRef current(obs_get_output_source(channel), obs_source_release);
+      if (current.get() != source.get()) throw Error("output_source_failed", "Failed to set output source");
+      return nullptr;
+    }
     if (operation == "transition.types") {
       Json result = Json::array();
       const char* type = nullptr;

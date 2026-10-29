@@ -668,6 +668,14 @@ outputsの接続停止とcanvas再設定の連動はoutputs実装時に接続す
 - CMake Tools build成功、全6CTest成功。`pnpm run test:unit:app --runInBand --testPathPatterns=app/obs`はtypecheckと9スイート・399テスト成功。関連4ファイルのESLintと差分空白チェックも成功。最初のpnpm引数に余分な`--`を付けた試行はテスト未検出で失敗し、上記の正しい形式で再実行した。
 - active sourceの選択は確認したが、fadeの実映像描画・時間経過・完了イベントは未受入。Transitionを他のTransitionに保持させるfixtureはclearと所有参照解放後も公開検索に残るため、破棄完了を断定しない。未保持private Transitionの解放・失効は確認済み。複雑interaction／load、Globalの多態wrapper、既存UI・出力・保存往復は引き続き未受入で、既定OSN経路は切り替えない。
 
+### Globalの出力接続と共通属性の限定受入
+
+- getOutputSource／setOutputSourceをnativeへ接続し、Input／Scene／Transitionを型別wrapperとして返す。空出力とFilter型の取得は固定client同様にundefinedとし、null／undefined指定で出力を解除する。channelは公開facadeでuint32変換し、nativeではMAX_CHANNELS以上を変更前に拒否する。Foreign／forged／removeで失効したwrapperは通信前に拒否する。
+- localeの取得・更新、ソース型のoutput flags、laggedFrames／totalFramesを接続した。映像統計は映像未初期化時に明示エラーとし、libobsへ無効なcontextでアクセスしない。
+- `source-facade-libobs`でInput／Scene／scene.sourceの出力往復、channel0へのTransition保持、creation reference解放後の取得、null解除、不正channelの拒否と非変更、locale往復、flagsと映像統計を確認した。追加fixtureが先に解放したFilterを参照して失敗したため、独立した生存Filterへ修正して再実行成功。
+- CMake Tools build成功。初回全6CTestは成功、共通属性追加後は上記fixtureだけ失敗し、修正後のfocused CTestは成功。`pnpm run test:unit:app --runInBand --testPathPatterns=app/obs`はtypecheckと10スイート・424テスト成功。対象3ファイルのESLintも成功。nullable型のテストfixtureを修正し、import順は既存ESLint autofixで整えた。
+- Global接続は実libobs受入済みだが、fadeの画素・所要時間・完了イベント、既存UI、録画／配信／保存往復は未受入。既定OSN経路は切り替えていない。
+
 ## 完了判定と引き継ぎルール
 
 - P1～P5について実UIで再現→修正→OSN比較受入まで完了し、ユーザー報告との対応を記録する。
