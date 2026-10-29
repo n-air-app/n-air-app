@@ -48,6 +48,16 @@ struct Context {
   std::function<void()> advancedVideoChanged;
 };
 
+// Call after opening basic.ini, before outputs start or applying audio monitoring.
+// Does not persist defaults or overwrite user values. Windows Videos directory is UTF-8.
+void InitializeDefaults(config_t* basic);
+Json DefaultServiceDocument();
+// Matches fixed OSN: disabling writes HKCU UserDuckingPreference=3 permanently.
+// Enabling ducking again does not restore that registry preference. Initializes COM
+// on the calling thread. Invoke true at startup only when configured, false before obs_shutdown
+// only when configured. Returns false for registry/COM/device/session failures.
+bool ApplyAudioDucking(bool disable);
+
 // Handles settings.get/category, settings.save/category/groups and
 // settings.videoDevices. settings.save returns JSON null (JS returns undefined).
 // General -> global/BasicWindow; Audio and Video -> basic/Audio and basic/Video.
@@ -59,6 +69,7 @@ struct Context {
 // Missing hooks fail explicitly. Saves are not transactional: disk/apply failures
 // are propagated, but already applied config/service changes are not rolled back.
 // Catch Failure and propagate code/message in the backend error envelope.
-// Add settings.cpp to obs_backend; Windows enumeration links ole32/oleaut32/strmiids.
+// Add settings.cpp to obs_backend; Windows enumeration links ole32/oleaut32/strmiids;
+// defaults/ducking also require shell32/advapi32 (CMake's Windows default libraries).
 Json Operation(const std::string& operation, const Json& args, const Context& context);
 }

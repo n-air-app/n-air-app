@@ -20,6 +20,14 @@
 - `createCompatibilityFacade(session)` を追加し、Source／Scene／Transition／Video／Global／Audio／Settings／Display／Outputsを同じsessionへ集約した。NodeObsのclassメソッドはreceiverを保持して公開し、factory別名と音声・出力callbackの独立性を維持する。型検査と14 suites／510 tests、集約入口経由の実libobs source-facade試験が成功。これは未実装の起動procedural API・enum・multi-window hostを補うものではなく、既定OSN入口は引き続き変更しない。
 - JS sessionは `event_queue_overflow`／`event_delivery_failed` を受けると通信を閉じ、全handleと予約callbackを失効する。通常のoperationエラーは従来どおり継続可能。故障後に同backendを使い続けないことを単体試験で確認した。fresh backend生成と利用側の復旧表示は残件。
 
+### 起動・終了と設定既定値の追加受入
+
+- 集約facadeへ `EVideoCodes` と `OBS_API_initAPI`／`OBS_API_destroyOBS_API` を追加。検証済みruntimeを外部から渡し、initの整数結果を検査する。destroyはbackendの正常終了後に通信を閉じ、再実行は無操作とする。SDK mux drainを通常requestの短い期限で打ち切らないよう、native transportのdestroy期限を60秒とした。versionとcrash URLは引数検査のみで、crash reporting連携は未実装。
+- Settings既定値を起動時に接続。Windows Videosディレクトリを録画先のdefaultにし、既存ユーザー設定は上書きしない。欠損した両serviceを固定OSN同様のTwitch／空key設定で作成・safe保存する。既存serviceは復元を維持する。これは外部配信の実行ではない。
+- `DisableAudioDucking=true` の場合だけ起動時にWindows duckingを無効化し、終了時に当該音声sessionの設定を解除する。失敗は原典同様に起動を阻止しない。Windowsの `UserDuckingPreference` レジストリ値は原典同様に復元しない。共有設定への副作用を避けるため、実CTest fixtureはすべてfalseを明示し、true適用は実試験していない。
+- `obs_backend` build、source／集約source-facade／video／audio／settings／outputs／displayの7CTest成功。`pnpm run test:unit:app -- --runInBand app/obs` はtypecheckと15 suites／525 tests成功。変更したJS／TypeScriptの対象ESLint成功。
+- IPC host/connect/disconnect、multi-window共有所有者、故障復旧、既存UI・保存往復・package・外部配信は引き続き未完了。既定OSN入口は切り替えていない。
+
 ## 現時点の結論
 
 **メイン画面同等化は未完了。主要操作の接続・部分試験のPASSを、N Air全体の同等性や通常利用の完成と扱わない。** ユーザーから普通の操作で複数の差異が報告された。未検証だけでなく、明示的な別UI・起動処理の省略・応答方式の差が残っている。差異の総数や完成率は未確定。

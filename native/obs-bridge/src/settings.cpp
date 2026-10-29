@@ -1,6 +1,9 @@
 #include "settings.hpp"
 #include <windows.h>
 #include <dshow.h>
+#include <shlobj.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
 #include <wrl/client.h>
 #include <array>
 #include <cmath>
@@ -369,7 +372,16 @@ void WriteConfig(config_t* config, const char* section, const Json& parameters) 
 obs_service_t* Service(const Context& context, int index) {
   if (!context.getService) throw Failure("settings_dependency_unavailable", "Service owner hook is required");
   auto* service = context.getService(index);
-  if (!service) throw Failure("settings_dependency_unavailable", "Service has not been supplied by the output owner");
+  if (!service) {
+    if (!context.setService || context.configDirectory.empty())
+      throw Failure("settings_dependency_unavailable", "Default service requires setter and config directory");
+    RequireIdle(context);
+    auto document = DefaultServiceDocument();
+    context.setService(index, document);
+    service = context.getService(index);
+    if (!service) throw Failure("settings_apply_failed", "Output owner did not retain the default service");
+    PersistDocument(context, index == 0 ? "service.json" : "service1.json", document);
+  }
   return service;
 }
 Json Stream(const Context& context, int index) {
@@ -446,6 +458,7 @@ Json ConfigParameter(config_t* config, const char* section, const char* name, co
 }
 Json Advanced(const Context& context) {
   auto* basic = Required(context.basic); auto* global = Required(context.global);
+  InitializeDefaults(basic);
   if (!context.streamsInactive) throw Failure("settings_dependency_unavailable", "Stream activity hook is required");
   config_set_default_string(global, "General", "ProcessPriority", "Normal");
   config_set_default_string(basic, "Audio", "MonitoringDeviceName", "Default");
@@ -526,9 +539,15 @@ void SaveAdvanced(const Context& context, const Json& groups) {
   config_set_string(context.basic, "Audio", "MonitoringDeviceId", id.c_str());
   Flush(context.basic); Flush(context.global);
   if (!SetPriorityClass(GetCurrentProcess(), priorityClass)) throw Failure("settings_apply_failed", "Cannot set process priority");
-  context.advancedVideoChanged(); context.updateSourceCache();
+  context.advancedVideoChanged();
+  obs_set_audio_monitoring_device(actualName.c_str(), id.c_str());
+  // Fixed OSN only applies true on save; clearing the flag takes effect after restart.
+  if (config_get_bool(context.basic, "Audio", "DisableAudioDucking") && !ApplyAudioDucking(true))
+    throw Failure("settings_apply_failed", "Cannot disable Windows audio ducking");
+  context.updateSourceCache();
 }
 void OutputDefaults(config_t* config) {
+  InitializeDefaults(config);
   config_set_default_string(config, "Output", "Mode", "Simple");
   for (const auto* section : {"SimpleOutput", "AdvOut"}) {
     config_set_default_bool(config, section, "RecRB", section == std::string("SimpleOutput"));
@@ -839,6 +858,54 @@ Json VideoDevices() {
   if (FAILED(next)) throw Failure("device_enumeration_failed", "Video device enumeration failed");
   return devices;
 }
+}
+void InitializeDefaults(config_t* basic) {
+  Required(basic);
+  wchar_t directory[MAX_PATH] = {};
+  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYVIDEO, nullptr, SHGFP_TYPE_CURRENT, directory)))
+    throw Failure("settings_dependency_unavailable", "Windows Videos directory is unavailable");
+  const int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, directory, -1, nullptr, 0, nullptr, nullptr);
+  if (length <= 1) throw Failure("settings_dependency_unavailable", "Windows Videos directory is invalid");
+  std::string path(static_cast<size_t>(length), '\0');
+  if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, directory, -1, path.data(), length, nullptr, nullptr))
+    throw Failure("settings_dependency_unavailable", "Cannot encode Windows Videos directory");
+  path.pop_back();
+  config_set_default_string(basic, "SimpleOutput", "FilePath", path.c_str());
+  config_set_default_string(basic, "AdvOut", "RecFilePath", path.c_str());
+  config_set_default_string(basic, "AdvOut", "FFFilePath", path.c_str());
+  config_set_default_bool(basic, "Audio", "DisableAudioDucking", true);
+}
+Json DefaultServiceDocument() {
+  return {{"type", "rtmp_common"}, {"settings", {{"streamType", "rtmp_common"}, {"service", "Twitch"},
+    {"show_all", false}, {"server", "auto"}, {"key", ""}}}};
+}
+bool ApplyAudioDucking(bool disable) {
+  const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return false;
+  struct ComScope { bool owned; ~ComScope() { if (owned) CoUninitialize(); } } com{SUCCEEDED(initialized)};
+  if (disable) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", 0, nullptr,
+        REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) return false;
+    const DWORD preference = 3;
+    const auto status = RegSetValueExW(key, L"UserDuckingPreference", 0, REG_DWORD,
+      reinterpret_cast<const BYTE*>(&preference), sizeof(preference));
+    RegCloseKey(key);
+    if (status != ERROR_SUCCESS) return false;
+  }
+  Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+  Microsoft::WRL::ComPtr<IMMDevice> device;
+  Microsoft::WRL::ComPtr<IAudioSessionManager2> manager;
+  Microsoft::WRL::ComPtr<IAudioSessionControl> control;
+  Microsoft::WRL::ComPtr<IAudioSessionControl2> control2;
+  if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+      IID_PPV_ARGS(&enumerator)))) return false;
+  if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return false;
+  if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_INPROC_SERVER, nullptr,
+      reinterpret_cast<void**>(manager.GetAddressOf())))) return false;
+  if (FAILED(manager->GetAudioSessionControl(nullptr, 0, &control))) return false;
+  if (FAILED(control.As(&control2))) return false;
+  return SUCCEEDED(control2->SetDuckingPreference(disable));
 }
 Json Operation(const std::string& operation, const Json& args, const Context& context) {
   try {

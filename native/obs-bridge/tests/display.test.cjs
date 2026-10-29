@@ -10,6 +10,7 @@ const { test } = require('node:test');
 test('Display renders into a real Electron HWND and shuts down before OBS', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'obs-bridge-display-'));
   try {
+    await fs.writeFile(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
     const log = path.join(directory, 'result.json');
     const env = { ...process.env, OBS_BRIDGE_LOG: log, OBS_BRIDGE_CONFIG: directory };
     delete env.ELECTRON_RUN_AS_NODE;

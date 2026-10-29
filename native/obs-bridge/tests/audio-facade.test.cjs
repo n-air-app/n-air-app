@@ -93,6 +93,7 @@ function assertBatch(batch) {
 test('audio facade controls real fader volume and device-free meter lifecycle with asynchronous batches', async () => {
   const directory = path.join(__dirname, `.audio-facade-${randomUUID()}`);
   mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
   const { BridgeSession, NativeBridgeTransport, createSourceFacade, createAudioFacade } = loadFacades();
   const callbackErrors = [];
   let session;

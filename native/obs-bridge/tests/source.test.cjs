@@ -13,6 +13,7 @@ const addon = require(process.env.OBS_BRIDGE_ADDON);
 
 test('real libobs input lifecycle uses framed synchronous transport', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'nair-libobs-'));
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
   const connection = addon.create(process.env.OBS_BRIDGE_BACKEND, [], () => {});
   let sequence = 0;
   function request(operation, args = []) {

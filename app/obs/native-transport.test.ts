@@ -30,6 +30,14 @@ test('adapter preserves synchronous replies and passes argv and deadline separat
   }), 100);
 });
 
+test('orderly shutdown allows the bounded SDK mux drain before closing transport', () => {
+  const { connection, session } = setup();
+  session.request('backend.destroy');
+  expect(connection.request).toHaveBeenLastCalledWith(expect.any(String), 60000);
+  session.request('get');
+  expect(connection.request).toHaveBeenLastCalledWith(expect.any(String), 100);
+});
+
 test('events reach the session and can request from the callback', async () => {
   const { session, emit } = setup();
   const listener = jest.fn(() => session.request('get'));

@@ -77,6 +77,18 @@ test('extended Output saves recording bitmasks and prefixed encoder fields witho
   }]] });
 });
 
+test('Advanced ducking saves a boolean without inventing a separate ducking dispatch', () => {
+  const { NodeObs, request } = setup();
+  NodeObs.OBS_settings_saveSettings('Advanced', [{ nameSubCategory: 'Audio', parameters: [
+    parameter({ name: 'DisableAudioDucking', type: 'OBS_PROPERTY_BOOL', subType: '', currentValue: false }),
+  ] }]);
+  expect(request.mock.calls[0][0]).toMatchObject({ operation: 'settings.save', args: ['Advanced', [{
+    nameSubCategory: 'Audio', parameters: [
+      { name: 'DisableAudioDucking', type: 'OBS_PROPERTY_BOOL', subType: '', currentValue: false },
+    ],
+  }]] });
+});
+
 test('Hotkeys preserves the fixed OSN empty object, not an invented data array', () => {
   const { NodeObs, respond } = setup();
   respond.mockReturnValue({});

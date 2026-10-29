@@ -66,6 +66,7 @@ const normalized = (value, mainFps = value) => ({
 test('Video facade controls independent libobs canvases, global legacy config and lifecycle', () => {
   const directory = path.join(__dirname, `.video-facade-${randomUUID()}`);
   mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
   const { BridgeSession, NativeBridgeTransport, createVideoFacade, resolveVideoContext } = loadFacadeModules();
   let session;
   try {
@@ -198,7 +199,7 @@ test('Video legacy config survives a fresh backend and AdvVideo controls canvas 
   }
   try {
     writeFileSync(path.join(directory, 'basic.ini'),
-      '[AdvVideo]\nColorFormat=I420\nColorSpace=601\nColorRange=Full\n');
+      '[Audio]\nDisableAudioDucking=false\n\n[AdvVideo]\nColorFormat=I420\nColorSpace=601\nColorRange=Full\n');
     const first = start();
     first.canvas.video = { ...settings, outputFormat: 2, colorspace: 2, range: 0 };
     const configuredVideo = { ...normalized(settings), outputFormat: 1, colorspace: 1, range: 1 };
@@ -264,6 +265,7 @@ test('Video legacy config survives a fresh backend and AdvVideo controls canvas 
     second.session.close();
 
     writeFileSync(path.join(directory, 'basic.ini'), [
+      '[Audio]', 'DisableAudioDucking=false', '',
       '[Video]', 'FPSType=0', 'FPSCommon=unknown',
       'BaseCX=320', 'BaseCY=180', 'OutputCX=317', 'OutputCY=179',
       'ColorFormat=unknown', 'ColorSpace=unknown', 'ColorRange=unknown', 'ScaleType=unknown', '',

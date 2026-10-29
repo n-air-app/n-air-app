@@ -15,10 +15,11 @@ const addon = require(process.env.OBS_BRIDGE_ADDON);
 test('OSN source, filter and scene facades run synchronously against the real libobs process', async () => {
   const directory = path.join(__dirname, `.source-facade-${randomUUID()}`);
   mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
   let session;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'compatibility-facade']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'lifecycle-facade', 'compatibility-facade']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -35,14 +36,14 @@ test('OSN source, filter and scene facades run synchronously against the real li
     session = new BridgeSession('source-facade-integration',
       new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
       error => callbackErrors.push(error));
-    session.request('backend.init', ['ja-JP', directory, runtime]);
+    const facade = createCompatibilityFacade(session, runtime);
+    assert.equal(facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), facade.EVideoCodes.Success);
     for (const property of ['laggedFrames', 'totalFrames']) {
       assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
     }
     for (const channel of [-1, 0.5, 4294967296]) {
       assert.throws(() => session.request('global.setOutputSource', [channel, null]), { code: 'out_of_bounds' });
     }
-    const facade = createCompatibilityFacade(session);
     const { InputFactory, FilterFactory } = facade;
     assert.ok(facade.NodeObs.OBS_settings_getListCategories().includes('StreamSecond'));
     assert.ok(facade.NodeObs.OBS_settings_getSettings('General').data.length > 0);
@@ -537,8 +538,8 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(scenes().length, 0);
     assert.equal(SceneFactory.fromName('シーン 🎬'), null);
     const finalSource = InputFactory.create('color_source_v3', 'final-shutdown', {});
-    session.request('backend.destroy');
-    assert.throws(() => finalSource.settings, { code: 'not_initialized' });
+    facade.NodeObs.OBS_API_destroyOBS_API();
+    assert.throws(() => finalSource.settings, { code: 'session_closed' });
     session.close();
     assert.throws(() => InputFactory.types(), { code: 'session_closed' });
     assert.deepEqual(callbackErrors, []);

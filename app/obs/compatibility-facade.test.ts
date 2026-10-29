@@ -44,6 +44,16 @@ test('NodeObs retains settings, display and output methods with bound receivers'
   ]);
 });
 
+test('aggregate shutdown completes backend cleanup before closing the shared session', () => {
+  const { facade: f, request, close } = setup();
+  expect(f.EVideoCodes.Success).toBe(0);
+  f.NodeObs.OBS_API_destroyOBS_API();
+  f.NodeObs.OBS_API_destroyOBS_API();
+  expect(request.mock.calls.map(([message]) => message.operation)).toEqual(['backend.destroy']);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(request.mock.invocationCallOrder[0]).toBeLessThan(close.mock.invocationCallOrder[0]);
+});
+
 test('video identities are shared across the display and output facade', () => {
   const { facade: f, request } = setup();
   const video = f.Video.create();

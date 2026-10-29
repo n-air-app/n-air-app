@@ -880,6 +880,9 @@ class Backend {
     sources.clear();
     ids.clear();
     videos.clear();
+    if (basicConfig && config_get_bool(basicConfig.get(), "Audio", "DisableAudioDucking") &&
+        !bridge_settings::ApplyAudioDucking(false))
+      blog(LOG_WARNING, "Cannot restore Windows audio session ducking before shutdown");
     obs_shutdown();
     basicConfig.reset();
     globalConfig.reset();
@@ -906,6 +909,12 @@ class Backend {
       throw Error("config_failed", "Cannot open basic.ini");
     }
     basicConfig.reset(basic);
+    try {
+      bridge_settings::InitializeDefaults(basic);
+    } catch (const bridge_settings::Failure& failure) {
+      Stop();
+      throw Error(failure.code, failure.what());
+    }
     config_t* global = nullptr;
     const auto globalPath = Utf8(std::filesystem::u8path(config) / "global.ini");
     if (config_open(&global, globalPath.c_str(), CONFIG_OPEN_ALWAYS) != CONFIG_SUCCESS) {
@@ -989,12 +998,20 @@ class Backend {
       const auto service = loadDocument("service.json");
       const auto secondaryService = loadDocument("service1.json");
       if (!service.empty()) outputs->SetService(0, service);
+      else Dispatch("settings.get", Json::array({"Stream"}));
       if (!secondaryService.empty()) outputs->SetService(1, secondaryService);
+      else Dispatch("settings.get", Json::array({"StreamSecond"}));
       outputs->SetEncoderSettings(loadDocument("streamEncoder.json"), loadDocument("recordEncoder.json"));
     } catch (const Outputs::Failure& failure) {
       Stop();
       throw Error(failure.code, failure.what());
+    } catch (...) {
+      Stop();
+      throw;
     }
+    if (config_get_bool(basic, "Audio", "DisableAudioDucking") &&
+        !bridge_settings::ApplyAudioDucking(true))
+      blog(LOG_WARNING, "Cannot disable Windows audio ducking at startup");
     return 0;
   }
   Json Get(obs_source_t* source, const std::string& property) {

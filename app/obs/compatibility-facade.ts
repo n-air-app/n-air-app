@@ -2,6 +2,7 @@ import { createAudioFacade } from './audio-facade';
 import { BridgeSession } from './bridge-session';
 import { createDisplayFacade } from './display-facade';
 import { createGlobalFacade } from './global-facade';
+import { createLifecycleFacade } from './lifecycle-facade';
 import { createOutputFacade } from './output-facade';
 import { createSceneFacade } from './scene-facade';
 import { createSettingsFacade } from './settings-facade';
@@ -21,7 +22,8 @@ function bindNodeObs<T extends object>(facade: T): Pick<T, Extract<keyof T, `OBS
 }
 
 /** Creates the implemented OSN surface without changing the application's backend selection. */
-export function createCompatibilityFacade(session: BridgeSession) {
+export function createCompatibilityFacade(session: BridgeSession, runtimeDirectory?: string) {
+  const lifecycle = createLifecycleFacade(session, runtimeDirectory);
   const audio = createAudioFacade(session);
   const display = createDisplayFacade(session);
   const settings = createSettingsFacade(session);
@@ -36,7 +38,9 @@ export function createCompatibilityFacade(session: BridgeSession) {
     Volmeter: audio.Volmeter,
     VolmeterFactory: audio.VolmeterFactory,
     ERenderingMode: display.ERenderingMode,
+    EVideoCodes: lifecycle.EVideoCodes,
     NodeObs: {
+      ...lifecycle.NodeObs,
       ...bindNodeObs(settings.NodeObs),
       ...bindNodeObs(display.NodeObs),
       ...createOutputFacade(session),

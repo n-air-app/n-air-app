@@ -42,6 +42,7 @@ function parameter(settings, name) {
 test('Settings preserve General/Audio values across fresh backend processes and expose devices/video metadata', () => {
   const directory = path.join(__dirname, `.settings-${randomUUID()}`);
   mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
   for (const name of ['service.json', 'service1.json']) {
     writeFileSync(path.join(directory, name), JSON.stringify({
       type: 'rtmp_custom', settings: { server: 'rtmp://127.0.0.1/unused', key: '' },
@@ -93,12 +94,16 @@ test('Settings preserve General/Audio values across fresh backend processes and 
     session.request('video.set', [secondaryCanvas.id, 'video', { ...canvasSettings, baseWidth: 640, outputWidth: 640 }]);
     const advanced = get('Advanced');
     parameter(advanced, 'ColorSpace').currentValue = '601';
+    assert.equal(parameter(advanced, 'DisableAudioDucking').currentValue, false);
+    // Avoid changing the shared user's Windows communications preference in this test.
+    parameter(advanced, 'DisableAudioDucking').currentValue = false;
     assert.equal(save('Advanced', advanced), undefined);
     assert.deepEqual(session.request('video.get', [canvas.id, 'video']), { ...canvasSettings, colorspace: 1 });
     assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
       ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
     });
     assert.equal(parameter(get('Advanced'), 'ColorSpace').currentValue, '601');
+    assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
     session.request('video.destroy', [secondaryCanvas.id]);
     session.request('video.destroy', [canvas.id]);
     const video = get('Video');
@@ -120,9 +125,64 @@ test('Settings preserve General/Audio values across fresh backend processes and 
     assert.equal(parameter(get('Stream'), 'server').currentValue, 'rtmp://127.0.0.1:1935/unused');
     assert.equal(parameter(get('StreamSecond'), 'server').currentValue, 'rtmp://127.0.0.1:1936/unused');
     assert.equal(parameter(get('Advanced'), 'ColorSpace').currentValue, '601');
+    assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
     assert.equal(callbackErrors.length, 0);
     session.request('backend.destroy', []);
     assert.throws(() => get('General'), { code: 'not_initialized' });
+  } finally {
+    session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Fresh settings create fixed Twitch services and Windows recording paths without streaming', () => {
+  const directory = path.join(__dirname, `.settings-defaults-${randomUUID()}`);
+  mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
+  const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
+  let session;
+  function start() {
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000), () => {});
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    return createSettingsFacade(session).NodeObs;
+  }
+  try {
+    let settings = start();
+    for (const file of ['service.json', 'service1.json']) {
+      // Read before any settings.get: backend.init must already persist both defaults.
+      const document = JSON.parse(readFileSync(path.join(directory, file), 'utf8'));
+      assert.equal(document.type, 'rtmp_common');
+      assert.equal(document.settings.streamType, 'rtmp_common');
+      assert.equal(document.settings.service, 'Twitch');
+      assert.equal(document.settings.server, 'auto');
+      assert.equal(document.settings.show_all, false);
+      assert.equal(document.settings.key, '');
+    }
+    for (const category of ['Stream', 'StreamSecond']) {
+      const stream = settings.OBS_settings_getSettings(category);
+      assert.equal(parameter(stream, 'streamType').currentValue, 'rtmp_common');
+      assert.equal(parameter(stream, 'service').currentValue, 'Twitch');
+      assert.equal(parameter(stream, 'key').currentValue, '');
+    }
+    const output = settings.OBS_settings_getSettings('Output');
+    const recordingPath = parameter(output, 'FilePath').currentValue;
+    assert.equal(typeof recordingPath, 'string');
+    assert.ok(path.isAbsolute(recordingPath));
+    assert.ok(recordingPath.length > 3);
+    parameter(output, 'Mode').currentValue = 'Advanced';
+    settings.OBS_settings_saveSettings('Output', output.data);
+    const advanced = settings.OBS_settings_getSettings('Output');
+    assert.equal(parameter(advanced, 'RecFilePath').currentValue, recordingPath);
+    const customPath = path.join(directory, 'custom-recordings');
+    parameter(advanced, 'RecFilePath').currentValue = customPath;
+    settings.OBS_settings_saveSettings('Output', advanced.data);
+    session.request('backend.destroy', []);
+    session.close();
+    settings = start();
+    assert.equal(parameter(settings.OBS_settings_getSettings('Output'), 'RecFilePath').currentValue, customPath);
+    assert.equal(parameter(settings.OBS_settings_getSettings('StreamSecond'), 'service').currentValue, 'Twitch');
+    session.request('backend.destroy', []);
   } finally {
     session?.close();
     rmSync(directory, { recursive: true, force: true });
