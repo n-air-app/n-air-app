@@ -230,5 +230,15 @@
       "text": "日本語で書いてください。\n\n以下の形式で記載してください。\n\n# このpull requestが解決する内容\n# 動作確認手順\n# 関連するIssue（あれば）"
     }
   ],
-  "githubPullRequests.createDefaultBaseBranch": "createdFromBranch"
+  "githubPullRequests.createDefaultBaseBranch": "createdFromBranch",
+  "cmake.sourceDirectory": "C:/work/n-air-app/native/obs-bridge",
+  "cmake.buildDirectory": "${workspaceFolder}/native/obs-bridge/build",
+  "cmake.loggingLevel": "debug",
+  "cmake.useCMakePresets": "always",
+  "cmake.platform": "x64",
+  "cmake.configureSettings": {
+    "NODE_INCLUDE_DIR": "C:/Users/admin/.copilot/session-state/49122f12-78e0-4951-8f81-160ebd208278/files/node-sdk-24.22.1/node-v24.22.1/include/node",
+    "NODE_LIBRARY": "C:/Users/admin/.copilot/session-state/49122f12-78e0-4951-8f81-160ebd208278/files/node-sdk-24.22.1/node.lib",
+    "NODE_EXECUTABLE": "C:/nvm/v24.22.1/node.exe"
+  }
 }
