@@ -80,7 +80,9 @@ export class BridgeSession {
     if (reply.ok === true && isValue(reply.value)) return reply.value;
     if (reply.ok === false && isRecord(reply.error) && typeof reply.error.code === 'string'
       && typeof reply.error.message === 'string') {
-      throw new BridgeError(reply.error.code, reply.error.message);
+      const error = new BridgeError(reply.error.code, reply.error.message);
+      if (error.code === 'event_queue_overflow' || error.code === 'event_delivery_failed') this.close();
+      throw error;
     }
     return this.invalidReply();
   }

@@ -18,7 +18,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let session;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'compatibility-facade']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -28,7 +28,8 @@ test('OSN source, filter and scene facades run synchronously against the real li
     }
     const { BridgeSession } = require(path.join(directory, 'bridge-session.js'));
     const { NativeBridgeTransport } = require(path.join(directory, 'native-transport.js'));
-    const { createSourceFacade, resolveInputSource } = require(path.join(directory, 'source-facade.js'));
+    const { resolveInputSource } = require(path.join(directory, 'source-facade.js'));
+    const { createCompatibilityFacade } = require(path.join(directory, 'compatibility-facade.js'));
     const resolveInputSourceUid = source => resolveInputSource(session, source);
     const callbackErrors = [];
     session = new BridgeSession('source-facade-integration',
@@ -41,7 +42,11 @@ test('OSN source, filter and scene facades run synchronously against the real li
     for (const channel of [-1, 0.5, 4294967296]) {
       assert.throws(() => session.request('global.setOutputSource', [channel, null]), { code: 'out_of_bounds' });
     }
-    const { InputFactory, FilterFactory } = createSourceFacade(session);
+    const facade = createCompatibilityFacade(session);
+    const { InputFactory, FilterFactory } = facade;
+    assert.ok(facade.NodeObs.OBS_settings_getListCategories().includes('StreamSecond'));
+    assert.ok(facade.NodeObs.OBS_settings_getSettings('General').data.length > 0);
+    assert.throws(() => facade.NodeObs.OBS_service_getLastRecording(), { code: 'invalid_output' });
     assert.ok(FilterFactory.types().includes('gain_filter'));
     const initializedGain = FilterFactory.create('gain_filter', '初期化済み');
     assert.ok(initializedGain);

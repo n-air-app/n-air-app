@@ -58,6 +58,27 @@ test('backend operation errors do not terminate a healthy session', () => {
   expect(transport.close).not.toHaveBeenCalled();
 });
 
+test.each(['event_queue_overflow', 'event_delivery_failed'])('event delivery fault %s invalidates the session', async code => {
+  const { session, request, transport, unsubscribe, event } = setup();
+  const callback = jest.fn();
+  session.subscribe('signal', callback);
+  const handle = session.createHandle('input', '1');
+  event();
+  request.mockReturnValueOnce({
+    version: 1, session: session.id, sequence: 1, ok: false,
+    error: { code, message: 'Fresh backend required' },
+  });
+  expectCode(() => session.request('get'), code);
+  expectCode(() => session.request('next'), 'session_closed');
+  expectCode(() => session.resolveHandle(handle, 'input'), 'session_closed');
+  await Promise.resolve();
+  expect(callback).not.toHaveBeenCalled();
+  session.close();
+  expect(transport.close).toHaveBeenCalledTimes(1);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 test.each([
   null, {}, Promise.resolve(null),
   { version: 2, session: 'backend-1', sequence: 1, ok: true, value: null },

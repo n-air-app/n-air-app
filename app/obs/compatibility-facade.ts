@@ -1,0 +1,47 @@
+import { createAudioFacade } from './audio-facade';
+import { BridgeSession } from './bridge-session';
+import { createDisplayFacade } from './display-facade';
+import { createGlobalFacade } from './global-facade';
+import { createOutputFacade } from './output-facade';
+import { createSceneFacade } from './scene-facade';
+import { createSettingsFacade } from './settings-facade';
+import { createSourceFacade } from './source-facade';
+import { createTransitionFacade } from './transition-facade';
+import { createVideoFacade } from './video-facade';
+
+function bindNodeObs<T extends object>(facade: T): Pick<T, Extract<keyof T, `OBS_${string}`>> {
+  const methods: Record<string, unknown> = {};
+  // Spreading a class instance loses prototype methods and their receiver.
+  for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(facade))) {
+    if (!name.startsWith('OBS_')) continue;
+    const method = (facade as Record<string, unknown>)[name];
+    if (typeof method === 'function') methods[name] = method.bind(facade);
+  }
+  return methods as Pick<T, Extract<keyof T, `OBS_${string}`>>;
+}
+
+/** Creates the implemented OSN surface without changing the application's backend selection. */
+export function createCompatibilityFacade(session: BridgeSession) {
+  const audio = createAudioFacade(session);
+  const display = createDisplayFacade(session);
+  const settings = createSettingsFacade(session);
+  return {
+    ...createSourceFacade(session),
+    ...createSceneFacade(session),
+    ...createTransitionFacade(session),
+    ...createVideoFacade(session),
+    ...createGlobalFacade(session),
+    Fader: audio.Fader,
+    FaderFactory: audio.FaderFactory,
+    Volmeter: audio.Volmeter,
+    VolmeterFactory: audio.VolmeterFactory,
+    ERenderingMode: display.ERenderingMode,
+    NodeObs: {
+      ...bindNodeObs(settings.NodeObs),
+      ...bindNodeObs(display.NodeObs),
+      ...createOutputFacade(session),
+      RegisterVolmeterCallback: audio.NodeObs.RegisterVolmeterCallback.bind(audio.NodeObs),
+      RemoveVolmeterCallback: audio.NodeObs.RemoveVolmeterCallback.bind(audio.NodeObs),
+    },
+  };
+}

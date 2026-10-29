@@ -17,6 +17,9 @@
 - 修正SDKで全16CTest成功。`pnpm run test:unit:app -- --runInBand app/obs` はtypecheckと13 suites／503 tests成功。SourceCache専用2試験も合算予算・自動signal追従・実mediaのcachingを確認。遅延した自己update signalで再評価ループが起きる実装バグは適用settings snapshotの照合で修正した。
 - SDKは固定tag `30.2.4sl41`／commit `a14a0c90dd99ddc25d3079362bc18f2282560518` の独立checkoutからlibobsのみ再build。旧実験patchは含めない。検証runtimeのobs.dllだけ交換し、元DLLを保全した。元SHA256: `06A86CF702E2A9EE9D3DF2536DCE254EE0732EF9E6D772675EA64AEB4EF772E0`、検証DLL SHA256: `3E83122AEE6E9D0C8C06D3022C17CCCC2E0FB8109A8E6518A3061B1D0E4FCD34`。この手動交換は配布用SDK構築手順の完成を意味しない。
 
+- `createCompatibilityFacade(session)` を追加し、Source／Scene／Transition／Video／Global／Audio／Settings／Display／Outputsを同じsessionへ集約した。NodeObsのclassメソッドはreceiverを保持して公開し、factory別名と音声・出力callbackの独立性を維持する。型検査と14 suites／510 tests、集約入口経由の実libobs source-facade試験が成功。これは未実装の起動procedural API・enum・multi-window hostを補うものではなく、既定OSN入口は引き続き変更しない。
+- JS sessionは `event_queue_overflow`／`event_delivery_failed` を受けると通信を閉じ、全handleと予約callbackを失効する。通常のoperationエラーは従来どおり継続可能。故障後に同backendを使い続けないことを単体試験で確認した。fresh backend生成と利用側の復旧表示は残件。
+
 ## 現時点の結論
 
 **メイン画面同等化は未完了。主要操作の接続・部分試験のPASSを、N Air全体の同等性や通常利用の完成と扱わない。** ユーザーから普通の操作で複数の差異が報告された。未検証だけでなく、明示的な別UI・起動処理の省略・応答方式の差が残っている。差異の総数や完成率は未確定。

@@ -36,7 +36,7 @@ git apply C:\work\n-air-app\native\obs-bridge\patches\obs-30.2.4sl41-windows-mux
 - local fixture の helper 終了/reader stall 時は成功イベントを返さず、安全に終了すること。
 - 通常録画の stop と ffprobe/decode が引き続き成功すること。
 
-patch の適用・構造検証のみ実施済み。SDK 実ビルドと実 media 検証は親担当で、結果が揃うまで根本修正完了とは扱わない。
+固定commit `a14a0c90dd99ddc25d3079362bc18f2282560518` のclean checkoutに適用し、`libobs-only.cmake` をroot wrapperにした専用buildでlibobsを構築済み。修正版DLLを検証runtimeへ配置し、Replay-onlyと録画→Replayの2秒／10秒連続保存、ffprobeとffmpeg全decodeが成功した。保存中stop／session closeと配布SDKへの恒久接続は残件。詳細なhash・受入範囲は [最新検証結果](../../../docs/nair-obs-validation-plan.md) を参照。
 
 ## 独立 Windows pipe 試験
 
@@ -55,7 +55,7 @@ Windows SDK + MSVC の C11、Git、固定 SDK headers のみ必要。実SDKの`o
 - `mux-pipe-exit`: flush待機中の子終了でdestroy結果-1、10秒未満の完了を確認。
 - `mux-pipe-stall`: readerがshutdownも無視し、30秒timeout・同期IO取消し・5秒猶予後の子終了経路を実行。destroy結果-1、45秒未満の完了を確認。
 
-全件でpipeが所有した5個のhandleがdestroy後に閉じられたことを検査する。process全体のhandle数はCRT/Win32のlazy initializationに影響されるため参考値としてのみ表示する。inspection seamは同translation unitでprivate handleをsnapshotするだけで、create/write/destroyの実装を置換しない。named events/pipeは実Win32 APIで、fileやネットワークへの出力なし。成功・終了・stallの各caseは別processで隔離される。CTest timeoutはstallを含め50秒。これらはまだビルド・実行していない（親担当）。
+全件でpipeが所有した5個のhandleがdestroy後に閉じられたことを検査する。process全体のhandle数はCRT/Win32のlazy initializationに影響されるため参考値としてのみ表示する。inspection seamは同translation unitでprivate handleをsnapshotするだけで、create/write/destroyの実装を置換しない。named events/pipeは実Win32 APIで、fileやネットワークへの出力なし。成功・終了・stallの各caseは別processで隔離される。CTest timeoutはstallを含め50秒。4件ともビルド・CTest実行済みで成功した（stallは約35秒）。
 
 本担当では固定タグのフルOBS source checkoutは作成していない。既存 `obs-studio-node-0.25.56\build-ninja\CMakeCache.txt` はOSN project（Ninja / RelWithDebInfo）で、OBS SDK再ビルドcacheではない。`libobs-build` は空。
 
