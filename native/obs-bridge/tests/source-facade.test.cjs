@@ -16,10 +16,10 @@ test('OSN source, filter and scene facades run synchronously against the real li
   const directory = path.join(__dirname, `.source-facade-${randomUUID()}`);
   mkdirSync(directory);
   writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
-  let session;
+  let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'lifecycle-facade', 'compatibility-facade']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'lifecycle-facade', 'compatibility-facade', 'compatibility-host']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -30,13 +30,21 @@ test('OSN source, filter and scene facades run synchronously against the real li
     const { BridgeSession } = require(path.join(directory, 'bridge-session.js'));
     const { NativeBridgeTransport } = require(path.join(directory, 'native-transport.js'));
     const { resolveInputSource } = require(path.join(directory, 'source-facade.js'));
-    const { createCompatibilityFacade } = require(path.join(directory, 'compatibility-facade.js'));
-    const resolveInputSourceUid = source => resolveInputSource(session, source);
+    const { CompatibilityHost, EIPCError } = require(path.join(directory, 'compatibility-host.js'));
     const callbackErrors = [];
-    session = new BridgeSession('source-facade-integration',
-      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
-      error => callbackErrors.push(error));
-    const facade = createCompatibilityFacade(session, runtime);
+    let generation = 0;
+    const host = new CompatibilityHost(() => {
+      activeSession = new BridgeSession(`source-facade-integration-${++generation}`,
+        new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+        error => callbackErrors.push(error));
+      return activeSession;
+    }, runtime);
+    assert.equal(host.IPC.host('source-facade'), EIPCError.NORMAL_EXIT);
+    const session = activeSession;
+    const resolveInputSourceUid = source => resolveInputSource(session, source);
+    assert.equal(host.IPC.host('duplicate'), EIPCError.STILL_RUNNING);
+    assert.equal(host.IPC.connect('source-facade'), EIPCError.NORMAL_EXIT);
+    const facade = host.facade;
     assert.equal(facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), facade.EVideoCodes.Success);
     for (const property of ['laggedFrames', 'totalFrames']) {
       assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
@@ -538,13 +546,19 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(scenes().length, 0);
     assert.equal(SceneFactory.fromName('シーン 🎬'), null);
     const finalSource = InputFactory.create('color_source_v3', 'final-shutdown', {});
-    facade.NodeObs.OBS_API_destroyOBS_API();
+    host.IPC.disconnect();
     assert.throws(() => finalSource.settings, { code: 'session_closed' });
-    session.close();
+    host.IPC.disconnect();
     assert.throws(() => InputFactory.types(), { code: 'session_closed' });
+    assert.equal(host.IPC.host('source-facade'), EIPCError.NORMAL_EXIT);
+    assert.equal(host.facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), facade.EVideoCodes.Success);
+    const restarted = host.facade.InputFactory.create('color_source_v3', 'fresh-owner', { width: 64 });
+    assert.equal(restarted.width, 64);
+    restarted.release();
+    host.IPC.disconnect();
     assert.deepEqual(callbackErrors, []);
   } finally {
-    session?.close();
+    activeSession?.close();
     await rm(directory, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
   }
 });

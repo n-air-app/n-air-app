@@ -2,10 +2,9 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const Module = require('node:module');
-const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
@@ -60,14 +59,24 @@ function verifyMedia(file) {
   ], { timeout: 15000, stdio: 'pipe' });
 }
 
-for (const recordFirst of [true, false]) {
-  test(`${recordFirst ? 'Recording then replay' : 'Replay only'} produces fully decodable H264/audio files across repeated saves`, { timeout: 90000 }, async () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'obs-bridge-output-'));
-    writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\nFilenameFormatting=%CCYY-%MM-%DD %hh-%mm-%ss\nOverwriteIfExists=false\n\n[SimpleOutput]\nFilePath=${directory}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nStreamEncoder=x264\nStreamAudioEncoder=aac\nVBitrate=1000\nABitrate=160\nPreset=veryfast\nProfile=main\nUseAdvanced=false\nRecRBTime=10\nRecRBSize=64\nRecRBPrefix=Replay\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+for (const { recordFirst, lifecycle } of [
+  { recordFirst: true, lifecycle: 'repeated saves' },
+  { recordFirst: false, lifecycle: 'repeated saves' },
+  { recordFirst: true, lifecycle: 'stop while saving and restart' },
+  { recordFirst: false, lifecycle: 'destroy while saving and close session' },
+  { recordFirst: false, lifecycle: 'failed save then destroy' },
+]) {
+  test(`${recordFirst ? 'Recording then replay' : 'Replay only'}: ${lifecycle}`, { timeout: 90000 }, async () => {
+    const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
+    mkdirSync(fixtureRoot, { recursive: true });
+    const directory = mkdtempSync(path.join(fixtureRoot, 'output-'));
+    const mediaDirectory = path.join(directory, 'media');
+    mkdirSync(mediaDirectory);
+    writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\nFilenameFormatting=%CCYY-%MM-%DD %hh-%mm-%ss\nOverwriteIfExists=false\n\n[SimpleOutput]\nFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nStreamEncoder=x264\nStreamAudioEncoder=aac\nVBitrate=1000\nABitrate=160\nPreset=veryfast\nProfile=main\nUseAdvanced=false\nRecRBTime=10\nRecRBSize=64\nRecRBPrefix=Replay\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
     const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
     const callbackErrors = [];
     const session = new BridgeSession(randomUUID(),
-      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 60000),
       error => callbackErrors.push(error));
     const signals = [];
     try {
@@ -101,7 +110,66 @@ for (const recordFirst of [true, false]) {
       outputs.OBS_service_startReplayBuffer();
       await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'start'), 'replay start');
       const replayFiles = new Set();
-      for (const milliseconds of [2000, 10000]) {
+      if (lifecycle === 'failed save then destroy') {
+        await delay(2000);
+        // A file in place of the directory prevents the local mux helper opening
+        // its destination without changing SDK/plugin configuration.
+        rmSync(mediaDirectory, { recursive: true });
+        writeFileSync(mediaDirectory, 'destination blocked');
+        outputs.OBS_service_processReplayBufferHotkey();
+        await waitFor(() => signals.some(info => info.type === 'replay-buffer'
+          && (info.signal === 'writing_error' || (info.signal === 'stop' && info.code !== 0))), 'save failure');
+        assert.ok(signals.some(info => info.type === 'replay-buffer' && info.signal === 'writing'));
+        assert.ok(!signals.some(info => info.type === 'replay-buffer' && info.signal === 'wrote'));
+        const started = Date.now();
+        session.request('backend.destroy', []);
+        assert.ok(Date.now() - started < 45000, 'Failed save cleanup must finish within the shutdown budget');
+        assert.deepEqual(callbackErrors, []);
+        return;
+      }
+      if (lifecycle !== 'repeated saves') {
+        await delay(10000);
+        let interrupted = false;
+        let interruptError;
+        const unsubscribe = session.subscribe('output.signal', info => {
+          if (interrupted || info.type !== 'replay-buffer' || info.signal !== 'writing') return;
+          interrupted = true;
+          try {
+            assert.ok(!signals.some(signal => signal.type === 'replay-buffer' && signal.signal === 'wrote'),
+              'Lifecycle action must happen before save completion');
+            if (lifecycle.startsWith('stop')) outputs.OBS_service_stopReplayBuffer(false);
+            else session.request('backend.destroy', []);
+          } catch (error) { interruptError = error; }
+        });
+        outputs.OBS_service_processReplayBufferHotkey();
+        await waitFor(() => interrupted, 'save interruption');
+        unsubscribe();
+        if (interruptError) throw interruptError;
+        if (lifecycle.startsWith('destroy')) {
+          session.close();
+          const files = readdirSync(mediaDirectory).filter(file => file.endsWith('.mkv'));
+          assert.equal(files.length, 1, 'Teardown must finish the pending replay');
+          for (const file of files) verifyMedia(path.join(mediaDirectory, file));
+          assert.deepEqual(callbackErrors, []);
+          assert.throws(() => session.request('output.isActive', []), { code: 'session_closed' });
+          return;
+        }
+        await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'stop'), 'stop during save');
+        await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'wrote'), 'save completed after stop');
+        await waitFor(() => session.request('output.isActive', []) === false, 'all outputs idle');
+        const replayFile = outputs.OBS_service_getLastReplay();
+        verifyMedia(replayFile);
+        replayFiles.add(replayFile);
+        outputs.OBS_service_startRecording();
+        await waitFor(() => signals.filter(info => info.type === 'recording' && info.signal === 'start').length === 2, 'recording restart');
+        await delay(1500);
+        outputs.OBS_service_stopRecording();
+        await waitFor(() => signals.filter(info => info.type === 'recording' && info.signal === 'stop').length === 2, 'restarted recording stop');
+        verifyMedia(outputs.OBS_service_getLastRecording());
+        outputs.OBS_service_startReplayBuffer();
+        await waitFor(() => signals.filter(info => info.type === 'replay-buffer' && info.signal === 'start').length === 2, 'replay restart');
+      }
+      for (const milliseconds of lifecycle === 'repeated saves' ? [2000, 10000] : [2000]) {
         await delay(milliseconds);
         const previous = signals.filter(info => info.type === 'replay-buffer' && info.signal === 'wrote').length;
         outputs.OBS_service_processReplayBufferHotkey();
@@ -113,8 +181,10 @@ for (const recordFirst of [true, false]) {
         console.log('Replay diagnostics', JSON.stringify({ size: statSync(replayFile).size, diagnostics: wrote.diagnostics }));
         verifyMedia(replayFile);
       }
+      const previousStops = signals.filter(info => info.type === 'replay-buffer' && info.signal === 'stop').length;
       outputs.OBS_service_stopReplayBuffer(false);
-      await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'stop'), 'replay stop');
+      await waitFor(() => signals.filter(info => info.type === 'replay-buffer' && info.signal === 'stop').length > previousStops, 'replay stop');
+      await waitFor(() => session.request('output.isActive', []) === false, 'final outputs idle');
       assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
       assert.deepEqual(callbackErrors, []);
       outputs.OBS_service_removeCallback();

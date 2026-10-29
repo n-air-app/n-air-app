@@ -39,6 +39,12 @@ public:
   bool UsesVideo(const obs_video_info* canvas) const;
   // Call BEFORE resetting/removing the canvas, including an unchanged canvas identity.
   void ForgetVideo(const obs_video_info* canvas);
+  // Completes a replay mux already signaled as writing before releasing outputs.
+  // Invoke before backend teardown; transport hard-close cannot guarantee saved files.
+  // Waits at most 45s for mux completion (SDK drain/kill budget is 35s);
+  // this does not bound a Publisher violating its nonblocking contract.
+  // On output_shutdown_timeout, retains live callback/plugin ownership: caller
+  // MUST terminate the isolated backend instead of continuing obs_shutdown.
   void Stop();
 
 private:

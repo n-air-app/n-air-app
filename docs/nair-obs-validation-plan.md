@@ -26,7 +26,10 @@
 - Settings既定値を起動時に接続。Windows Videosディレクトリを録画先のdefaultにし、既存ユーザー設定は上書きしない。欠損した両serviceを固定OSN同様のTwitch／空key設定で作成・safe保存する。既存serviceは復元を維持する。これは外部配信の実行ではない。
 - `DisableAudioDucking=true` の場合だけ起動時にWindows duckingを無効化し、終了時に当該音声sessionの設定を解除する。失敗は原典同様に起動を阻止しない。Windowsの `UserDuckingPreference` レジストリ値は原典同様に復元しない。共有設定への副作用を避けるため、実CTest fixtureはすべてfalseを明示し、true適用は実試験していない。
 - `obs_backend` build、source／集約source-facade／video／audio／settings／outputs／displayの7CTest成功。`pnpm run test:unit:app -- --runInBand app/obs` はtypecheckと15 suites／525 tests成功。変更したJS／TypeScriptの対象ESLint成功。
-- IPC host/connect/disconnect、multi-window共有所有者、故障復旧、既存UI・保存往復・package・外部配信は引き続き未完了。既定OSN入口は切り替えていない。
+- 単一backend所有者の `CompatibilityHost` を追加。hostの重複起動拒否、同じ所有者へのconnect、disconnectでの正常終了、fresh processでの再起動を検証した。connectは同じJS所有者内の接続確認であり、別renderer間の通信を実装したものではない。子windowの既存サービスRPCとの製品統合は未完了。
+- Replay保存中の停止・正常終了・再起動と、保存先をファイルで塞いだ失敗からの終了を実libobsで確認。完了signalの通知例外でも保存中状態を解除し、writing_error後はSDK mux cleanupも確認する。終了待機は45秒に制限し、超過時は `output_shutdown_timeout` を返して所有権を保持する。以後はisolated backendをhard-closeし、危険な `obs_shutdown` を続行しない。生のsession.closeは保存保証のある正常終了ではない。allocation例外と45秒超過自体のfault injectionは未実施。
+- 追加変更後のsource-facade-libobs（所有者経由の起動・終了・fresh再起動）とoutputs-libobs（5ケース）が成功。`pnpm run test:unit:app -- --runInBand app/obs` はtypecheckと16 suites／536 tests成功。
+- multi-window共有接続の製品統合、故障復旧、既存UI・保存往復・package・外部配信は引き続き未完了。既定OSN入口は切り替えていない。
 
 ## 現時点の結論
 

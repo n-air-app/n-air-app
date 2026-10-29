@@ -1,9 +1,12 @@
 #include "outputs.hpp"
 #include <util/platform.h>
 #include <util/bmem.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <chrono>
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -65,6 +68,10 @@ struct Outputs::Impl {
     std::vector<obs_encoder_t*> audio;
     std::vector<Signal> signals;
     std::atomic<bool> pending{false};
+    std::atomic<bool> saving{false};
+    // writing_error precedes plugin pipe cleanup; only get_last_file/wrote
+    // proves the mux thread has left its writing phase.
+    std::atomic<bool> saveNeedsDrain{false};
     ~Entry() {
       if (output) {
         if (obs_output_active(output)) obs_output_force_stop(output);
@@ -92,6 +99,7 @@ struct Outputs::Impl {
   std::condition_variable wake;
   std::deque<Json> events;
   bool stopped = false;
+  bool shutdownTimedOut = false;
   bool subscribed = false;
   std::atomic<bool> failed{false};
   std::atomic<bool> exited{false};
@@ -99,7 +107,7 @@ struct Outputs::Impl {
 
   Impl(std::string session, Publisher publisher)
       : session(std::move(session)), publisher(std::move(publisher)), worker([this] { Publish(); }) {}
-  ~Impl() { Stop(); }
+  ~Impl() = default;
   void Check() const {
     if (stopped) throw Failure("session_closed", "Outputs are stopped");
     if (failed.load()) throw Failure("output_events_failed", "Output event delivery failed");
@@ -113,8 +121,20 @@ struct Outputs::Impl {
       ? static_cast<int>(config_get_int(basic, section, name)) : fallback;
   }
   bool Bool(const char* section, const char* name) const { return config_get_bool(basic, section, name); }
-  bool Active(const Entry& entry) const {
-    return entry.pending.load() || (entry.output && obs_output_active(entry.output));
+  bool Saving(Entry& entry) const {
+    if (entry.saving.load()) return true;
+    if (!entry.saveNeedsDrain.load()) return false;
+    calldata_t data;
+    calldata_init(&data);
+    const bool called = proc_handler_call(obs_output_get_proc_handler(entry.output), "get_last_file", &data);
+    const auto* path = calldata_string(&data, "path");
+    const bool finished = called && path && *path;
+    calldata_free(&data);
+    if (finished) entry.saveNeedsDrain.store(false);
+    return !finished;
+  }
+  bool Active(Entry& entry) const {
+    return entry.pending.load() || Saving(entry) || (entry.output && obs_output_active(entry.output));
   }
   bool IsActive() const {
     for (const auto& entry : entries) if (entry && Active(*entry)) return true;
@@ -146,6 +166,17 @@ struct Outputs::Impl {
   static void Callback(void* context, calldata_t* data) noexcept {
     auto& signal = *static_cast<Signal*>(context);
     auto& entry = *signal.entry;
+    const bool wrote = std::strcmp(signal.name, "wrote") == 0;
+    const bool writing = std::strcmp(signal.name, "writing") == 0;
+    const bool stop = std::strcmp(signal.name, "stop") == 0;
+    const bool completesSave = wrote || std::strcmp(signal.name, "writing_error") == 0
+      || (stop && calldata_int(data, "code") != 0);
+    if (stop || std::strcmp(signal.name, "deactivate") == 0) entry.pending.store(false);
+    if (writing) {
+      std::lock_guard<std::mutex> lock(entry.owner->mutex);
+      entry.saveNeedsDrain.store(true);
+      entry.saving.store(true);
+    }
     try {
       const std::string name = signal.name;
       int code = name == "stop" || name == "writing_error" ? static_cast<int>(calldata_int(data, "code")) : 0;
@@ -156,9 +187,17 @@ struct Outputs::Impl {
         if (detail && *detail) error = "Output failed";
         if (!code && !error.empty()) code = OBS_OUTPUT_ERROR;
       }
-      if (name == "stop" || name == "deactivate") entry.pending.store(false);
       entry.owner->Enqueue(entry, signal.name, code, error);
     } catch (...) { entry.owner->failed.store(true); }
+    // Allocation/serialization failure must not strand shutdown waiting for
+    // a completion event that the plugin has already delivered.
+    if (completesSave) {
+      std::lock_guard<std::mutex> lock(entry.owner->mutex);
+      // Entry may be released after this lock is dropped; do not access it below.
+      entry.saving.store(false);
+      if (wrote) entry.saveNeedsDrain.store(false);
+      entry.owner->wake.notify_all();
+    }
   }
   void Publish() noexcept {
     try {
@@ -185,8 +224,36 @@ struct Outputs::Impl {
     if (worker.joinable()) {
       worker.join();
     }
-    // No callback performs transport IO; contexts remain alive while libobs drains signals.
-    for (auto& entry : entries) entry.reset();
+    // libobs output release may defer plugin destruction.  Wait for a replay
+    // mux already in progress before obs_shutdown or transport process exit.
+    // The fixed SDK bounds a stalled mux pipe's drain/cancellation.
+    if (shutdownTimedOut)
+      throw Failure("output_shutdown_timeout", "Replay mux shutdown timed out; terminate backend process");
+    {
+      std::unique_lock<std::mutex> lock(mutex);
+      // SDK drain (30s) + child termination grace (5s), with scheduling margin.
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+      for (;;) {
+        bool saving = false;
+        for (const auto& entry : entries) if (entry && Saving(*entry)) saving = true;
+        if (!saving) break;
+        if (std::chrono::steady_clock::now() >= deadline) {
+          shutdownTimedOut = true;
+          failed.store(true);
+          // Do not release a plugin/encoder or callback context still in use.
+          // The caller must hard-close the isolated backend, not obs_shutdown.
+          throw Failure("output_shutdown_timeout", "Replay mux shutdown timed out; terminate backend process");
+        }
+        // writing_error has no subsequent success signal after plugin cleanup.
+        wake.wait_until(lock, std::min(deadline,
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(20)));
+      }
+    }
+    for (auto& entry : entries) {
+      if (!entry) continue;
+      if (entry->output && obs_output_active(entry->output)) obs_output_force_stop(entry->output);
+      entry.reset();
+    }
     for (auto*& service : serviceObjects) { if (service) obs_service_release(service); service = nullptr; }
     canvases.fill(nullptr);
   }
@@ -569,7 +636,14 @@ struct Outputs::Impl {
 
 Outputs::Outputs(std::string session, Publisher publisher)
     : impl_(std::make_unique<Impl>(std::move(session), std::move(publisher))) {}
-Outputs::~Outputs() = default;
+Outputs::~Outputs() {
+  try { impl_->Stop(); }
+  catch (...) {
+    // A timed-out mux owns these callback contexts.  Keep them alive until
+    // isolated-process termination rather than run unsafe plugin destruction.
+    impl_.release();
+  }
+}
 void Outputs::SetConfigs(config_t* basic, config_t* global) {
   impl_->Check();
   if (IsActive()) throw Failure("output_active", "Cannot replace configuration while outputs are active");
