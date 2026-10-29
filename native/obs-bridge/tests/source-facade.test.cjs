@@ -131,6 +131,14 @@ test('OSN source, filter and scene facades run synchronously against the real li
       assert.equal(properties.get('nair_missing_property'), undefined);
       return entries;
     }
+    const privateInput = InputFactory.createPrivate('color_source', 'private input', { width: 64, height: 32 });
+    assert.equal(privateInput.width, 64);
+    assert.equal(InputFactory.fromName('private input'), null);
+    privateInput.load();
+    privateInput.release();
+    const hotkeyInput = InputFactory.create('color_source', 'hotkey input', { width: 32, height: 32 }, {});
+    assert.equal(hotkeyInput.width, 32);
+    hotkeyInput.release();
     const colorProperties = source.properties;
     const colorEntries = propertyEntries(colorProperties);
     assert.ok(colorEntries.length >= 3);
@@ -152,6 +160,14 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(source.properties.get('color').value, 0x00123456);
     assert.equal(widthProperty.value, 320);
     source.enabled = true;
+    source.load();
+    source.sendMouseMove({ modifiers: 0, x: -3, y: 5 }, false);
+    source.sendMouseClick({ modifiers: 0, x: 3, y: 5 }, 0, false, 1);
+    source.sendMouseWheel({ modifiers: 0, x: 3, y: 5 }, 0, -120);
+    source.sendFocus(true);
+    source.sendKeyClick({ modifiers: 0, text: 'あ', nativeModifiers: 0, nativeScancode: 0, nativeVkey: 65 }, false);
+    assert.throws(() => source.sendMouseClick({ modifiers: 0, x: 0, y: 0 }, 3, false, 1), { code: 'invalid_argument' });
+    assert.equal(source.settings.width, 480);
 
     const propertyGain = FilterFactory.create('gain_filter', 'property gain', { db: -4.5 });
     const gainProperties = propertyGain.properties;

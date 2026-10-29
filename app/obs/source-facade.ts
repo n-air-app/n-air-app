@@ -2,6 +2,23 @@ import { BridgeError, BridgeHandle, BridgeSession, BridgeValue } from './bridge-
 import { getSourceProperties, SourceProperties } from './source-properties';
 
 export type SourceSettings = { [key: string]: BridgeValue };
+export interface SourceMouseEvent {
+  modifiers: number;
+  x: number;
+  y: number;
+}
+export interface SourceKeyEvent {
+  modifiers: number;
+  text: string;
+  nativeModifiers: number;
+  nativeScancode: number;
+  nativeVkey: number;
+}
+
+function mouseEvent(event: SourceMouseEvent): SourceSettings {
+  return { modifiers: Number(event.modifiers) >>> 0, x: Number(event.x) | 0, y: Number(event.y) | 0 };
+}
+
 export interface SourceTimeSpec {
   readonly sec: number;
   readonly nsec: number;
@@ -238,13 +255,32 @@ export class InputSource {
   duplicate(..._args: unknown[]): never { return unsupported('duplicate'); }
   copyFilters(..._args: unknown[]): never { return unsupported('copyFilters'); }
   sendMessage(..._args: unknown[]): never { return unsupported('sendMessage'); }
-  load(): never { return unsupported('load'); }
+  load(): void { this.interact('load'); }
   callHandler(..._args: unknown[]): never { return unsupported('callHandler'); }
-  sendMouseClick(..._args: unknown[]): never { return unsupported('sendMouseClick'); }
-  sendMouseMove(..._args: unknown[]): never { return unsupported('sendMouseMove'); }
-  sendMouseWheel(..._args: unknown[]): never { return unsupported('sendMouseWheel'); }
-  sendFocus(..._args: unknown[]): never { return unsupported('sendFocus'); }
-  sendKeyClick(..._args: unknown[]): never { return unsupported('sendKeyClick'); }
+  sendMouseClick(event: SourceMouseEvent, type: number, mouseUp: boolean, clickCount: number): void {
+    this.interact('mouseClick', [mouseEvent(event), Number(type) >>> 0, Boolean(mouseUp), Number(clickCount) >>> 0]);
+  }
+  sendMouseMove(event: SourceMouseEvent, mouseLeave: boolean): void {
+    this.interact('mouseMove', [mouseEvent(event), Boolean(mouseLeave)]);
+  }
+  sendMouseWheel(event: SourceMouseEvent, xDelta: number, yDelta: number): void {
+    this.interact('mouseWheel', [mouseEvent(event), Number(xDelta) | 0, Number(yDelta) | 0]);
+  }
+  sendFocus(focus: boolean): void { this.interact('focus', [Boolean(focus)]); }
+  sendKeyClick(event: SourceKeyEvent, keyUp: boolean): void {
+    this.interact('keyClick', [{
+      modifiers: Number(event.modifiers) >>> 0,
+      text: String(event.text),
+      nativeModifiers: Number(event.nativeModifiers) >>> 0,
+      nativeScancode: Number(event.nativeScancode) >>> 0,
+      nativeVkey: Number(event.nativeVkey) >>> 0,
+    }, Boolean(keyUp)]);
+  }
+
+  private interact(action: string, args: BridgeValue[] = []): void {
+    const value = this.session.request('source.interact', [this.uid(), action, ...args]);
+    if (value !== null) invalidValue(this.session);
+  }
   get seek(): number { return this.mediaNumber('time'); }
   set seek(value: number) {
     const id = this.uid();
@@ -318,15 +354,16 @@ export class InputFactoryFacade {
   }
 
   create(type: string, name: string, settings: SourceSettings = {}, hotkeys?: SourceSettings): InputSource | null {
-    if (hotkeys !== undefined) return unsupported('create hotkeys');
-    return this.wrap(this.session.request('source.create', [type, name, settings]));
+    return this.wrap(this.session.request('source.create', [type, name, settings, ...(hotkeys === undefined ? [] : [hotkeys])]));
   }
 
   fromName(name: string): InputSource | null {
     return this.wrap(this.session.request('source.fromName', [name]));
   }
 
-  createPrivate(..._args: unknown[]): never { return unsupported('createPrivate'); }
+  createPrivate(type: string, name: string, settings: SourceSettings = {}): InputSource | null {
+    return this.wrap(this.session.request('source.createPrivate', [type, name, settings]));
+  }
   getPublicSources(): never { return unsupported('getPublicSources'); }
 
   private wrap(value: BridgeValue): InputSource | null {

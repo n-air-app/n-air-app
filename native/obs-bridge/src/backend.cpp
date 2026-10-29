@@ -1056,7 +1056,7 @@ class Backend {
       }
       throw Error("unsupported_operation", "Transition operation is not implemented");
     }
-    if (operation == "source.create" || operation == "filter.create") {
+    if (operation == "source.create" || operation == "source.createPrivate" || operation == "filter.create") {
       const auto type = Text(args.at(0)), name = Text(args.at(1));
       const auto enumerate = operation == "filter.create" ? obs_enum_filter_types : obs_enum_input_types;
       const char* registered = nullptr;
@@ -1075,7 +1075,10 @@ class Backend {
           throw Error("not_initialized", "Initialize video before creating a video filter");
       }
       Data settings(args.at(2));
-      return Register(obs_source_create(type.c_str(), name.c_str(), settings.value, nullptr));
+      if (operation == "source.createPrivate")
+        return Register(obs_source_create_private(type.c_str(), name.c_str(), settings.value));
+      Data hotkeys(args.size() > 3 ? args.at(3) : Json::object());
+      return Register(obs_source_create(type.c_str(), name.c_str(), settings.value, hotkeys.value));
     }
     if (operation == "source.fromName") {
       SourceRef source(obs_get_source_by_name(Text(args.at(0)).c_str()), obs_source_release);
@@ -1116,6 +1119,44 @@ class Backend {
           throw Error("invalid_argument", "Invalid filter order movement");
         obs_source_filter_set_order(source, filter.get(), static_cast<obs_order_movement>(movement));
       }
+      return nullptr;
+    }
+    if (operation == "source.interact") {
+      if (obs_source_get_type(source) != OBS_SOURCE_TYPE_INPUT)
+        throw Error("invalid_argument", "Interaction requires an input source");
+      const auto action = Text(args.at(1));
+      auto integer = [](const Json& value, double min, double max) -> int64_t {
+        if (!value.is_number_integer() || value.get<double>() < min || value.get<double>() > max)
+          throw Error("invalid_argument", "Interaction integer is out of range");
+        return value.get<int64_t>();
+      };
+      auto u32 = [&](const Json& value) { return static_cast<uint32_t>(integer(value, 0, UINT32_MAX)); };
+      auto i32 = [&](const Json& value) { return static_cast<int32_t>(integer(value, INT32_MIN, INT32_MAX)); };
+      if (action == "load") obs_source_load(source);
+      else if (action == "focus") obs_source_send_focus(source, args.at(2).get<bool>());
+      else if (action == "keyClick") {
+        const auto& value = args.at(2);
+        auto text = Text(value.at("text"));
+        obs_key_event event{};
+        event.modifiers = u32(value.at("modifiers"));
+        event.text = text.data();
+        event.native_modifiers = u32(value.at("nativeModifiers"));
+        event.native_scancode = u32(value.at("nativeScancode"));
+        event.native_vkey = u32(value.at("nativeVkey"));
+        obs_source_send_key_click(source, &event, args.at(3).get<bool>());
+      } else if (action == "mouseClick" || action == "mouseMove" || action == "mouseWheel") {
+        const auto& value = args.at(2);
+        obs_mouse_event event{};
+        event.modifiers = u32(value.at("modifiers"));
+        event.x = i32(value.at("x"));
+        event.y = i32(value.at("y"));
+        if (action == "mouseClick") {
+          const auto button = u32(args.at(3));
+          if (button > 2) throw Error("invalid_argument", "Unknown mouse button");
+          obs_source_send_mouse_click(source, &event, static_cast<int32_t>(button), args.at(4).get<bool>(), u32(args.at(5)));
+        } else if (action == "mouseMove") obs_source_send_mouse_move(source, &event, args.at(3).get<bool>());
+        else obs_source_send_mouse_wheel(source, &event, i32(args.at(3)), i32(args.at(4)));
+      } else throw Error("invalid_argument", "Unknown interaction action");
       return nullptr;
     }
     if (operation == "source.mediaGet") {

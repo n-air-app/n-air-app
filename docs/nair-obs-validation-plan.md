@@ -676,6 +676,14 @@ outputsの接続停止とcanvas再設定の連動はoutputs実装時に接続す
 - CMake Tools build成功。初回全6CTestは成功、共通属性追加後は上記fixtureだけ失敗し、修正後のfocused CTestは成功。`pnpm run test:unit:app --runInBand --testPathPatterns=app/obs`はtypecheckと10スイート・424テスト成功。対象3ファイルのESLintも成功。nullable型のテストfixtureを修正し、import順は既存ESLint autofixで整えた。
 - Global接続は実libobs受入済みだが、fadeの画素・所要時間・完了イベント、既存UI、録画／配信／保存往復は未受入。既定OSN経路は切り替えていない。
 
+### Input interaction／load／private作成の限定受入
+
+- Inputのload、mouse click／move／wheel、focus、key clickを同期native経路へ接続した。整数は固定clientの32bit変換を維持し、座標はlibobsのsigned表現、wheelはsigned delta、キー文字列はUTF-8で送る。nativeは範囲、不明action、不正mouse button、Input以外を呼出前に拒否する。
+- private Input作成と公開Input作成時hotkeys転送を接続した。private sourceは公開名前検索に出ないことを確認した。getPublicSources／callHandler／複製等はまだ明示未対応。
+- CMake Tools build成功。interaction追加後の全6CTest成功。private／hotkeys追加後は`source-facade-libobs`成功。`pnpm run test:unit:app --runInBand --testPathPatterns=app/obs/source-facade`はtypecheckと97テスト成功。対象ESLint成功。
+- 初回native buildは固定SDKのkey textがmutable pointerのため失敗し、所有文字列のdataを呼出期間だけ渡す形へ修正して成功。並行作成中のDisplay／Settings test型エラーは担当側で修正後、typecheck成功。
+- native fixtureは非interaction色ソースで安全な呼出と非変更を確認したもの。ブラウザソースの実入力・フォーカス・日本語キー動作は未受入であり、製品のinteraction完成とはしない。
+
 ## 完了判定と引き継ぎルール
 
 - P1～P5について実UIで再現→修正→OSN比較受入まで完了し、ユーザー報告との対応を記録する。

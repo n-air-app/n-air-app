@@ -32,6 +32,37 @@ function expectCode(action: () => unknown, code: string) {
   }
 }
 
+test('input interactions preserve native integer conversions and synchronous completion', () => {
+  const { create, request } = setup();
+  const source = create();
+  const mouse = { modifiers: -1, x: -2.9, y: 4294967297 };
+  source.load();
+  source.sendMouseMove(mouse, false);
+  source.sendMouseClick(mouse, 1, true, 2.9);
+  source.sendMouseWheel(mouse, -3.9, 4.9);
+  source.sendFocus(true);
+  source.sendKeyClick({ modifiers: -1, text: 'あ', nativeModifiers: 0, nativeScancode: 30, nativeVkey: 65 }, true);
+  expect(request.mock.calls.slice(1).map(([message]) => message.args)).toEqual([
+    ['9007199254740993', 'load'],
+    ['9007199254740993', 'mouseMove', { modifiers: 4294967295, x: -2, y: 1 }, false],
+    ['9007199254740993', 'mouseClick', { modifiers: 4294967295, x: -2, y: 1 }, 1, true, 2],
+    ['9007199254740993', 'mouseWheel', { modifiers: 4294967295, x: -2, y: 1 }, -3, 4],
+    ['9007199254740993', 'focus', true],
+    ['9007199254740993', 'keyClick', { modifiers: 4294967295, text: 'あ', nativeModifiers: 0, nativeScancode: 30, nativeVkey: 65 }, true],
+  ]);
+  expect(request.mock.calls.slice(1).every(([message]) => message.operation === 'source.interact')).toBe(true);
+});
+
+test('input interaction rejects malformed acknowledgements and closed sessions', () => {
+  const { create, respond, close, request } = setup();
+  const source = create();
+  respond.mockReturnValueOnce(false);
+  expectCode(() => source.sendFocus(true), 'invalid_reply');
+  expect(close).toHaveBeenCalledTimes(1);
+  expectCode(() => source.load(), 'session_closed');
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
 test('factory operations preserve synchronous results, settings and opaque UID strings', () => {
   const { InputFactory, respond, request } = setup();
   respond.mockReturnValueOnce(['test_input', 'other_input']);
@@ -61,6 +92,17 @@ test('input UID resolution validates wrapper identity, session and lifetime with
   const live = create();
   session.close();
   expectCode(() => resolveInputSource(session, live), 'session_closed');
+});
+
+test('private sources and creation hotkeys retain their distinct native contracts', () => {
+  const { InputFactory, respond, request } = setup();
+  respond.mockReturnValueOnce({ id: 'private-id', kind: 'input' });
+  expect(InputFactory.createPrivate('type', 'private', { width: 2 })).toBeInstanceOf(InputSource);
+  InputFactory.create('type', 'public', {}, { mute: [] });
+  expect(request.mock.calls.map(([message]) => [message.operation, message.args])).toEqual([
+    ['source.createPrivate', ['type', 'private', { width: 2 }]],
+    ['source.create', ['type', 'public', {}, { mute: [] }]],
+  ]);
 });
 
 test('default settings and missing sources use the documented protocol', () => {
@@ -354,11 +396,8 @@ test('unsupported APIs fail explicitly without issuing requests', () => {
   const source = create();
   for (const action of [
     () => source.copyFilters(null), () => source.duplicate(), () => source.sendMessage({}),
-    () => source.load(), () => source.callHandler('handler', ''),
-    () => source.sendMouseClick({}), () => source.sendMouseMove({}), () => source.sendMouseWheel({}),
-    () => source.sendFocus(true), () => source.sendKeyClick({}),
-    () => InputFactory.createPrivate('type', 'name'), () => InputFactory.getPublicSources(),
-    () => InputFactory.create('type', 'name', {}, {}),
+    () => source.callHandler('handler', ''),
+    () => InputFactory.getPublicSources(),
   ]) expectCode(action, 'not_implemented');
   expect(request).toHaveBeenCalledTimes(1);
 });
