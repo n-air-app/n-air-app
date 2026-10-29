@@ -284,8 +284,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
     removed.remove();
     assert.equal(InputFactory.fromName('remove'), null);
     assert.throws(() => removed.name, { code: 'invalid_reference' });
-    const { createSceneFacade } = require(path.join(directory, 'scene-facade.js'));
-    const { SceneFactory, scenes } = createSceneFacade(session);
+    const { SceneFactory, scenes } = facade;
     const scene = SceneFactory.create('シーン 🎬');
     assert.ok(scene);
     assert.equal(SceneFactory.fromName('missing'), null);
@@ -318,8 +317,8 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.deepEqual(scene.getItems().map(value => value.id), [sibling.id, item.id]);
     scene.orderItems([item.id, sibling.id]);
     assert.deepEqual(scene.getItems().map(value => value.id), [sibling.id, item.id]);
-    const { createVideoFacade, resolveVideoContext } = require(path.join(directory, 'video-facade.js'));
-    const { VideoFactory } = createVideoFacade(session);
+    const { resolveVideoContext } = require(path.join(directory, 'video-facade.js'));
+    const { VideoFactory } = facade;
     const firstCanvas = VideoFactory.create();
     const secondCanvas = VideoFactory.create();
     const canvasSettings = {
@@ -409,10 +408,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.ok(surviving.video.baseWidth > 0);
     secondCanvas.destroy();
 
-    const { createTransitionFacade } = require(path.join(directory, 'transition-facade.js'));
-    const { TransitionFactory } = createTransitionFacade(session);
-    const { createGlobalFacade } = require(path.join(directory, 'global-facade.js'));
-    const { Global } = createGlobalFacade(session);
+    const { TransitionFactory, Global } = facade;
     assert.equal(Global.locale, 'ja-JP');
     Global.locale = 'en-US';
     assert.equal(Global.locale, 'en-US');
