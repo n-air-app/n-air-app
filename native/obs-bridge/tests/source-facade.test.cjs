@@ -35,6 +35,12 @@ test('OSN source, filter and scene facades run synchronously against the real li
       new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
       error => callbackErrors.push(error));
     session.request('backend.init', ['ja-JP', directory, runtime]);
+    for (const property of ['laggedFrames', 'totalFrames']) {
+      assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
+    }
+    for (const channel of [-1, 0.5, 4294967296]) {
+      assert.throws(() => session.request('global.setOutputSource', [channel, null]), { code: 'out_of_bounds' });
+    }
     const { InputFactory, FilterFactory } = createSourceFacade(session);
     assert.ok(FilterFactory.types().includes('gain_filter'));
     const initializedGain = FilterFactory.create('gain_filter', '初期化済み');
@@ -418,6 +424,13 @@ test('OSN source, filter and scene facades run synchronously against the real li
     Global.setOutputSource(0, scene);
     assert.equal(Global.getOutputSource(0).name, scene.name);
     Global.setOutputSource(0, scene.source);
+    assert.equal(Global.getOutputSource(0).name, scene.name);
+    for (const channel of [64, 4294967295]) {
+      assert.throws(() => Global.setOutputSource(channel, retained), { code: 'out_of_bounds' });
+      assert.throws(() => Global.getOutputSource(channel), { code: 'out_of_bounds' });
+      assert.equal(Global.getOutputSource(0).name, scene.name);
+    }
+    assert.throws(() => session.request('global.setOutputSource', [0, 'unknown-source']), { code: 'invalid_reference' });
     assert.equal(Global.getOutputSource(0).name, scene.name);
     Global.setOutputSource(0, null);
     assert.throws(() => Global.setOutputSource(64, retained), { code: 'out_of_bounds' });

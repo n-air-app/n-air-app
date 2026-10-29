@@ -5,6 +5,11 @@
 #include <limits>
 #include <mutex>
 #include "audio-meters.hpp"
+#include "settings.hpp"
+#include "source-cache.hpp"
+#include "displays.hpp"
+#include "outputs.hpp"
+#include "event-queue.hpp"
 #include <util/base.h>
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
@@ -54,12 +59,20 @@ bool Write(HANDLE pipe, const void* buffer, uint32_t size) {
   }
   return true;
 }
-std::mutex outputMutex;
-bool WriteFrame(uint32_t sequence, const Json& value) {
+std::timed_mutex outputMutex;
+bool WriteFrame(uint32_t sequence, const Json& value, const std::atomic<bool>* cancelled = nullptr) {
   const auto body = value.dump();
   if (body.size() > MaxPayload) return false;
   const std::array<uint32_t, 2> header{sequence, static_cast<uint32_t>(body.size())};
-  std::lock_guard<std::mutex> lock(outputMutex);
+  std::unique_lock<std::timed_mutex> lock(outputMutex, std::defer_lock);
+  if (cancelled) {
+    while (!lock.try_lock_for(std::chrono::milliseconds(10))) {
+      if (cancelled->load(std::memory_order_acquire)) return false;
+    }
+    if (cancelled->load(std::memory_order_acquire)) return false;
+  } else {
+    lock.lock();
+  }
   const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
   return Write(output, header.data(), sizeof(header)) && Write(output, body.data(), header[1]);
 }
@@ -84,6 +97,10 @@ class Backend {
   uint64_t nextFaderId = 0;
   std::map<std::string, obs_fader_t*> faders;
   std::unique_ptr<AudioMeters> meters;
+  std::unique_ptr<Displays> displays;
+  std::unique_ptr<EventQueue> events;
+  std::unique_ptr<Outputs> outputs;
+  std::unique_ptr<bridge_source_cache::SourceCache> sourceCache;
 
   static Json AudioNumber(float value) {
     if (std::isfinite(value)) return value;
@@ -140,6 +157,32 @@ class Backend {
     throw Error("unsupported_property", "Fader property is not implemented");
   }
   std::unique_ptr<config_t, decltype(&config_close)> basicConfig{nullptr, config_close};
+  std::unique_ptr<config_t, decltype(&config_close)> globalConfig{nullptr, config_close};
+  std::string configDirectory;
+
+  static bool AllOutputsInactive() {
+    bool inactive = true;
+    obs_enum_outputs([](void* data, obs_output_t* output) -> bool {
+      if (obs_output_active(output)) *static_cast<bool*>(data) = false;
+      return *static_cast<bool*>(data);
+    }, &inactive);
+    return inactive;
+  }
+
+  static std::vector<std::pair<uint32_t, uint32_t>> DisplayResolutions() {
+    std::vector<std::pair<uint32_t, uint32_t>> result;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+      MONITORINFO info{sizeof(MONITORINFO)};
+      if (GetMonitorInfoW(monitor, &info)) {
+        auto& resolutions = *reinterpret_cast<std::vector<std::pair<uint32_t, uint32_t>>*>(data);
+        const auto width = info.rcMonitor.right - info.rcMonitor.left;
+        const auto height = info.rcMonitor.bottom - info.rcMonitor.top;
+        if (width > 0 && height > 0) resolutions.emplace_back(width, height);
+      }
+      return TRUE;
+    }, reinterpret_cast<LPARAM>(&result));
+    return result;
+  }
 
   static Json VideoInfo(const obs_video_info& info) {
     return {{"fpsNum", info.fps_num}, {"fpsDen", info.fps_den}, {"fpsType", info.fps_type},
@@ -254,6 +297,28 @@ class Backend {
       {"range", ConfigRange("Video")},
       {"scaleType", scale == "bicubic" ? OBS_SCALE_BICUBIC : scale == "lanczos" ? OBS_SCALE_LANCZOS : OBS_SCALE_BILINEAR}};
   }
+  void ApplyAdvancedVideo() {
+    if (outputs->IsActive() || !AllOutputsInactive())
+      throw Error("output_active", "Cannot apply advanced video settings while an output is active");
+    obs_video_info first{};
+    if (!obs_get_video_info(&first))
+      throw Error("not_initialized", "Video is not initialized");
+    outputs->InvalidatePreparedOutputs();
+    for (const auto& entry : videos) {
+      entry.second->output_format = static_cast<video_format>(ConfigFormat("AdvVideo"));
+      entry.second->colorspace = static_cast<video_colorspace>(ConfigColorspace("AdvVideo"));
+      entry.second->range = static_cast<video_range_type>(ConfigRange("AdvVideo"));
+    }
+    first.output_format = static_cast<video_format>(ConfigFormat("AdvVideo"));
+    first.colorspace = static_cast<video_colorspace>(ConfigColorspace("AdvVideo"));
+    first.range = static_cast<video_range_type>(ConfigRange("AdvVideo"));
+    if (obs_reset_video(&first) != OBS_VIDEO_SUCCESS)
+      throw Error("settings_apply_failed", "Cannot reset advanced video settings");
+    obs_set_video_levels(static_cast<float>(config_get_uint(basicConfig.get(), "Video", "SdrWhiteLevel")),
+      static_cast<float>(config_get_uint(basicConfig.get(), "Video", "HdrNominalPeakLevel")));
+    obs_set_audio_monitoring_device(config_get_string(basicConfig.get(), "Audio", "MonitoringDeviceName"),
+      config_get_string(basicConfig.get(), "Audio", "MonitoringDeviceId"));
+  }
   void SetLegacyVideo(const Json& value) {
     auto* config = basicConfig.get();
     const auto num = value.at("fpsNum").get<uint32_t>();
@@ -305,6 +370,7 @@ class Backend {
     }
     auto* canvas = found->second;
     if (operation == "video.destroy") {
+      outputs->ForgetVideo(canvas);
       std::vector<obs_sceneitem_t*> linkedItems;
       for (const auto& entry : items) {
         if (obs_sceneitem_get_canvas(entry.second) == canvas) {
@@ -312,8 +378,12 @@ class Backend {
           obs_sceneitem_set_canvas(entry.second, nullptr);
         }
       }
+      displays->DetachCanvas(canvas);
       if (obs_remove_video_info(canvas) == OBS_VIDEO_SUCCESS) videos.erase(found);
-      else for (auto item : linkedItems) obs_sceneitem_set_canvas(item, canvas);
+      else {
+        displays->RestoreCanvas(canvas);
+        for (auto item : linkedItems) obs_sceneitem_set_canvas(item, canvas);
+      }
       return nullptr;
     }
     const auto property = Text(args.at(1));
@@ -326,6 +396,7 @@ class Backend {
         return property == "skippedFrames" ? video_output_get_skipped_frames(video) : video_output_get_total_frames(video);
       }
     } else if (operation == "video.set" && property == "video") {
+      outputs->ForgetVideo(canvas);
       auto settings = args.at(2);
       if (settings.at("fpsNum").get<uint32_t>() == 0) settings["fpsNum"] = 1;
       if (settings.at("fpsDen").get<uint32_t>() == 0) settings["fpsDen"] = 1;
@@ -644,6 +715,7 @@ class Backend {
     auto weak = obs_source_get_weak_source(source);
     sources.emplace(id, SourceEntry{weak, source});
     ids.emplace(weak, id);
+    sourceCache->Register(source);
     return Describe(source);
   }
   struct Data {
@@ -773,6 +845,7 @@ class Backend {
       Json result = Json::array();
       Properties(properties.get(), settings.get(), result);
       obs_source_update(source, settings.get());
+      sourceCache->NotifyChanged(source);
       return result;
     }
     auto* property = obs_properties_get(properties.get(), Text(args.at(1)).c_str());
@@ -788,7 +861,13 @@ class Backend {
   }
   void Stop() {
     if (!initialized) return;
+    if (outputs) outputs->Stop();
+    outputs.reset();
+    if (displays) displays->Stop();
+    displays.reset();
     meters.reset();
+    sourceCache.reset();
+    events.reset();
     for (const auto& entry : faders) obs_fader_destroy(entry.second);
     faders.clear();
     for (const auto& entry : items) obs_sceneitem_release(entry.second);
@@ -803,6 +882,7 @@ class Backend {
     videos.clear();
     obs_shutdown();
     basicConfig.reset();
+    globalConfig.reset();
     initialized = false;
     stopped = true;
   }
@@ -812,11 +892,13 @@ class Backend {
     if (stopped) throw Error("restart_required", "Create a new backend process after shutdown");
     const auto locale = Text(args.at(0));
     const auto config = Text(args.at(1));
+    configDirectory = config;
     const auto runtime = std::filesystem::u8path(Text(args.at(2)));
     if (!std::filesystem::is_directory(runtime / "data" / "libobs"))
       throw Error("invalid_runtime", "Runtime does not contain libobs data");
     if (!obs_startup(locale.c_str(), config.c_str(), nullptr)) throw Error("init_failed", "Cannot initialize OBS");
     initialized = true;
+    displays = std::make_unique<Displays>(Utf8(runtime / "resources"));
     config_t* basic = nullptr;
     const auto basicPath = Utf8(std::filesystem::u8path(config) / "basic.ini");
     if (config_open(&basic, basicPath.c_str(), CONFIG_OPEN_ALWAYS) != CONFIG_SUCCESS) {
@@ -824,6 +906,24 @@ class Backend {
       throw Error("config_failed", "Cannot open basic.ini");
     }
     basicConfig.reset(basic);
+    config_t* global = nullptr;
+    const auto globalPath = Utf8(std::filesystem::u8path(config) / "global.ini");
+    if (config_open(&global, globalPath.c_str(), CONFIG_OPEN_ALWAYS) != CONFIG_SUCCESS) {
+      Stop();
+      throw Error("config_failed", "Cannot open global.ini");
+    }
+    globalConfig.reset(global);
+    obs_video_info defaults{};
+    DefaultVideoResolution(&defaults);
+    config_set_default_uint(basic, "Video", "BaseCX", defaults.base_width);
+    config_set_default_uint(basic, "Video", "BaseCY", defaults.base_height);
+    config_set_default_uint(basic, "Video", "OutputCX", defaults.output_width);
+    config_set_default_uint(basic, "Video", "OutputCY", defaults.output_height);
+    config_set_default_bool(global, "BasicWindow", "SnappingEnabled", true);
+    config_set_default_uint(global, "BasicWindow", "SnapDistance", 10);
+    config_set_default_bool(global, "BasicWindow", "ScreenSnapping", true);
+    config_set_default_bool(global, "BasicWindow", "SourceSnapping", true);
+    config_set_default_bool(global, "BasicWindow", "CenterSnapping", false);
     config_set_default_uint(basic, "Video", "FPSType", 0);
     config_set_default_uint(basic, "Video", "FPSInt", 30);
     config_set_default_uint(basic, "Video", "FPSNum", 30);
@@ -867,7 +967,34 @@ class Backend {
       Stop();
       throw Error("audio_init_failed", "Cannot initialize audio context");
     }
-    meters = std::make_unique<AudioMeters>(session, [](const Json& event) { return WriteFrame(0, event); });
+    events = std::make_unique<EventQueue>([](const Json& event, const std::atomic<bool>& cancelled) {
+      return WriteFrame(0, event, &cancelled);
+    });
+    auto publish = [this](const Json& event) { return events->Enqueue(event); };
+    meters = std::make_unique<AudioMeters>(session, publish);
+    outputs = std::make_unique<Outputs>(session, publish);
+    outputs->SetConfigs(basicConfig.get(), globalConfig.get());
+    config_set_default_bool(global, "General", "fileCaching", true);
+    sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
+    sourceCache->Reevaluate(config_get_bool(global, "General", "fileCaching"));
+    const auto loadDocument = [&config](const char* name) {
+      const auto file = Utf8(std::filesystem::u8path(config) / name);
+      std::unique_ptr<obs_data_t, decltype(&obs_data_release)> data(
+        obs_data_create_from_json_file_safe(file.c_str(), "bak"), obs_data_release);
+      if (!data) return Json::object();
+      const auto* json = obs_data_get_json(data.get());
+      return Json::parse(json ? json : "{}");
+    };
+    try {
+      const auto service = loadDocument("service.json");
+      const auto secondaryService = loadDocument("service1.json");
+      if (!service.empty()) outputs->SetService(0, service);
+      if (!secondaryService.empty()) outputs->SetService(1, secondaryService);
+      outputs->SetEncoderSettings(loadDocument("streamEncoder.json"), loadDocument("recordEncoder.json"));
+    } catch (const Outputs::Failure& failure) {
+      Stop();
+      throw Error(failure.code, failure.what());
+    }
     return 0;
   }
   Json Get(obs_source_t* source, const std::string& property) {
@@ -927,6 +1054,8 @@ class Backend {
     if (operation == "backend.destroy") { Stop(); return nullptr; }
     if (!initialized) throw Error("not_initialized", "OBS is not initialized");
     if (operation == "backend.resetVideo") {
+      if (outputs->IsActive() || !AllOutputsInactive())
+        throw Error("output_active", "Cannot reset video while an output is active");
       const auto& settings = args.at(0);
       obs_video_info info{};
       const auto module = Text(settings.at("graphicsModule"));
@@ -951,6 +1080,8 @@ class Backend {
       return obs_reset_video(&info);
     }
     if (operation == "backend.resetAudio") {
+      if (outputs->IsActive() || !AllOutputsInactive())
+        throw Error("output_active", "Cannot reset audio while an output is active");
       const auto rate = args.at(0).at("samplesPerSec").get<uint32_t>();
       const auto speakers = args.at(0).at("speakers").get<int>();
       if (rate < 8000 || rate > 192000 || speakers < SPEAKERS_MONO ||
@@ -960,6 +1091,51 @@ class Backend {
       info.samples_per_sec = rate;
       info.speakers = static_cast<speaker_layout>(speakers);
       return obs_reset_audio(&info);
+    }
+    if (operation.rfind("output.", 0) == 0) {
+      try {
+        auto* canvas = operation == "output.setVideo" ? Canvas(args.at(0)) : nullptr;
+        return outputs->Operation(operation, args, canvas);
+      } catch (const Outputs::Failure& failure) {
+        throw Error(failure.code, failure.what());
+      }
+    }
+    if (operation.rfind("display.", 0) == 0) {
+      try {
+        obs_video_info* canvas = nullptr;
+        if (operation == "display.create" || operation == "display.createSourcePreview") {
+          if (args.size() != 5) throw Error("invalid_argument", "Expected five display arguments");
+          if (!args.at(4).is_null()) canvas = Canvas(args.at(4));
+        }
+        return displays->Operation(operation, args, canvas);
+      } catch (const Displays::Failure& failure) {
+        throw Error(failure.code, failure.what());
+      }
+    }
+    if (operation.rfind("settings.", 0) == 0) {
+      bridge_settings::Context context;
+      context.basic = basicConfig.get();
+      context.global = globalConfig.get();
+      context.videoSettingsEnabled = [this]() { return !outputs->IsActive() && AllOutputsInactive(); };
+      context.streamsInactive = [this]() { return outputs->StreamsInactive(); };
+      context.outputsChanged = [this]() { outputs->InvalidatePreparedOutputs(); };
+      context.updateSourceCache = [this]() {
+        sourceCache->Reevaluate(config_get_bool(globalConfig.get(), "General", "fileCaching"));
+      };
+      context.displayResolutions = []() { return DisplayResolutions(); };
+      context.advancedVideoChanged = [this]() { ApplyAdvancedVideo(); };
+      context.configDirectory = configDirectory;
+      context.getService = [this](int index) { return outputs->GetService(index); };
+      context.setService = [this](int index, const Json& document) { outputs->SetService(index, document); };
+      context.getEncoderSettings = [this](bool recording) { return outputs->GetEncoderSettings(recording); };
+      context.setEncoderSettings = [this](const Json& stream, const Json& record) {
+        outputs->SetEncoderSettings(stream, record);
+      };
+      try {
+        return bridge_settings::Operation(operation, args, context);
+      } catch (const bridge_settings::Failure& failure) {
+        throw Error(failure.code, failure.what());
+      }
     }
     if (operation.rfind("video.", 0) == 0) return VideoOperation(operation, args);
     if (operation.rfind("fader.", 0) == 0) return FaderOperation(operation, args);
@@ -1188,14 +1364,21 @@ class Backend {
       return PropertyOperation(source, operation, args);
     if (operation == "source.get") return Get(source, Text(args.at(1)));
     if (operation == "source.set") return Set(source, Text(args.at(1)), args.at(2));
-    if (operation == "source.update") { Data data(args.at(1)); obs_source_update(source, data.value); return nullptr; }
+    if (operation == "source.update") {
+      Data data(args.at(1));
+      obs_source_update(source, data.value);
+      sourceCache->NotifyChanged(source);
+      return nullptr;
+    }
     if (operation == "source.save") { obs_source_save(source); return nullptr; }
     if (operation == "source.release" && obs_scene_from_source(source))
       return SceneOperation("scene.release", args);
     if (operation == "source.release" || operation == "source.remove") {
       auto& entry = sources.at(Text(args.at(0)));
-      if (operation == "source.remove" || obs_source_get_type(source) != OBS_SOURCE_TYPE_TRANSITION)
+      if (operation == "source.remove" || obs_source_get_type(source) != OBS_SOURCE_TYPE_TRANSITION) {
+        sourceCache->Unregister(source);
         obs_source_remove(source);
+      }
       // Release the creation reference, not references held by scenes or transitions.
       obs_source_release(entry.owned);
       entry.owned = nullptr;
@@ -1218,9 +1401,27 @@ public:
     Json reply{{"version", 1}, {"session", session}, {"sequence", sequence}};
     try {
       if (!request.at("args").is_array()) throw Error("invalid_argument", "Arguments must be an array");
-      reply["value"] = Dispatch(Text(request.at("operation")), request.at("args"));
+      const auto operation = Text(request.at("operation"));
+      const bool cleanup = operation == "backend.destroy" || operation == "output.stop" ||
+        operation == "source.remove" || operation == "source.release" || operation == "video.destroy" ||
+        operation == "display.destroy" || operation == "fader.destroy" || operation == "volmeter.destroy";
+      if (events && !cleanup) {
+        const auto failure = events->GetFailure();
+        if (failure == EventQueue::Failure::Overflow)
+          throw Error("event_queue_overflow", "OBS event delivery overflowed; recreate the backend session");
+        if (failure == EventQueue::Failure::Publisher)
+          throw Error("event_delivery_failed", "OBS event delivery failed; recreate the backend session");
+      }
+      if (sourceCache && !cleanup) sourceCache->CheckFailure();
+      reply["value"] = Dispatch(operation, request.at("args"));
       reply["ok"] = true;
     } catch (const Error& error) {
+      reply["ok"] = false;
+      reply["error"] = {{"code", error.code}, {"message", error.what()}};
+    } catch (const Outputs::Failure& error) {
+      reply["ok"] = false;
+      reply["error"] = {{"code", error.code}, {"message", error.what()}};
+    } catch (const bridge_source_cache::Failure& error) {
       reply["ok"] = false;
       reply["error"] = {{"code", error.code}, {"message", error.what()}};
     } catch (const AudioMeters::Failure& error) {

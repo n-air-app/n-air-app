@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(obs_bridge LANGUAGES CXX)
+project(obs_bridge LANGUAGES C CXX)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "obs-bridge requires Windows and MSVC")
 endif()
@@ -18,17 +18,30 @@ target_link_options(obs_bridge PRIVATE /DELAYLOAD:node.exe)
 set_target_properties(obs_bridge PROPERTIES PREFIX "" SUFFIX ".node")
 set(OBS_SDK_ROOT "" CACHE PATH "Fixed libobs SDK containing include/obs.h and lib/obs.lib")
 set(OBS_RUNTIME_DIR "" CACHE PATH "Matching libobs runtime directory")
+set(OBS_PREVIEW_RESOURCES_DIR "" CACHE PATH "Fixed OSN resources containing preview font and overflow PNGs")
+if(OBS_PREVIEW_RESOURCES_DIR)
+  if(NOT OBS_RUNTIME_DIR)
+    message(FATAL_ERROR "Set OBS_RUNTIME_DIR before deploying preview resources")
+  endif()
+  file(MAKE_DIRECTORY "${OBS_RUNTIME_DIR}/resources")
+  foreach(resource roboto.png overflow-night-mode.png overflow-day-mode.png)
+    if(NOT EXISTS "${OBS_PREVIEW_RESOURCES_DIR}/${resource}")
+      message(FATAL_ERROR "Missing preview resource: ${OBS_PREVIEW_RESOURCES_DIR}/${resource}")
+    endif()
+    configure_file("${OBS_PREVIEW_RESOURCES_DIR}/${resource}" "${OBS_RUNTIME_DIR}/resources/${resource}" COPYONLY)
+  endforeach()
+endif()
 set(JSON_INCLUDE_DIR "" CACHE PATH "Directory containing nlohmann/json.hpp")
 if(OBS_SDK_ROOT)
   if(NOT EXISTS "${OBS_SDK_ROOT}/include/obs.h" OR NOT EXISTS "${OBS_SDK_ROOT}/lib/obs.lib" OR NOT EXISTS "${JSON_INCLUDE_DIR}/nlohmann/json.hpp")
     message(FATAL_ERROR "Set OBS_SDK_ROOT and JSON_INCLUDE_DIR to the fixed libobs and JSON SDKs")
   endif()
-  add_executable(obs_backend src/backend.cpp)
+  add_executable(obs_backend src/backend.cpp src/settings.cpp src/displays.cpp src/outputs.cpp src/source-cache.cpp)
   target_compile_features(obs_backend PRIVATE cxx_std_17)
   target_compile_definitions(obs_backend PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_compile_options(obs_backend PRIVATE /W4 /EHsc /utf-8)
   target_include_directories(obs_backend PRIVATE "${OBS_SDK_ROOT}/include" "${JSON_INCLUDE_DIR}")
-  target_link_libraries(obs_backend PRIVATE "${OBS_SDK_ROOT}/lib/obs.lib")
+  target_link_libraries(obs_backend PRIVATE "${OBS_SDK_ROOT}/lib/obs.lib" ole32 oleaut32 strmiids user32)
   if(EXISTS "${OBS_RUNTIME_DIR}/obs-amf-test.exe")
     foreach(helper obs-amf-test obs-qsv-test obs-nvenc-test obs-ffmpeg-mux ffmpeg ffprobe)
       if(EXISTS "${OBS_RUNTIME_DIR}/${helper}.exe")
@@ -38,7 +51,55 @@ if(OBS_SDK_ROOT)
     endforeach()
   endif()
 endif()
+set(OBS_MUX_SOURCE_DIR "" CACHE PATH "Clean fixed OBS source checkout with the Windows mux drain patch applied")
+set(OBS_MUX_DEPS_DIR "" CACHE PATH "Matching fixed OBS build dependencies")
+if(OBS_MUX_SOURCE_DIR)
+  if(NOT EXISTS "${OBS_MUX_SOURCE_DIR}/libobs/util/pipe-windows.c" OR NOT OBS_MUX_DEPS_DIR)
+    message(FATAL_ERROR "Set OBS_MUX_SOURCE_DIR and OBS_MUX_DEPS_DIR to the patched fixed source and dependencies")
+  endif()
+  include(ExternalProject)
+  ExternalProject_Add(obs_mux_sdk
+    SOURCE_DIR "${OBS_MUX_SOURCE_DIR}"
+    BINARY_DIR "${CMAKE_BINARY_DIR}/mux-sdk"
+    DOWNLOAD_COMMAND ""
+    UPDATE_COMMAND ""
+    CMAKE_GENERATOR Ninja
+    CMAKE_ARGS
+      "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+      "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+      "-DCMAKE_C_COMPILER=${CMAKE_CXX_COMPILER}"
+      "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+      "-DCMAKE_PREFIX_PATH=${OBS_MUX_DEPS_DIR}"
+      "-DMATCHING_SDK=${OBS_SDK_ROOT}"
+      "-DMATCHING_RUNTIME=${OBS_RUNTIME_DIR}"
+    BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target libobs
+    INSTALL_COMMAND ""
+    BUILD_ALWAYS TRUE
+    EXCLUDE_FROM_ALL TRUE)
+endif()
 include(CTest)
+if(BUILD_TESTING AND OBS_SDK_ROOT)
+  add_executable(event_queue_test tests/event-queue.cpp)
+  target_compile_features(event_queue_test PRIVATE cxx_std_17)
+  target_compile_definitions(event_queue_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(event_queue_test PRIVATE /W4 /EHsc /utf-8)
+  target_include_directories(event_queue_test PRIVATE src "${JSON_INCLUDE_DIR}")
+  add_test(NAME event-queue COMMAND event_queue_test)
+  set_tests_properties(event-queue PROPERTIES TIMEOUT 15)
+  set(OBS_SDK_INCLUDE "${OBS_SDK_ROOT}/include")
+  add_subdirectory(patches/pipe-test)
+  add_executable(source_cache_test tests/source-cache.cpp src/source-cache.cpp)
+  target_compile_features(source_cache_test PRIVATE cxx_std_17)
+  target_compile_definitions(source_cache_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(source_cache_test PRIVATE /W4 /EHsc /utf-8)
+  target_include_directories(source_cache_test PRIVATE src "${OBS_SDK_ROOT}/include")
+  target_link_libraries(source_cache_test PRIVATE "${OBS_SDK_ROOT}/lib/obs.lib")
+  foreach(mode contracts plugin)
+    add_test(NAME source-cache-${mode} COMMAND source_cache_test ${mode} "${OBS_RUNTIME_DIR}")
+    set_tests_properties(source-cache-${mode} PROPERTIES
+      ENVIRONMENT "PATH=${OBS_RUNTIME_DIR}\;$ENV{PATH}" TIMEOUT 90)
+  endforeach()
+endif()
 find_program(NODE_EXECUTABLE node)
 if(BUILD_TESTING AND NODE_EXECUTABLE)
   add_test(NAME transport COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/transport.test.cjs")
@@ -48,12 +109,21 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
     add_test(NAME source-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/source-facade.test.cjs")
     add_test(NAME video-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/video-facade.test.cjs")
     add_test(NAME audio-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio-facade.test.cjs")
-    set_tests_properties(source-libobs source-facade-libobs video-facade-libobs audio-facade-libobs PROPERTIES ENVIRONMENT
+    add_test(NAME settings-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings.test.cjs")
+    add_test(NAME outputs-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/outputs.test.cjs")
+    set_tests_properties(outputs-libobs PROPERTIES ENVIRONMENT
+      "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 90)
+    set_tests_properties(source-libobs source-facade-libobs video-facade-libobs audio-facade-libobs settings-libobs PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60)
   endif()
   set(ELECTRON_EXECUTABLE "" CACHE FILEPATH "Optional Electron executable for main/renderer transport tests")
   if(EXISTS "${ELECTRON_EXECUTABLE}")
     add_test(NAME transport-electron COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron.test.cjs")
+    if(TARGET obs_backend AND EXISTS "${OBS_RUNTIME_DIR}/obs.dll")
+      add_test(NAME display-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/display.test.cjs")
+      set_tests_properties(display-libobs PROPERTIES ENVIRONMENT
+        "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR};OBS_BRIDGE_ELECTRON=${ELECTRON_EXECUTABLE}" TIMEOUT 60)
+    endif()
     set_tests_properties(transport-electron PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_NODE=${NODE_EXECUTABLE};OBS_BRIDGE_ELECTRON=${ELECTRON_EXECUTABLE}" TIMEOUT 60)
   endif()

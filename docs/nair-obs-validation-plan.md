@@ -2,6 +2,21 @@
 
 更新: 2026-10-28（メディア受入とP3の同値モデル更新抑制・回帰結果を追記）。元の同等化調査のコード基準は2026-10-16時点の app `21550156b` / native `06e91b2`。10月19日の構築方針追記は受入状態を変更しない。10月27日の検証範囲と残件は下記に区別して記載する。
 
+## 互換ブリッジの最新受入（2026-10-29）
+
+`feature/nair-obs-bridge` では、同期JS facade → Node-API通信 → 別プロセスlibobsの境界で再実装を進めている。既定のOSN転送はまだ切り替えない。
+
+- 実Electronのnative HWNDでDisplay作成・move/resize・preview領域取得・描画設定・canvas破棄・Display破棄・backend終了を確認。子HWNDの `WS_EX_NOPARENTNOTIFY` により、Electron mainの同期requestと親通知が相互待ちするdestroy timeoutを解消した。画素・ガイド描画の同等性は別の未完了ゲート。
+- native CMake build成功。transport／source／source-facade／video／audio／Settings基礎／Electron transport／Displayの8CTest成功。
+- `pnpm run test:unit:app -- --runInBand app/obs` 成功（typecheckと13 suites／500 tests）。Display／Outputs試験用CJSの対象ESLint成功。
+- 公開Output facadeとVideoContextでソフトウェアH264録画のstart/stop通知、320×180映像・音声・durationをffprobeで確認し、ffmpegデコード成功。リプレイは開始・保存通知後のファイルが破損しており、録画／リプレイ全体の受入は未完了。
+- Settingsのservice／encoder JSON起動復元とContext接続、Stream／StreamSecond／Output／Advanced schema取得を確認。SourceCache hookを統合し、公開Settings facadeでAdvanced保存、全canvasの寸法・FPSを維持した色設定変更、両Stream URLとGeneral／Audio／Advancedのfresh process復元がsettings-libobsで成功。SourceCacheの実メディア追従・予算・停止の専用受入は別途進行中。非同期cacheエラーは次の通常requestへ伝播し、出力停止・source削除等のcleanupは妨げない。
+- callbackからの直接blocking pipe書込みをEventQueueへ置換。専用native試験で1000件の順序、4096件上限、pipe書込み詰まりのキャンセル終了、停止後拒否、publisher失敗を確認。event writerのreply mutex待ちにも停止tokenを接続し、mutexを保持したままの終了試験が成功。4096件を超えるとキューを故障状態に固定し、以後の通常requestに `event_queue_overflow`、publisher失敗には `event_delivery_failed` を返す。重要signal欠落を正常継続として扱わず、fresh backendの再作成を要求する。cleanupは引き続き許可する。overflow・publisher失敗の故障状態保持試験が成功。利用側の復旧表示と通信全体のbackpressure受入は未完了。
+- 設定変更時のprepared出力無効化とstream-only pending/active判定をbackendへ接続。Advanced変更ではcanvas選択を維持してprepared出力だけを無効化する。cache hook統合後のnative buildとevent-queue／settings-libobs／source-facade-libobs／transport回帰が成功。
+- 固定SDKのWindows mux pipeへ終了前drainを追加し、独立pipe試験4件で原典の未読データ消失、修正版の全データ受信、子終了、reader停止時の約35秒の終了・所有handle解放を確認した。修正SDKで実Replayのinvalid EBML／EOFが解消。「録画→Replay」と「Replay単独」で2秒／10秒待機後に連続保存し、全ファイルのH264／音声／durationと全体デコードを確認した。保存中停止・session close、製品UI・外部配信・packageは別の残件。
+- 修正SDKで全16CTest成功。`pnpm run test:unit:app -- --runInBand app/obs` はtypecheckと13 suites／503 tests成功。SourceCache専用2試験も合算予算・自動signal追従・実mediaのcachingを確認。遅延した自己update signalで再評価ループが起きる実装バグは適用settings snapshotの照合で修正した。
+- SDKは固定tag `30.2.4sl41`／commit `a14a0c90dd99ddc25d3079362bc18f2282560518` の独立checkoutからlibobsのみ再build。旧実験patchは含めない。検証runtimeのobs.dllだけ交換し、元DLLを保全した。元SHA256: `06A86CF702E2A9EE9D3DF2536DCE254EE0732EF9E6D772675EA64AEB4EF772E0`、検証DLL SHA256: `3E83122AEE6E9D0C8C06D3022C17CCCC2E0FB8109A8E6518A3061B1D0E4FCD34`。この手動交換は配布用SDK構築手順の完成を意味しない。
+
 ## 現時点の結論
 
 **メイン画面同等化は未完了。主要操作の接続・部分試験のPASSを、N Air全体の同等性や通常利用の完成と扱わない。** ユーザーから普通の操作で複数の差異が報告された。未検証だけでなく、明示的な別UI・起動処理の省略・応答方式の差が残っている。差異の総数や完成率は未確定。
@@ -683,6 +698,13 @@ outputsの接続停止とcanvas再設定の連動はoutputs実装時に接続す
 - CMake Tools build成功。interaction追加後の全6CTest成功。private／hotkeys追加後は`source-facade-libobs`成功。`pnpm run test:unit:app --runInBand --testPathPatterns=app/obs/source-facade`はtypecheckと97テスト成功。対象ESLint成功。
 - 初回native buildは固定SDKのkey textがmutable pointerのため失敗し、所有文字列のdataを呼出期間だけ渡す形へ修正して成功。並行作成中のDisplay／Settings test型エラーは担当側で修正後、typecheck成功。
 - native fixtureは非interaction色ソースで安全な呼出と非変更を確認したもの。ブラウザソースの実入力・フォーカス・日本語キー動作は未受入であり、製品のinteraction完成とはしない。
+
+### Settings基礎の実libobs統合受入
+
+- General／Audio／Videoと映像デバイス列挙をbackendへ接続した。basic.ini／global.iniはbackendが所有し、画面解像度一覧と実libobsの出力稼働状態を取得metadataへ渡す。configはdefault登録のみで既存ユーザー値を上書きしない。
+- `settings-libobs`でGeneralのSnapDistance、AudioのSampleRateの更新・保存・別backendプロセスでの復元、Video metadata、映像デバイス一覧の形、不正保存引数の拒否と既存値非変更、shutdown後の取得拒否を確認した。保存はconfig更新のみで、稼働中の映像／音声resetを自動で行わない。
+- CMake Tools build成功、新規`settings-libobs`成功、全7CTest成功。Global fixtureも未初期化映像統計、不正channel、未知source指定時の既存出力非変更を追加して成功した。Inputのcommit hook後はtypecheckと97テスト成功。
+- Stream／StreamSecond／Output／Advancedのschema・出力サービス／encoder JSON接続は引き続き実装中。Display／Outputsはnative moduleを受領した段階で、まだbackend統合・実録画・製品UI受入は完了していない。既定OSN経路は切り替えない。
 
 ## 完了判定と引き継ぎルール
 

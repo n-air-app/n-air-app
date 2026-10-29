@@ -1,0 +1,94 @@
+diff --git a/libobs/util/pipe-windows.c b/libobs/util/pipe-windows.c
+index 8ae46fbd7..857aafe44 100644
+--- a/libobs/util/pipe-windows.c
++++ b/libobs/util/pipe-windows.c
+@@ -24,6 +24,7 @@
+ 
+ struct os_process_pipe {
+ 	bool read_pipe;
++	bool named_pipe;
+ 	HANDLE handle;
+ 	HANDLE handle_err;
+ 	HANDLE process;
+@@ -281,6 +282,7 @@ os_process_pipe_t *os_process_pipe_create(const char *cmd_line,
+ 
+ 	pp->handle = read_pipe ? input : output;
+ 	pp->read_pipe = read_pipe;
++	pp->named_pipe = is_named_pipe;
+ 	pp->process = process;
+ 	pp->handle_err = err_input;
+ 	pp->shutdown_event = NULL;
+@@ -393,6 +395,50 @@ os_process_pipe_t *os_process_pipe_create2(const os_process_args_t *args,
+ 	return ret;
+ }
+ 
++struct pipe_flush {
++	HANDLE pipe;
++	DWORD error;
++};
++
++static DWORD WINAPI flush_pipe_thread(void *data)
++{
++	struct pipe_flush *flush = data;
++	flush->error = FlushFileBuffers(flush->pipe) ? ERROR_SUCCESS
++						 : GetLastError();
++	return 0;
++}
++
++static bool drain_named_pipe(os_process_pipe_t *pp)
++{
++	if (!pp->named_pipe || pp->read_pipe || !pp->handle ||
++	    pp->handle == INVALID_HANDLE_VALUE)
++		return true;
++
++	/* Flush the outbound server handle, not the child process or stderr.
++	 * Keep shutdown unsignaled until the reader consumes every queued byte.
++	 * A stalled reader must not indefinitely block replay/recording stop. */
++	struct pipe_flush flush = {pp->handle, ERROR_SUCCESS};
++	HANDLE thread = CreateThread(NULL, 0, flush_pipe_thread, &flush, 0, NULL);
++	if (!thread)
++		return false;
++
++	HANDLE wait_handles[] = {thread, pp->process};
++	DWORD state = WaitForMultipleObjects(2, wait_handles, false, 30000);
++	bool success = state == WAIT_OBJECT_0 && flush.error == ERROR_SUCCESS;
++	if (state != WAIT_OBJECT_0) {
++		CancelSynchronousIo(thread);
++		os_process_pipe_signal_shutdown(pp);
++		/* The process is this pipe's private mux helper.  Terminating it
++		 * closes the peer handle and releases a pending synchronous flush.
++		 * Never claim a successful save after this fallback. */
++		if (WaitForSingleObject(pp->process, 5000) == WAIT_TIMEOUT)
++			TerminateProcess(pp->process, (UINT)-1);
++		WaitForSingleObject(thread, INFINITE);
++	}
++	CloseHandle(thread);
++	return success;
++}
++
+ int os_process_pipe_destroy(os_process_pipe_t *pp)
+ {
+ 	int ret = 0;
+@@ -400,14 +446,20 @@ int os_process_pipe_destroy(os_process_pipe_t *pp)
+ 	if (pp) {
+ 		DWORD code;
+ 
++		if (!drain_named_pipe(pp))
++			ret = -1;
++
+ 		os_process_pipe_signal_shutdown(pp);
+ 
+ 		CloseHandle(pp->handle);
+ 		CloseHandle(pp->handle_err);
+ 
+-		WaitForSingleObject(pp->process, INFINITE);
+-		if (GetExitCodeProcess(pp->process, &code))
++		if (WaitForSingleObject(pp->process, INFINITE) != WAIT_OBJECT_0 ||
++		    !GetExitCodeProcess(pp->process, &code)) {
++			ret = -1;
++		} else if (!ret) {
+ 			ret = (int)code;
++		}
+ 
+ 		CloseHandle(pp->process);
+ 		os_process_pipe_cleanup_shutdown_event(pp);

@@ -1,0 +1,127 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require('node:fs');
+const { randomUUID } = require('node:crypto');
+const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const ts = require('typescript');
+
+const runtime = process.env.OBS_BRIDGE_RUNTIME;
+process.env.PATH = `${runtime};${process.env.PATH}`;
+const addon = require(process.env.OBS_BRIDGE_ADDON);
+function loadModules() {
+  const root = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
+  const modules = new Map();
+  function load(name) {
+    if (modules.has(name)) return modules.get(name).exports;
+    const filename = path.join(root, `${name}.ts`);
+    const compiled = ts.transpileModule(readFileSync(filename, 'utf8'), {
+      fileName: filename,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    });
+    const loaded = new Module(filename, module);
+    loaded.filename = filename;
+    loaded.paths = Module._nodeModulePaths(root);
+    const originalRequire = loaded.require.bind(loaded);
+    loaded.require = specifier => specifier.startsWith('./') ? load(specifier.slice(2)) : originalRequire(specifier);
+    modules.set(name, loaded);
+    loaded._compile(compiled.outputText, filename);
+    return loaded.exports;
+  }
+  return { ...load('bridge-session'), ...load('native-transport'), ...load('output-facade'), ...load('video-facade') };
+}
+const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+async function waitFor(predicate, label) {
+  const end = Date.now() + 15000;
+  while (!predicate()) {
+    assert.ok(Date.now() < end, `Timed out waiting for ${label}`);
+    await delay(20);
+  }
+}
+
+function verifyMedia(file) {
+  assert.ok(statSync(file).size > 0);
+  const result = JSON.parse(execFileSync(path.join(runtime, 'ffprobe.exe'), [
+    '-v', 'error', '-show_streams', '-show_format', '-of', 'json', file,
+  ], { encoding: 'utf8', timeout: 15000 }));
+  const video = result.streams.find(stream => stream.codec_type === 'video');
+  assert.equal(video.codec_name, 'h264');
+  assert.equal(video.width, 320);
+  assert.equal(video.height, 180);
+  assert.ok(result.streams.some(stream => stream.codec_type === 'audio'));
+  assert.ok(Number(result.format.duration) > 0.5);
+  execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+    '-v', 'error', '-xerror', '-i', file, '-f', 'null', '-',
+  ], { timeout: 15000, stdio: 'pipe' });
+}
+
+for (const recordFirst of [true, false]) {
+  test(`${recordFirst ? 'Recording then replay' : 'Replay only'} produces fully decodable H264/audio files across repeated saves`, { timeout: 90000 }, async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'obs-bridge-output-'));
+    writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\nFilenameFormatting=%CCYY-%MM-%DD %hh-%mm-%ss\nOverwriteIfExists=false\n\n[SimpleOutput]\nFilePath=${directory}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nStreamEncoder=x264\nStreamAudioEncoder=aac\nVBitrate=1000\nABitrate=160\nPreset=veryfast\nProfile=main\nUseAdvanced=false\nRecRBTime=10\nRecRBSize=64\nRecRBPrefix=Replay\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+    const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
+    const callbackErrors = [];
+    const session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+      error => callbackErrors.push(error));
+    const signals = [];
+    try {
+      session.request('backend.init', ['ja-JP', directory, runtime]);
+      assert.equal(session.request('backend.resetVideo', [{
+        graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
+        baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
+      }]), 0);
+      const color = session.request('source.create', ['color_source_v3', 'record-color', {
+        width: 320, height: 180, color: 0xff00ff00,
+      }]);
+      session.request('global.setOutputSource', [0, color.id]);
+      const { VideoFactory } = createVideoFacade(session);
+      const canvas = VideoFactory.create();
+      canvas.video = {
+        fpsNum: 30, fpsDen: 1, fpsType: 2, baseWidth: 320, baseHeight: 180,
+        outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
+      };
+      const outputs = createOutputFacade(session);
+      outputs.OBS_service_setVideoInfo(canvas, 'default');
+      assert.equal(outputs.OBS_service_connectOutputSignals(info => signals.push(info)), true);
+      if (recordFirst) {
+        outputs.OBS_service_startRecording();
+        await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'recording start');
+        assert.throws(() => session.request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 2 }]), { code: 'output_active' });
+        await delay(1500);
+        outputs.OBS_service_stopRecording();
+        await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'recording stop');
+        verifyMedia(outputs.OBS_service_getLastRecording());
+      }
+      outputs.OBS_service_startReplayBuffer();
+      await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'start'), 'replay start');
+      const replayFiles = new Set();
+      for (const milliseconds of [2000, 10000]) {
+        await delay(milliseconds);
+        const previous = signals.filter(info => info.type === 'replay-buffer' && info.signal === 'wrote').length;
+        outputs.OBS_service_processReplayBufferHotkey();
+        await waitFor(() => signals.filter(info => info.type === 'replay-buffer' && info.signal === 'wrote').length > previous, 'replay save');
+        const replayFile = outputs.OBS_service_getLastReplay();
+        assert.ok(!replayFiles.has(replayFile), 'Repeated saves must not overwrite earlier files');
+        replayFiles.add(replayFile);
+        const wrote = signals.filter(info => info.type === 'replay-buffer' && info.signal === 'wrote').at(-1);
+        console.log('Replay diagnostics', JSON.stringify({ size: statSync(replayFile).size, diagnostics: wrote.diagnostics }));
+        verifyMedia(replayFile);
+      }
+      outputs.OBS_service_stopReplayBuffer(false);
+      await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'stop'), 'replay stop');
+      assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
+      assert.deepEqual(callbackErrors, []);
+      outputs.OBS_service_removeCallback();
+      session.request('backend.destroy', []);
+    } finally {
+      session.close();
+      rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+}
