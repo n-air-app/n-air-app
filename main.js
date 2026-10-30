@@ -420,7 +420,7 @@ function initialize(crashHandler) {
     const logDir = path.join(app.getPath('userData'), 'node-obs', 'logs');
 
     // get the latest log file pattern: 'yyyy-mm-dd hh-mm-ss.txt'; sort by name
-    const files = fs.readdirSync(logDir);
+    const files = fs.existsSync(logDir) ? fs.readdirSync(logDir) : [];
     if (files.length === 0) {
       e.returnValue = {
         filename: 'no log file found',

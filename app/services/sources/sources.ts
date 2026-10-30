@@ -464,7 +464,11 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
       const audioDevices = this.audioService
         .getVisibleSourcesForCurrentScene()
         .map((source) => source.name);
-      const obsLog: { filename: string; data: string } = IPCWrapper.getLatestObsLog();
+      const latestObsLog = IPCWrapper.getLatestObsLog();
+      const obsLog = {
+        filename: latestObsLog?.filename ?? 'no log file found',
+        data: latestObsLog?.data ?? '',
+      };
       const re = /([^/']*\.dll)' not loaded/g;
       const notLoadedDlls = [...obsLog.data.matchAll(re)].map((m) => m[1]);
       const obsPluginFiles = IPCWrapper.getObsPluginFilesList();

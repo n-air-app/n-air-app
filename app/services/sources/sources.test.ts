@@ -10,6 +10,7 @@ const mockSetTag = jest.fn();
 jest.mock('@sentry/vue', () => ({
   setTag: mockSetTag,
   addBreadcrumb: jest.fn(),
+  withScope: jest.fn(),
 }));
 
 const mockMarkObsOp = jest.fn();
@@ -31,10 +32,19 @@ jest.mock('util/sentry-report', () => ({
 // OBS ネイティブモジュールのモック（sources.ts は '../../../obs-api' で import している）
 const mockCreate = jest.fn();
 const mockGetVideoDevices = jest.fn().mockReturnValue([]);
+const mockInputTypes = jest.fn().mockReturnValue([]);
+const mockLatestObsLog = jest.fn();
+jest.mock('services/ipc-wrapper', () => ({
+  IPCWrapper: {
+    getLatestObsLog: () => mockLatestObsLog(),
+    getObsPluginFilesList: () => ({ path: '', files: [] }),
+    getCpuModel: () => 'test CPU',
+  },
+}));
 jest.mock('../../../obs-api', () => ({
   InputFactory: {
     create: (...args: any[]) => mockCreate(...args),
-    types: jest.fn().mockReturnValue([]),
+    types: () => mockInputTypes(),
   },
   NodeObs: {
     RegisterSourceCallback: jest.fn(),
@@ -78,6 +88,7 @@ const setup = createSetupFunction({
     },
     AudioService: {
       getSource: jest.fn(),
+      getVisibleSourcesForCurrentScene: () => [],
     },
     UserService: {},
     RtvcStateService: {
@@ -184,6 +195,23 @@ describe('createSource', () => {
     expect(() => {
       instance.createSource('テストソース', 'window_capture', {});
     }).toThrow('InputFactory.create returned no input for type=window_capture');
+  });
+});
+
+describe('getAvailableSourcesTypesList', () => {
+  test.each([
+    undefined,
+    { filename: 'no log file found', data: null },
+    { filename: 'obs.log', data: '' },
+  ])('OBSログがない場合も追加可能なソースを返す: %p', (log) => {
+    setup();
+    mockInputTypes.mockReturnValue(['image_source', 'ffmpeg_source', 'text_gdiplus']);
+    mockLatestObsLog.mockReturnValue(log);
+    const { SourcesService } = require('./sources');
+    const types = SourcesService.instance().getAvailableSourcesTypesList();
+    expect(types.map((type: { value: string }) => type.value)).toEqual(expect.arrayContaining([
+      'image_source', 'ffmpeg_source', 'text_gdiplus', 'scene',
+    ]));
   });
 });
 

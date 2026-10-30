@@ -63,7 +63,20 @@
 - 配信：実アプリからの映像・音声送信、受信側のdecode、開始・停止、シーン切替、録画との同時動作、切断時の状態・エラー表示と再接続を検証する。
 - ニコニコ生放送：既存のログイン・番組取得・コメント機能は維持し、ブリッジへ渡る番組の配信URL／キーと最適化設定、配信開始・停止と番組状態の整合、読み上げ音声の出力経路を優先して確認する。実サービスでの配信受入と、外部通信しない境界回帰を区別する。
 - 境界回帰：`pnpm run test:unit:app -- --runInBand app/services/platforms/niconico.test.ts app/services/settings/niconico-optimization.test.ts app/services/streaming/streaming.test.ts app/obs/output-facade.test.ts app/obs/settings-facade.test.ts` は型チェック・5 suites／122 tests／2 snapshots成功。`settings-libobs` に合成ニコニコ配信情報の保存・fresh backend復元と、x264／5808kbps映像／192kbps音声／1280×720・30fps／48kHzの最適化設定の保存・復元・context反映を追加し成功（19.50秒）。UseAdvanced変更後に設定formを再取得し、条件付きpresetを更新した。実認証・外部送信は行っていない。
-- 配信失敗回帰：`outputs-libobs` 成功（90.54秒）。テスト内だけで動的localhostポートを確保してRTMP接続を即時切断し、実libobsの非ゼロstop通知、horizontal→defaultのサービス対応、失敗後の再開始、URL／キーを通知しないこと、同時録画の継続・停止・decodeを確認した。接続相手をworker threadへ分離し、RTMP handshake完了前の通常停止・強制停止、停止後の再開始、全出力inactiveも確認して再実行成功（90.67秒）。相手は250ms後に閉じるため、無応答の接続先を即時中断できることは示さない。libobsのRTMP stopは接続threadの終了を待つ。受信成功・再接続成功を示すものではなく、独立したローカル配信環境は構築していない。- 外部送信や実番組の操作前には、検証用アカウント・番組、配信先、公開範囲、実行する操作をユーザーに確認する。既存認証情報を無断利用せず、配信キー・cookie等をログや証跡へ出さない。実サービスで未実施の項目は未受入のまま記録する。
+- 配信失敗回帰：`outputs-libobs` 成功（90.54秒）。テスト内だけで動的localhostポートを確保してRTMP接続を即時切断し、実libobsの非ゼロstop通知、horizontal→defaultのサービス対応、失敗後の再開始、URL／キーを通知しないこと、同時録画の継続・停止・decodeを確認した。接続相手をworker threadへ分離し、RTMP handshake完了前の通常停止・強制停止、停止後の再開始、全出力inactiveも確認して再実行成功（90.67秒）。相手は250ms後に閉じるため、無応答の接続先を即時中断できることは示さない。libobsのRTMP stopは接続threadの終了を待つ。受信成功・再接続成功を示すものではなく、独立したローカル配信環境は構築していない。
+- 外部送信や実番組の操作前には、検証用アカウント・番組、配信先、公開範囲、実行する操作をユーザーに確認する。既存認証情報を無断利用せず、配信キー・cookie等をログや証跡へ出さない。実サービスで未実施の項目は未受入のまま記録する。
+
+### 手動検証用の起動
+
+PowerShellで `& .\scripts\start-obs-bridge.ps1` を実行すると、構築済みブリッジを選択して `pnpm start` で起動する。既定は通常設定と分離した `.local\nair-obs\manual-profile`（初回は新規プロファイル）。既存の検証シーンを使う場合は `-ProfilePath '検証プロファイルの絶対パス'` を指定する。通常の利用プロファイルは指定しない。
+
+Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加する。`-CheckOnly` は資源・Node・pnpmの存在確認だけを行い、起動しない。終了時は環境変数と作業ディレクトリを復元する。ビルド・依存インストール・配信開始は自動実行しない。
+
+### ソース追加画面の回帰修正
+
+- 先の最小構成ではサービスAPIでソースを作成しており、「＋」からの新規追加は未検証だった。実際にはOSNログの不存在で診断処理の `matchAll` が例外になり、追加一覧を開けなかった。ログディレクトリ・IPC戻り値・ログ本文の欠損を許容し、ソース列挙を止めないよう修正した。
+- 新規隔離プロファイルでログインをスキップし、実画面の「＋」→種類選択→新規追加→プロパティ→完了から、カラー・画像・テキスト・動画を追加した。画像パス／テキスト／動画パス・繰り返しを画面から設定し、画像320×180、テキスト174×36、動画640×360のモデル反映と正常終了（exit 0）を確認した。録画や実配信の受入とは区別する。
+- `pnpm run test:unit:app --runTestsByPath app\services\sources\sources.test.ts` は型チェック・1 suite／23 tests成功。関連ESLintと `git diff --check` 成功。`pnpm run compile` 相当の既存VS Codeタスクも成功（タスク環境はNode 26のengine警告あり、製品検証helperはNode 24使用）。
 
 ### 最小ソース構成の実アプリ受入
 
