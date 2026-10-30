@@ -232,3 +232,132 @@ manifest の `licenseReview.releaseReady=false` は未受入を明示します�
 `publish` と更新 channel の公開を無効化し、ローカル検証用に限定します。
 この module は法的な配布許可を認定しません。原典だけでは依存ライセンスの完全性を保証できないため、
 上記を解消してレビューするまで public release してはいけません。
+
+### Windows 製品 SDK の固定入力復元と ProductPinned 部分構築（complete=false）
+
+`patches/full-product-inputs.json` は既存 N Air baseline に対応する **24 plugin source
+ディレクトリ＋x64 helpers** の完了基準案です。`motion-effect` → `motion-transition.dll`、
+`sl-vst` → `obs-vst.dll`、`obs-openvr` → `win-openvr.dll` のように source 名と成果物名は
+異なります。これは全 upstream optional plugin の構築や配布可能性を宣言しません。
+obs-websocket / FDK / slobs-virtual-cam / desktop UI / scripting は明示的に別範囲とし、
+baseline の `obs-virtualcam-module64.dll` は **win-dshow** graph に含めます。
+x86 hooks/helpers は独立 source/build と固定入力で別途受け入れます。
+
+承認された公開入力取得では原典を変更せず `.local/nair-obs/full-product-source` へ clone し、
+Windows gitlink 11 件と推移 gitlink 5 件を固定 revision へ復元しました。
+prebuilt / Qt6 / CEF / libmediasoupclient / WebRTC / gRPC / OpenSSL の計 7 archive
+（592,704,515 bytes）は固定 `buildspec.json` の SHA256 と一致し、分離 cache/deps へ
+保存・展開済みです。Windows 同梱 `tar.exe` で zip / 7z を展開でき、追加 tool install は不要でした。
+既存 VS18 の MSVC 14.50.35717 には ATL があり、installer / 管理者操作は不要です。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\audit-full-product.ps1 `
+  -SourceDir .local\nair-obs\full-product-source `
+  -CacheDir .local\nair-obs\full-product-cache `
+  -ReportPath .local\nair-obs\full-product-evidence\product-audit.json
+```
+
+結果: **16 固定 submodule / 7 archive 検証成功**。audit はネットアクセス・build・deploy を行わず、
+既存 evidence を上書きしません。`complete=false` / `fixed-inputs-verified-full-build-blocked`
+を記録します。既存 Full wrapper の拒否条件は解除していません。
+
+全必須 target の Full 完了を阻む来歴不足（VLC は plugin compile を阻害しません）:
+
+- **VLC 3.0.8**: 固定 buildspec が要求する SHA256
+  `91f589ef69fce51645a3ecbb215b405c98db7b891479474ec3b5ed3b63c25e4a` に対応する
+  archive が不明です。公式 win64 `.7z`（36,602,941 bytes）は
+  `0e783f6d60100e10b17e135479ffd1b5ecf8acfb76c10e0f58da29f6132fc603` で不一致のため
+  **未展開・不採用**。公式 zip/exe/msi の SHA256 sidecar と win32 全形式も不一致でした。
+  正しい原典 archive の特定、または互換性・license をレビューした明示 pin 修正が必要です。
+- **OpenVR**: 固定 plugin の CMake が `ValveSoftware/openvr` の mutable `master` を取得します。
+  過去製品が使った commit は原典 manifest にありません。公開 tag `v1.23.7` の
+  `71d9fc02d657eaa71621dd734c5eb147206f729e` は候補調査のみで、まだ採用していません。
+- **VST helper Crashpad**: 固定 plugin 記載の `bd479a12-dec-2022-x86_64.tar.gz` は公開取得成功。
+  実測 SHA256 は `a26a266ab530f7d37b2a275343bee00135282eb493d9db27e2b8a6a9ff95acc9`
+  （8,055,773 bytes）。上流 `URL_HASH` が無いため、これは取得物の固定用実測値であり
+  upstream manifest 認証済み hash ではありません。今回の `require_original_provenance` 方針では
+  実測 hash の採用・推測 revision の選択は禁止し、原配布の認証済み hash / revision 回収まで保留します。
+
+追加の固定 OSN 原典照合では、N Air `native-deps` の `osn0.25.56/repositories.json` が
+OSN 0.25.56 を選択し、同 tag の commit は
+`77cc08647ac7b3018e5064e7d9bda74f62d5c549`、workflow は `LibOBSVersion=30.2.4sl41`。
+server CMake は libobs の `obs-plugins` をディレクトリごと install します。
+配布 archive は GitHub release digest
+`c80983ea672dbb9cd80e7b09c5e4a562b4083b8208f26ddc123c07a007b50333`
+（217,278,681 bytes）。ここでは再取得していません。
+固定 Windows plugin graph と実 installed OSN の双方に VLC / OpenVR / VST / VST helper があり、
+個別 plugin を不要とする製品 manifest は見つかりません。黙って除外できません。
+
+**VLC の構築阻害は解消可能**: SHA256 検証済み prebuilt archive に
+`include/vlc/libvlc.h`（SHA256 `3dabef53e70a88e8b2d3ed22f6041d8558249b1a1cbeca3be43d79d682670d6d`）
+と `libvlc_version.h`（3.0.8）が既にあります。固定 legacy `FindLibVLC.cmake` は header のみを
+必須とし `VLC::LibVLC` を include-only INTERFACE target にするため、拒否した個別 VLC archive を
+採用せず `vlc-video` を構築できます。runtime / license / 個別 archive identity の未受入は保持します。
+公式 source tar.xz hash `e0149ef4a20a19b9ecd87309c2d27787ee3f47dfd47c6639644bc1f6fd95bdf6`、
+`download.videolan.org` と `get.videolan.org` の公式 win64 7z sidecar も照合しましたが、要求値と不一致。
+
+**残る具体的 Full 阻害は OpenVR pin**: 固定 plugin git tree には SDK gitlink / lock がなく、
+OSN server / yarn.lock にも nested SDK revision がありません。既存配布 DLL の PE version は
+2.12.14 であり、以前照会した v1.23.7 を互換 pin とする根拠もありません。
+今回の方針では producer の原 checkout revision / attestations を回収する必要があります。
+Crashpad は OSN server と VST helper が同じ固定 filename URL を使いますが、両方とも `URL_HASH` なし。
+`bd479a12` は filename の短縮 revision であり完全 source commit の証明ではありません。
+新 revision や取得時実測 SHA256 を採用せず、原配布来歴が判明するまで保留します。
+
+#### 分離 offline ProductPinned 入口
+
+`prepare-product-sdk.ps1` は検証済み原典・cache からローカル clone (`--no-hardlinks`) し、
+16 固定 submodule、2 libobs patch、wrapper を分離 source へ適用します。原典・baseline は書き換えません。
+source/dependency 全 inventory と wrapper/manifest/patch SHA256 を保存し、毎 build の
+`obs_full_sdk_verify` が改変を拒否します。既存 output/report は上書きせず、入力内や
+prepared source 内の report、reparse point を拒否します。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\prepare-product-sdk.ps1 `
+  -SourceDir .local\nair-obs\full-product-source `
+  -CacheDir .local\nair-obs\full-product-cache `
+  -DepsDir .local\nair-obs\full-product-deps `
+  -OutputSource .local\nair-obs\product-pinned-v4-source `
+  -ReportPath .local\nair-obs\full-product-evidence\product-pinned-v4-inputs.json
+```
+
+独立 binaryDir の private preset で `OBS_ENABLE_FULL_SDK=ON`、`OBS_FULL_SDK_SCOPE=ProductPinned`、
+`OBS_ENABLE_MUX_SDK=OFF` とし、上記 source/report と `OBS_FULL_PRODUCT_DEPS_DIR` を指定します。
+`OBS_MUX_DEPS_DIR` は verified prebuilt `windows-deps-2024-09-10v4-x64`、
+`OBS_FULL_WINDOWS_SDK_VERSION` は実インストール済み版を指定します。
+MSVC 14.50.35717 の ATL include/lib が使える環境で、CMakeTools `ListBuildTargets` →
+`Build buildTargets=['obs_full_sdk']` が成功しました。install/deploy はありません。
+既存 default/mux-runtime を切り替えず、検証後 private preset/settings を元 byte に復元します。
+
+22 plugins（24 のうち `obs-openvr` / `sl-vst` 以外）、6 helpers（7 のうち
+`win-streamlabs-vst` 以外）に加え libobs / w32-pthreads / graphics を source build 済みです。
+Browser frontend-api/page、QSV/ATL、decklink MIDL、win-dshow virtualcam も含みます。
+legacy graph と固定 motion-effect/win-spout の property helper を限定互換 wrapper で接続し、
+VLC include root は verified `include` に指定しました。
+**obs-openvr は mutable SDK revision、sl-vst と win-streamlabs-vst は必須 Crashpad の認証済み
+hash が無いため blocked** と target 別に記録します。黙って除外せず `complete=false` を維持します。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\record-full-sdk.ps1 `
+  -InputReport .local\nair-obs\full-product-evidence\product-pinned-v4-inputs.json `
+  -BuildDir .local\nair-obs\product-pinned-v4-build\full-sdk `
+  -OutputDir .local\nair-obs\product-pinned-final-artifacts
+$env:PATH = 'C:\nvm\v24.22.1;' + $env:PATH
+$env:OBS_PRODUCT_SDK_TEST_REPORT = (Resolve-Path .local\nair-obs\full-product-evidence\product-pinned-v4-inputs.json).Path
+node --test native\obs-bridge\tests\full-sdk-setup.test.cjs
+pnpm exec eslint native\obs-bridge\tests\full-sdk-setup.test.cjs
+```
+
+provenance の各 built target は一意な成果物 path/SHA256、blocked target は理由を持ちます。
+112 DLL/EXE/LIB entry は rundir copy も含むため 112 個の独立 source target ではありません。
+CEF wrapper / Qt6 / WebRTC / mediasoup / OpenSSL 等は認証済み archive の prebuilt 入力です。
+NDI/Spout SDK は固定 plugin tree の入力であり、これら依存自体を全て source rebuild したとは
+主張しません。VLC plugin のみ headers で構築し、拒否 archive や VLC runtime は採用していません。
+x86、redistributable/license、空環境・製品 runtime 受入、完全対応 source 提供は別の残件です。
+
+追加検証: 上記 ProductPinned 実入力付き node test は **9 pass / 1 skip**（Available 専用実入力試験のみ skip）。
+policy / criteria / blocked status / 理由改変、再準備、report overlap を fail-closed で確認しました。
+既存 baseline `obs.dll` SHA256 `3e83122a...e4fcd34`、原典 status は保持します。
+親の二重 init 拒否 / locale・categories 保持 assert 追加後に、CMakeTools `ListTests` →
+`RunCtest tests=['source-facade-libobs']` を再実行し **1/1 pass、14.48 秒、total 14.50 秒、
+result code 0、stderr 空**。fixture は編集していません。

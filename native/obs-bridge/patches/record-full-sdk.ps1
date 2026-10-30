@@ -8,6 +8,9 @@ $ErrorActionPreference = 'Stop'
 $report = Get-Content -LiteralPath $InputReport -Raw | ConvertFrom-Json
 & (Join-Path $PSScriptRoot 'verify-full-sdk.ps1') -InputReport $InputReport -SourceDir $report.preparedSource -DepsDir $report.dependencyRoot
 $expectedPlugins = @('coreaudio-encoder', 'image-source', 'obs-ffmpeg', 'obs-filters', 'obs-outputs', 'obs-text', 'obs-transitions', 'obs-webrtc', 'obs-x264', 'rtmp-services', 'text-freetype2', 'win-capture', 'win-wasapi')
+if ($report.requestedScope -eq 'ProductPinned') {
+  $expectedPlugins = @($report.criteria.plugins | Where-Object { $_ -notin @('obs-openvr', 'sl-vst') })
+}
 if (($report.availablePlugins -join ',') -ne ($expectedPlugins -join ',')) { throw 'Unexpected SDK plugin scope' }
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
@@ -22,11 +25,30 @@ if (Test-Path -LiteralPath $OutputDir) { throw 'Refusing to overwrite full SDK e
 $cachePath = Join-Path $BuildDir 'CMakeCache.txt'
 $cacheText = Get-Content -LiteralPath $cachePath -Raw
 $sourceHome = $report.preparedSource.Replace('\', '/')
-if ($cacheText -notmatch '(?m)^NAIR_FULL_SDK_SCOPE:[^=]+=Available\r?$' -or
+if ($cacheText -notmatch ('(?m)^NAIR_FULL_SDK_SCOPE:[^=]+=' + [regex]::Escape($report.requestedScope) + '\r?$') -or
     $cacheText -notmatch ('(?m)^CMAKE_HOME_DIRECTORY:[^=]+=' + [regex]::Escape($sourceHome) + '\r?$')) { throw 'SDK build cache does not match prepared source/scope' }
 $required = @('libobs\obs.dll', 'deps\w32-pthreads\w32-pthreads.dll')
-foreach ($plugin in $report.availablePlugins) { $required += "plugins\$plugin\$plugin.dll" }
+foreach ($plugin in $report.availablePlugins) {
+  $outputName = if ($plugin -eq 'motion-effect') { 'motion-transition' } else { $plugin }
+  $required += "plugins\$plugin\$outputName.dll"
+}
 $required += @('plugins\obs-ffmpeg\ffmpeg-mux\obs-ffmpeg-mux.exe', 'libobs-d3d11\libobs-d3d11.dll', 'libobs-opengl\libobs-opengl.dll', 'libobs-winrt\libobs-winrt.dll', 'plugins\win-capture\graphics-hook\graphics-hook64.dll', 'plugins\win-capture\get-graphics-offsets\get-graphics-offsets64.exe', 'plugins\win-capture\inject-helper\inject-helper64.exe')
+$targetResults = @()
+if ($report.requestedScope -eq 'ProductPinned') {
+  $required += @('plugins\obs-browser\obs-browser-page.exe', 'plugins\win-dshow\virtualcam-module\obs-virtualcam-module64.dll')
+  foreach ($blocked in $report.blockedTargets) {
+    $forbiddenName = switch ($blocked.target) { 'obs-openvr' { 'win-openvr.dll' }; 'sl-vst' { 'obs-vst.dll' }; 'win-streamlabs-vst' { 'win-streamlabs-vst.exe' } }
+    if (Get-ChildItem -LiteralPath $BuildDir -Recurse -File -Filter $forbiddenName) { throw "Blocked provenance target unexpectedly exists: $($blocked.target)" }
+    $targetResults += $blocked
+  }
+  foreach ($target in @($report.availablePlugins) + @($report.criteria.helpers | Where-Object { $_ -ne 'win-streamlabs-vst' })) {
+    $outputName = switch ($target) { 'motion-effect' { 'motion-transition' }; default { $target } }
+    $extension = if ($target -in @('obs-browser-page', 'obs-ffmpeg-mux', 'get-graphics-offsets64', 'inject-helper64')) { '.exe' } else { '.dll' }
+    $matches = @(Get-ChildItem -LiteralPath (Join-Path $BuildDir 'plugins') -Recurse -File -Filter ($outputName + $extension))
+    if ($matches.Count -ne 1) { throw "Product target output must be unique: $target" }
+    $targetResults += [ordered]@{ target = $target; status = 'built'; path = $matches[0].FullName.Substring($BuildDir.Length + 1).Replace('\', '/'); sha256 = (Get-FileHash -LiteralPath $matches[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+  }
+}
 foreach ($file in $required) {
   if (-not (Test-Path -LiteralPath (Join-Path $BuildDir $file) -PathType Leaf)) { throw "Missing source-built full SDK output: $file" }
 }
@@ -49,9 +71,19 @@ $manifest = [ordered]@{
   inputReportSha256 = (Get-FileHash -LiteralPath $InputReport -Algorithm SHA256).Hash.ToLowerInvariant()
   sourceCommit = $report.sourceCommit
   scope = $report.requestedScope
+  provenancePolicy = $report.provenancePolicy
+  targets = $targetResults
+  prebuiltDependencies = $report.verifiedArchives
   missingInputs = $report.missingInputs
   excluded = $report.excluded
   artifacts = $artifacts
+}
+if ($report.requestedScope -eq 'ProductPinned') {
+  $manifest.prebuiltUse = @(
+    'CEF wrapper, Qt6, WebRTC, libmediasoupclient, OpenSSL and prebuilt dependency libraries are archive inputs, not source rebuilt by this entry point',
+    'Spout libraries and NDI SDK inputs are from pinned plugin git trees, not separately source rebuilt',
+    'VLC 3.0.8 headers only; rejected standalone VLC archive not used; runtime provenance/license acceptance pending'
+  )
 }
 Copy-Item -LiteralPath $InputReport -Destination (Join-Path $OutputDir 'inputs.json')
 $cache = @(Get-Content -LiteralPath (Join-Path $BuildDir 'CMakeCache.txt') | Where-Object { $_ -match '^(CMAKE_(BUILD_TYPE|C_COMPILER|CXX_COMPILER|GENERATOR|VS_WINDOWS_TARGET_PLATFORM_VERSION)|NAIR_FULL_SDK_SCOPE):' })

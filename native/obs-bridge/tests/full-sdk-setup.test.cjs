@@ -16,6 +16,44 @@ test('SDK source builds remain explicit opt-in and Available is a partial plugin
   assert.match(plugins, /win-capture win-wasapi/);
 });
 
+test('product criteria retain baseline plugins and distinguish unresolved upstream inputs', () => {
+  const product = JSON.parse(fs.readFileSync(path.join(patches, 'full-product-inputs.json')));
+  assert.equal(product.sourceCommit, pin.commit);
+  assert.equal(product.provenancePolicy, 'require_original_provenance');
+  assert.equal(product.criteria.plugins.length, 24);
+  assert.equal(product.productEvidence.osnVersion, '0.25.56');
+  assert.match(product.productEvidence.osnCommit, /^[a-f0-9]{40}$/);
+  assert.equal(product.productEvidence.vlcBuildInput.archive, 'prebuilt');
+  assert.equal(product.productEvidence.vlcBuildInput.version, '3.0.8');
+  assert.match(product.productEvidence.vlcBuildInput.headerSha256, /^[a-f0-9]{64}$/);
+  for (const plugin of ['obs-browser', 'obs-qsv11', 'vlc-video', 'sl-vst', 'obs-openvr']) {
+    assert.ok(product.criteria.plugins.includes(plugin));
+  }
+  assert.equal(product.archives.length, 7);
+  assert.equal(new Set(product.archives.map(archive => archive.name)).size, 7);
+  for (const archive of product.archives) {
+    assert.match(archive.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(archive.url.startsWith('https://'));
+    assert.ok(archive.bytes > 0);
+  }
+  assert.deepEqual(product.unresolved.map(input => input.name), ['vlc', 'openvr', 'crashpad']);
+  assert.ok(product.criteria.separateAcceptance.some(item => item.includes('x86')));
+});
+
+test('ProductPinned connects all authenticated targets without silently dropping blocked product targets', () => {
+  const product = JSON.parse(fs.readFileSync(path.join(patches, 'full-product-inputs.json')));
+  const plugins = fs.readFileSync(path.join(patches, 'product-sdk-plugins.cmake'), 'utf8');
+  const wrapper = fs.readFileSync(path.join(patches, 'full-sdk.cmake'), 'utf8');
+  for (const target of product.criteria.plugins.filter(target => !['obs-openvr', 'sl-vst'].includes(target))) {
+    assert.ok(plugins.includes(target), target);
+  }
+  assert.match(plugins, /require_original_provenance/);
+  for (const target of ['obs-openvr', 'sl-vst', 'win-streamlabs-vst']) assert.ok(plugins.includes(target));
+  assert.doesNotMatch(plugins, /add_subdirectory\((obs-openvr|sl-vst)\)/);
+  assert.match(wrapper, /VLC_INCLUDE_DIR/);
+  assert.match(wrapper, /ENABLE_BROWSER ON/);
+});
+
 for (const [name, change] of [
   ['schema', { schemaVersion: 2 }],
   ['Full scope', { requestedScope: 'Full' }],
@@ -44,6 +82,52 @@ for (const [name, change] of [
     }
   });
 }
+
+test('real ProductPinned inputs reject policy/criteria/status tampering and overlapping or repeated preparation', {
+  skip: process.platform !== 'win32' || !process.env.OBS_PRODUCT_SDK_TEST_REPORT,
+}, () => {
+  const reportPath = process.env.OBS_PRODUCT_SDK_TEST_REPORT;
+  const inputs = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+  const fixture = fs.mkdtempSync(path.join(root, 'product-input-test-'));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
+  env.PSModulePath = 'C:\\WINDOWS\\system32\\WindowsPowerShell\\v1.0\\Modules';
+  const run = (script, args) => spawnSync('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(patches, script), ...args,
+  ], { encoding: 'utf8', timeout: 120000, env });
+  try {
+    const alteredReport = path.join(fixture, 'report.json');
+    for (const alter of [
+      input => { input.provenancePolicy = 'accept_measured_hash'; },
+      input => { input.criteria.helpers.pop(); },
+      input => { input.blockedTargets[0].status = 'built'; },
+      input => { input.blockedTargets[1].reason = ''; },
+    ]) {
+      const changed = structuredClone(inputs);
+      alter(changed);
+      fs.writeFileSync(alteredReport, JSON.stringify(changed));
+      const rejected = run('verify-full-sdk.ps1', ['-InputReport', alteredReport,
+        '-SourceDir', inputs.preparedSource, '-DepsDir', inputs.dependencyRoot]);
+      assert.notEqual(rejected.status, 0);
+      assert.match(rejected.stdout + rejected.stderr, /Invalid original provenance policy\/target graph/);
+    }
+    const prepareArgs = ['-SourceDir', path.join(root, 'full-product-source'),
+      '-CacheDir', path.join(root, 'full-product-cache'), '-DepsDir', inputs.dependencyRoot];
+    const before = fs.readFileSync(reportPath);
+    const repeat = run('prepare-product-sdk.ps1', [...prepareArgs, '-OutputSource', inputs.preparedSource,
+      '-ReportPath', reportPath]);
+    assert.notEqual(repeat.status, 0);
+    assert.match(repeat.stdout + repeat.stderr, /Refusing to overwrite/);
+    assert.deepEqual(fs.readFileSync(reportPath), before);
+    const output = path.join(fixture, 'new-source');
+    const overlap = run('prepare-product-sdk.ps1', [...prepareArgs, '-OutputSource', output,
+      '-ReportPath', path.join(output, 'report.json')]);
+    assert.notEqual(overlap.status, 0);
+    assert.match(overlap.stdout + overlap.stderr, /Report must be outside prepared source/);
+    assert.equal(fs.existsSync(output), false);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
 
 test('real offline inputs reject Full, changed hashes, missing outputs and repeat preparation', {
   skip: process.platform !== 'win32' || !process.env.OBS_FULL_SDK_TEST_REPORT,
