@@ -1,4 +1,5 @@
 import { BridgeRequest, BridgeSession } from './bridge-session';
+import { createLifecycleFacade } from './lifecycle-facade';
 import { NativeBridgeTransport, NativeConnection, NativeTransportAddon } from './native-transport';
 
 function setup() {
@@ -76,6 +77,27 @@ test('native timeout terminates the connection once', () => {
   expect(() => session.request('get')).toThrow(error);
   session.close();
   expect(connection.close).toHaveBeenCalledTimes(1);
+});
+
+test('shutdown timeout closes the owner, invalidates handles and suppresses queued events without retry', async () => {
+  const { session, connection, emit } = setup();
+  const { NodeObs } = createLifecycleFacade(session, 'verified-runtime');
+  const handle = session.createHandle('input', 'source-1');
+  const callback = jest.fn();
+  session.subscribe('signal', callback);
+  emit(JSON.stringify({ version: 1, session: session.id, event: 'signal', value: 1 }));
+  const error = new Error('backend shutdown deadline exceeded');
+  (connection.request as jest.Mock).mockImplementation(() => { throw error; });
+  expect(() => NodeObs.OBS_API_destroyOBS_API()).toThrow(error);
+  NodeObs.OBS_API_destroyOBS_API();
+  await Promise.resolve();
+  expect(connection.request).toHaveBeenCalledTimes(1);
+  expect(connection.request).toHaveBeenCalledWith(expect.any(String), 60000);
+  expect(connection.close).toHaveBeenCalledTimes(1);
+  expect(session.hasHandle(handle)).toBe(false);
+  expect(() => session.resolveHandle(handle, 'input')).toThrow('Backend session is closed');
+  expect(() => session.request('get')).toThrow('Backend session is closed');
+  expect(callback).not.toHaveBeenCalled();
 });
 
 test('cannot create another backend by subscribing twice', () => {

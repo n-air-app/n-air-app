@@ -62,6 +62,7 @@
 
 - `SetWorkingDirectory` を追加。原典同様にprocess cwdは変更せず、module資源の基準directoryを保持する。backendはspawn時に選択したverified runtimeとの同一性をinit時に検査し、異なるSDKのDLLと資源を混在させない。missing directory・runtime mismatch・正常設定・init後の変更拒否を `source-facade-libobs` で確認（成功、6.95秒）。`obs_backend` buildも成功。
 - backend故障または直接destroyで閉じたsessionを `CompatibilityHost` からdetachし、古いfacadeを失効したままfresh backend生成を許可する。spawn中に切断済みのsessionは所有者として登録しない。`pnpm run test:unit:app -- --runInBand app/obs/bridge-session.test.ts app/obs/compatibility-host.test.ts app/obs/lifecycle-facade.test.ts` はtypecheckと3 suites／65 tests成功、対象6 TSファイルのESLint成功。これは自動的なUI状態復元ではなく、再生成できる所有者契約の検証。
+- 終了deadline超過をnative transportのmockで注入し、lifecycleからのdestroy失敗時にも通信を一度だけ閉じること、handle失効、予約済み通知の抑止、destroyの再試行禁止を確認した。`pnpm run test:unit:app -- --runInBand app/obs/native-transport.test.ts app/obs/lifecycle-facade.test.ts` はtypecheckと2 suites／40 tests成功、対象ESLint成功。これはJS側の故障処理の検証であり、実SDKの45秒drain超過のfault injectionではない。
 - 集約facadeへ `EVideoCodes` と `OBS_API_initAPI`／`OBS_API_destroyOBS_API` を追加。検証済みruntimeを外部から渡し、initの整数結果を検査する。destroyはbackendの正常終了後に通信を閉じ、再実行は無操作とする。SDK mux drainを通常requestの短い期限で打ち切らないよう、native transportのdestroy期限を60秒とした。versionとcrash URLは引数検査のみで、crash reporting連携は未実装。
 - Settings既定値を起動時に接続。Windows Videosディレクトリを録画先のdefaultにし、既存ユーザー設定は上書きしない。欠損した両serviceを固定OSN同様のTwitch／空key設定で作成・safe保存する。既存serviceは復元を維持する。これは外部配信の実行ではない。
 - `DisableAudioDucking=true` の場合だけ起動時にWindows duckingを無効化し、終了時に当該音声sessionの設定を解除する。失敗は原典同様に起動を阻止しない。Windowsの `UserDuckingPreference` レジストリ値は原典同様に復元しない。共有設定への副作用を避けるため、実CTest fixtureはすべてfalseを明示し、true適用は実試験していない。
