@@ -15,27 +15,33 @@ public:
   using Json = nlohmann::json;
   using Publisher = std::function<bool(const Json&, const std::atomic<bool>&)>;
   enum class Failure { None, Overflow, Publisher };
+  using FailureHandler = std::function<void(Failure)>;
   Failure GetFailure() const { return failure_.load(std::memory_order_acquire); }
-  explicit EventQueue(Publisher publish)
-      : publish_(std::move(publish)), worker_([this] { Run(); }) {}
-  explicit EventQueue(std::function<bool(const Json&)> publish)
+  explicit EventQueue(Publisher publish, FailureHandler onFailure = {})
+      : publish_(std::move(publish)), onFailure_(std::move(onFailure)), worker_([this] { Run(); }) {}
+  explicit EventQueue(std::function<bool(const Json&)> publish, FailureHandler onFailure = {})
       : EventQueue(Publisher([publish = std::move(publish)](const Json& event, const std::atomic<bool>&) {
           return publish(event);
-        })) {}
+        }), std::move(onFailure)) {}
   ~EventQueue() { Stop(); }
   EventQueue(const EventQueue&) = delete;
   EventQueue& operator=(const EventQueue&) = delete;
 
   bool Enqueue(const Json& event) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (stopped_) return false;
-    if (events_.size() >= 4096) {
-      Fail(Failure::Overflow);
-      return false;
+    bool failed = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopped_) return false;
+      if (events_.size() >= 4096) {
+        failed = Fail(Failure::Overflow);
+      } else {
+        events_.push_back(event);
+        wake_.notify_one();
+        return true;
+      }
     }
-    events_.push_back(event);
-    wake_.notify_one();
-    return true;
+    if (failed) NotifyFailure(Failure::Overflow);
+    return false;
   }
 
   void Stop() {
@@ -59,13 +65,20 @@ public:
   }
 
 private:
-  void Fail(Failure failure) {
+  bool Fail(Failure failure) {
     auto expected = Failure::None;
-    failure_.compare_exchange_strong(expected, failure, std::memory_order_acq_rel);
+    const bool first = failure_.compare_exchange_strong(expected, failure, std::memory_order_acq_rel);
     stopped_ = true;
     cancelled_.store(true, std::memory_order_release);
     events_.clear();
     wake_.notify_all();
+    return first;
+  }
+  void NotifyFailure(Failure failure) noexcept {
+    // Runs outside mutex_ on the detecting thread; handlers must not destroy/join this queue.
+    try {
+      if (onFailure_) onFailure_(failure);
+    } catch (...) {}
   }
   void Run() {
     for (;;) {
@@ -82,8 +95,12 @@ private:
         published = publish_(event, cancelled_);
       } catch (...) {}
       if (!published) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!stopped_) Fail(Failure::Publisher);
+        bool failed = false;
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (!stopped_) failed = Fail(Failure::Publisher);
+        }
+        if (failed) NotifyFailure(Failure::Publisher);
         break;
       }
     }
@@ -96,6 +113,7 @@ private:
     wake_.notify_all();
   }
   Publisher publish_;
+  FailureHandler onFailure_;
   std::atomic<Failure> failure_{Failure::None};
   std::atomic<bool> cancelled_{false};
   std::mutex mutex_;

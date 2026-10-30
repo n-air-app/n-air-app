@@ -109,8 +109,22 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
     request('transition.set', [holder.id, transition.id]);
     request('source.release', [transition.id]);
     assert.deepEqual(request('transition.fromName', ['切替']), transition);
-    request('transition.clear', [transition.id]);
+    request('transition.set', [transition.id, source.id]);
+    assert.deepEqual(request('transition.getActiveSource', [holder.id]), transition);
     request('transition.clear', [holder.id]);
+    assert.equal(request('transition.getActiveSource', [holder.id]), null);
+    const nestedClearDeadline = Date.now() + 5000;
+    for (;;) {
+      try {
+        request('transition.getActiveSource', [transition.id]);
+      } catch (error) {
+        assert.equal(error.code, 'invalid_reference');
+        break;
+      }
+      assert.ok(Date.now() < nestedClearDeadline, 'Cleared nested transition retained its source reference');
+      await delay(20);
+    }
+    assert.equal(request('source.get', [source.id, 'name']), '名前変更');
     request('source.release', [holder.id]);
     const unheld = request('transition.createPrivate', ['cut_transition', 'unheld transition', {}]);
     request('source.release', [unheld.id]);

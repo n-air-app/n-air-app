@@ -37,11 +37,16 @@ function(export_target target)
 endfunction()
 function(install_headers target)
 endfunction()
-add_library(w32-pthreads SHARED IMPORTED)
-add_library(OBS::w32-pthreads ALIAS w32-pthreads)
-set_target_properties(w32-pthreads PROPERTIES
-  IMPORTED_IMPLIB "${MATCHING_SDK}/lib/w32-pthreads.lib"
-  IMPORTED_LOCATION "${MATCHING_RUNTIME}/w32-pthreads.dll"
-  INTERFACE_INCLUDE_DIRECTORIES "${MATCHING_SDK}/include")
+option(NAIR_MUX_BUILD_CORE_FROM_SOURCE "Build pinned libobs and w32-pthreads from source" OFF)
+if(NAIR_MUX_BUILD_CORE_FROM_SOURCE)
+  add_subdirectory(deps/w32-pthreads)
+else()
+  add_library(w32-pthreads SHARED IMPORTED)
+  add_library(OBS::w32-pthreads ALIAS w32-pthreads)
+  set_target_properties(w32-pthreads PROPERTIES
+    IMPORTED_IMPLIB "${MATCHING_SDK}/lib/w32-pthreads.lib"
+    IMPORTED_LOCATION "${MATCHING_RUNTIME}/w32-pthreads.dll"
+    INTERFACE_INCLUDE_DIRECTORIES "${MATCHING_SDK}/include")
+endif()
 add_subdirectory(deps/libcaption)
 add_subdirectory(libobs)

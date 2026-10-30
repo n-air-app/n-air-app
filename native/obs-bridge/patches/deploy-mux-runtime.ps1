@@ -2,7 +2,9 @@
 param(
   [Parameter(Mandatory = $true)][string]$BaseRuntime,
   [Parameter(Mandatory = $true)][string]$BuiltObs,
-  [Parameter(Mandatory = $true)][string]$OutputDir
+  [Parameter(Mandatory = $true)][string]$OutputDir,
+  [switch]$BuildCoreFromSource,
+  [string]$BuiltPthreads
 )
 $ErrorActionPreference = 'Stop'
 $inputs = Get-Content (Join-Path $PSScriptRoot 'mux-sdk-inputs.json') -Raw | ConvertFrom-Json
@@ -20,6 +22,13 @@ if ($baselineHash -eq $inputs.referencePatchedObsSha256) {
   $baselineHash = (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 if ($baselineHash -ne $inputs.baselineObsSha256) { throw 'Baseline obs.dll hash mismatch' }
+if ($BuildCoreFromSource -ne [bool]$BuiltPthreads) { throw 'Source-built core requires exactly one BuiltPthreads input' }
+$pthreads = Join-Path $base 'w32-pthreads.dll'
+if ($BuildCoreFromSource) {
+  if (-not (Test-Path -LiteralPath $BuiltPthreads -PathType Leaf)) { throw "Missing built w32-pthreads: $BuiltPthreads" }
+  $pthreads = $BuiltPthreads
+}
+$pthreadsHash = (Get-FileHash -LiteralPath $pthreads -Algorithm SHA256).Hash.ToLowerInvariant()
 $builtHash = (Get-FileHash -LiteralPath $BuiltObs -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($builtHash -eq $inputs.baselineObsSha256) { throw 'Built libobs unexpectedly equals the unpatched baseline' }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
@@ -29,6 +38,10 @@ foreach ($entry in (Get-ChildItem -LiteralPath $base)) {
   }
 }
 Copy-Item -LiteralPath $BuiltObs -Destination (Join-Path $output 'obs.dll') -Force
+if ($BuildCoreFromSource) { Copy-Item -LiteralPath $pthreads -Destination (Join-Path $output 'w32-pthreads.dll') -Force }
+if ((Get-FileHash -LiteralPath (Join-Path $output 'w32-pthreads.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pthreadsHash) {
+  throw 'Deployed w32-pthreads.dll hash mismatch'
+}
 if ((Get-FileHash -LiteralPath (Join-Path $output 'obs.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $builtHash) {
   throw 'Deployed obs.dll hash mismatch'
 }
@@ -37,7 +50,10 @@ if ((Get-FileHash -LiteralPath (Join-Path $output 'obs.dll') -Algorithm SHA256).
   commit = $inputs.commit
   baselineObsSha256 = $baselineHash
   builtObsSha256 = $builtHash
+  coreBuildMode = $(if ($BuildCoreFromSource) { 'source-libobs-w32-pthreads' } else { 'libobs-imported-w32-pthreads' })
+  w32PthreadsSha256 = $pthreadsHash
   patchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'obs-30.2.4sl41-windows-mux-drain.patch')).Hash.ToLowerInvariant()
+  transitionPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'obs-30.2.4sl41-transition-clear-ownership.patch')).Hash.ToLowerInvariant()
   wrapperSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'libobs-only.cmake')).Hash.ToLowerInvariant()
   muxHelperSha256 = (Get-FileHash -LiteralPath (Join-Path $output 'obs-ffmpeg-mux.exe')).Hash.ToLowerInvariant()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'mux-sdk-provenance.json') -Encoding UTF8

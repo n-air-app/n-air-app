@@ -5,5 +5,8 @@
   "upstreamPipeSha256": "6d81d18e02d8ff49b21d32e2d0853362aed9cc9cfb75ceb309c13dbf729595ed",
   "patchedPipeSha256": "c4af7ab2745c83e3458ca452b921031a4bf97c9ef6b813675fa9ffed3ebfe4d5",
   "baselineObsSha256": "06a86cf702e2a9ee9d3df2536dce254ee0732ef9e6d772675ea64aeb4ef772e0",
-  "referencePatchedObsSha256": "3e83122aee6e9d0c8c06d3022c17cccc2e0fb8109a8e6518a3061b1d0e4fcd34"
+  "referencePatchedObsSha256": "3e83122aee6e9d0c8c06d3022c17cccc2e0fb8109a8e6518a3061b1d0e4fcd34",
+  "previousWrapperSha256": "153180bcfbee42c90abcecda2f279d5bbcfd5b2dbaceca6cab41a685c3ef08fc",
+  "upstreamTransitionSha256": "3f6ffeb35bd5e484b6362c72cdf3573556f666a54aaf82af546536f88ddd0c70",
+  "patchedTransitionSha256": "345aa3a9ecf150c699b2ad26d82706f8bd0826c4154e4168feb67fcdc0b0c553"
 }

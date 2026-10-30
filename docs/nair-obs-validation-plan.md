@@ -58,6 +58,12 @@
 
 ### 起動・終了と設定既定値の追加受入
 
+- backend EventQueueのoverflow／publisher false／publisher exceptionで、次requestを待たずbackend限定hard-failure終了を行う。`obs_backend`／`event_queue_test` buildと `event-queue`／`backend-event-failure`（6故障fixture）が成功し、addonへの単発null切断通知・以後request拒否を確認した。故障fixtureは実backendと共通のqueue／終了handlerを使用するが、実libobs callbackへの故障注入、製品UIの自動復元、故障時の録画保存保証は検証していない。
+- 固定SDKの `obs_transition_clear` が子transitionの所有参照を解放しない問題を修正した。`source-libobs` で外側clear後の内側transition失効と外部色sourceの生存を確認（8.03秒）。修正後の `mux-sdk-setup`（16.89秒）と `transport-electron`（2.39秒）も成功。ソース構築core／従来runtimeの両modeはSDK担当が追加確認し、baselineを変更していない。
+- 上記を統合した22件のCTestを再実行し、outputs／mux drain・stall／RPC／audio／video／displayを含め全件成功。これは自動fixtureの範囲であり、外部配信・画素同等性・installer受入の完了を意味しない。
+- ソース構築core runtimeを指定した製品で、専用profileの3シーン・色source・active scene復元、1280×720／H.264＋AAC（44.1kHz）の17.8秒MP4録画、ffmpeg全decode、終了コード0を確認。別processで再起動し同じ3シーン・色source・active sceneをassertして確認した。音声device／画面captureを除外し、録画先はsession専用、共有duckingはfalse。plugins／browser等はbaseline継承のため全SDKソース構築の受入とは区別する。
+- 同core製品の再起動後にReplay buffer開始／保存／停止を行い、20.033333秒の1280×720／H.264＋AAC MP4とffmpeg全decode成功を確認。recording／Replay両statusがofflineになった後に正常終了し、終了コード0。配布provenance回帰は `pnpm exec jest --silent --config .\jest.bin-config.js --runInBand --runTestsByPath .\bin\obs-bridge-package.test.js` の24件成功。app用設定ではbinテストを発見しないため、bin専用設定を使用した。
+
 - native addonの通知queue overflowを、正常request応答後にJS側の通知処理を止めて注入した。以後requestを送らなくても切断通知が一度だけ届き、再requestを拒否することをNodeとElectron main／rendererで確認した（`transport`／`transport-electron` 成功）。これはaddon queueの試験であり、backend側EventQueueの無要求時故障通知の検証ではない。
 
 - 2026-10-30: 原典の `InitShutdownSequence` はOBS破棄ではなくcallback worker停止とcrash handler停止であることを確認し、互換facadeへcallback停止を追加した。予約済み・以後の通知と新規購読を停止する一方、正常destroy用のrequestとtransportは維持する。独自backendにcrash handlerはまだ存在しない。`pnpm run test:unit:app -- --runInBand app/obs/bridge-session.test.ts app/obs/lifecycle-facade.test.ts app/obs/compatibility-facade.test.ts app/obs/compatibility-host.test.ts` はtypecheckと4 suites／64 tests成功、変更した4 TSファイルのESLint成功。ServicesManagerとInternalApiClientを直接確認し、子windowの登録サービスのメソッドが同期RPCでmainへ転送されることを確認した。これは子windowでの直接OBS操作を含む製品受入の完了ではない。

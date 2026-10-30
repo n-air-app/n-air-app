@@ -19,10 +19,21 @@ set_target_properties(obs_bridge PROPERTIES PREFIX "" SUFFIX ".node")
 set(OBS_SDK_ROOT "" CACHE PATH "Fixed libobs SDK containing include/obs.h and lib/obs.lib")
 set(OBS_RUNTIME_DIR "" CACHE PATH "Matching libobs runtime directory")
 option(OBS_ENABLE_MUX_SDK "Build the pinned Windows mux SDK and deploy an isolated runtime" OFF)
+option(OBS_MUX_BUILD_CORE_FROM_SOURCE "Opt in to source-built libobs and w32-pthreads (not plugins/browser)" OFF)
+if(OBS_MUX_BUILD_CORE_FROM_SOURCE AND NOT OBS_ENABLE_MUX_SDK)
+  message(FATAL_ERROR "OBS_MUX_BUILD_CORE_FROM_SOURCE requires OBS_ENABLE_MUX_SDK")
+endif()
 set(OBS_MUX_BASE_RUNTIME_DIR "${OBS_RUNTIME_DIR}" CACHE PATH "Pinned runtime input; never overwritten")
 set(OBS_MUX_RUNTIME_DIR "${CMAKE_BINARY_DIR}/mux-runtime" CACHE PATH "Isolated patched runtime output")
+set(OBS_MUX_CORE_RUNTIME_DIR "${CMAKE_BINARY_DIR}/mux-core-runtime" CACHE PATH "Isolated source-built core runtime output")
 if(OBS_ENABLE_MUX_SDK)
-  set(OBS_RUNTIME_DIR "${OBS_MUX_RUNTIME_DIR}")
+  if(OBS_MUX_BUILD_CORE_FROM_SOURCE)
+    set(OBS_RUNTIME_DIR "${OBS_MUX_CORE_RUNTIME_DIR}")
+    set(mux_binary_dir "${CMAKE_BINARY_DIR}/mux-core-sdk")
+  else()
+    set(OBS_RUNTIME_DIR "${OBS_MUX_RUNTIME_DIR}")
+    set(mux_binary_dir "${CMAKE_BINARY_DIR}/mux-sdk")
+  endif()
 endif()
 set(OBS_PREVIEW_RESOURCES_DIR "" CACHE PATH "Fixed OSN resources containing preview font and overflow PNGs")
 if(OBS_PREVIEW_RESOURCES_DIR)
@@ -67,6 +78,11 @@ if(OBS_ENABLE_MUX_SDK)
   set(mux_prepare "${CMAKE_CURRENT_SOURCE_DIR}/patches/prepare-mux-sdk.ps1")
   set(mux_inputs -SourceDir "${OBS_MUX_SOURCE_DIR}" -DepsDir "${OBS_MUX_DEPS_DIR}"
     -SdkDir "${OBS_SDK_ROOT}" -RuntimeDir "${OBS_MUX_BASE_RUNTIME_DIR}")
+  set(mux_deploy_core_args "")
+  if(OBS_MUX_BUILD_CORE_FROM_SOURCE)
+    list(APPEND mux_inputs -BuildCoreFromSource)
+    set(mux_deploy_core_args -BuildCoreFromSource -BuiltPthreads "${mux_binary_dir}/deps/w32-pthreads/w32-pthreads.dll")
+  endif()
   execute_process(COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
     -File "${mux_prepare}" ${mux_inputs}
     RESULT_VARIABLE mux_prepare_result OUTPUT_VARIABLE mux_prepare_output ERROR_VARIABLE mux_prepare_error)
@@ -77,7 +93,7 @@ if(OBS_ENABLE_MUX_SDK)
   include(ExternalProject)
   ExternalProject_Add(obs_mux_sdk
     SOURCE_DIR "${OBS_MUX_SOURCE_DIR}"
-    BINARY_DIR "${CMAKE_BINARY_DIR}/mux-sdk"
+    BINARY_DIR "${mux_binary_dir}"
     DOWNLOAD_COMMAND ""
     UPDATE_COMMAND ""
     PATCH_COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
@@ -89,15 +105,16 @@ if(OBS_ENABLE_MUX_SDK)
       "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
       "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
       "-DCMAKE_PREFIX_PATH=${OBS_MUX_DEPS_DIR}"
+      "-DNAIR_MUX_BUILD_CORE_FROM_SOURCE=${OBS_MUX_BUILD_CORE_FROM_SOURCE}"
       "-DMATCHING_SDK=${OBS_SDK_ROOT}"
       "-DMATCHING_RUNTIME=${OBS_MUX_BASE_RUNTIME_DIR}"
     BUILD_COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
-      -File "${mux_prepare}" ${mux_inputs} -CheckOnly
+      -File "${mux_prepare}" ${mux_inputs}
       COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target libobs
     INSTALL_COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
       -File "${CMAKE_CURRENT_SOURCE_DIR}/patches/deploy-mux-runtime.ps1"
       -BaseRuntime "${OBS_MUX_BASE_RUNTIME_DIR}" -BuiltObs "<BINARY_DIR>/libobs/obs.dll"
-      -OutputDir "${OBS_MUX_RUNTIME_DIR}"
+      -OutputDir "${OBS_RUNTIME_DIR}" ${mux_deploy_core_args}
     BUILD_ALWAYS TRUE)
   add_dependencies(obs_backend obs_mux_sdk)
   foreach(helper obs-amf-test obs-qsv-test obs-nvenc-test obs-ffmpeg-mux ffmpeg ffprobe)
@@ -142,10 +159,15 @@ find_program(NODE_EXECUTABLE node)
 if(BUILD_TESTING AND NODE_EXECUTABLE)
   add_test(NAME transport COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/transport.test.cjs")
   set_tests_properties(transport PROPERTIES ENVIRONMENT "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>" TIMEOUT 60)
+  if(TARGET event_queue_test)
+    add_test(NAME backend-event-failure COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/backend-event-failure.test.cjs")
+    set_tests_properties(backend-event-failure PROPERTIES ENVIRONMENT
+      "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_EVENT_QUEUE_FIXTURE=$<TARGET_FILE:event_queue_test>" TIMEOUT 30)
+  endif()
   if(OBS_ENABLE_MUX_SDK)
     add_test(NAME mux-sdk-setup COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/mux-sdk-setup.test.cjs")
     set_tests_properties(mux-sdk-setup PROPERTIES TIMEOUT 180 ENVIRONMENT
-      "OBS_MUX_SOURCE_DIR=${OBS_MUX_SOURCE_DIR};OBS_MUX_DEPS_DIR=${OBS_MUX_DEPS_DIR};OBS_MUX_SDK_DIR=${OBS_SDK_ROOT};OBS_MUX_BASE_RUNTIME_DIR=${OBS_MUX_BASE_RUNTIME_DIR};OBS_MUX_BUILT_OBS=${CMAKE_BINARY_DIR}/mux-sdk/libobs/obs.dll")
+      "OBS_MUX_SOURCE_DIR=${OBS_MUX_SOURCE_DIR};OBS_MUX_DEPS_DIR=${OBS_MUX_DEPS_DIR};OBS_MUX_SDK_DIR=${OBS_SDK_ROOT};OBS_MUX_BASE_RUNTIME_DIR=${OBS_MUX_BASE_RUNTIME_DIR};OBS_MUX_BUILT_OBS=${mux_binary_dir}/libobs/obs.dll;OBS_MUX_CORE_FROM_SOURCE=${OBS_MUX_BUILD_CORE_FROM_SOURCE};OBS_MUX_BUILT_PTHREADS=${mux_binary_dir}/deps/w32-pthreads/w32-pthreads.dll")
   endif()
   if(TARGET obs_backend AND (EXISTS "${OBS_RUNTIME_DIR}/obs.dll" OR OBS_ENABLE_MUX_SDK))
     add_test(NAME source-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/source.test.cjs")

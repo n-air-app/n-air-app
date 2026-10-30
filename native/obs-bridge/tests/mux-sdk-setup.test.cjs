@@ -36,18 +36,72 @@ test('fixed mux SDK preparation is clean, idempotent, isolated and fails closed'
     if (fs.existsSync(path.join(original, 'obs.original.dll'))) {
       fs.copyFileSync(path.join(original, 'obs.original.dll'), path.join(runtime, 'obs.original.dll'));
     }
+    const coreFromSource = process.env.OBS_MUX_CORE_FROM_SOURCE === 'ON';
+    const sdk = path.join(root, 'sdk');
+    fs.mkdirSync(path.join(sdk, 'include', 'util'), { recursive: true });
+    fs.mkdirSync(path.join(sdk, 'lib'));
+    for (const file of ['include/obs.h', 'include/util/pipe.h', 'lib/obs.lib']) {
+      fs.copyFileSync(path.join(process.env.OBS_MUX_SDK_DIR, file), path.join(sdk, file));
+    }
     const args = ['-SourceDir', source, '-DepsDir', process.env.OBS_MUX_DEPS_DIR,
-      '-SdkDir', process.env.OBS_MUX_SDK_DIR, '-RuntimeDir', runtime];
+      '-SdkDir', coreFromSource ? sdk : process.env.OBS_MUX_SDK_DIR, '-RuntimeDir', runtime,
+      ...(coreFromSource ? ['-BuildCoreFromSource'] : [])];
+    if (coreFromSource) {
+      const legacy = args.filter(arg => arg !== '-BuildCoreFromSource');
+      assert.notEqual(ps('prepare-mux-sdk.ps1', [...legacy, '-CheckOnly']).status, 0);
+    }
+    if (coreFromSource) fs.unlinkSync(path.join(runtime, 'w32-pthreads.dll'));
+    const wrapperPath = path.join(source, 'CMakeLists.txt');
+    const currentWrapper = fs.readFileSync(path.join(patches, 'libobs-only.cmake'), 'utf8').replace(/\r\n/g, '\n');
+    const oldWrapper = currentWrapper.replace(
+      /option\(NAIR_MUX_BUILD_CORE_FROM_SOURCE[^\n]*\nif\(NAIR_MUX_BUILD_CORE_FROM_SOURCE\)\n {2}add_subdirectory\(deps\/w32-pthreads\)\nelse\(\)\n([\s\S]*?)\nendif\(\)/,
+      (_match, imported) => imported.split('\n').map(line => line.slice(2)).join('\n'),
+    );
+    assert.equal(crypto.createHash('sha256').update(oldWrapper).digest('hex'), inputs.previousWrapperSha256);
+    fs.writeFileSync(wrapperPath, oldWrapper);
+    const initialCheck = ps('prepare-mux-sdk.ps1', [...args, '-CheckOnly']);
+    assert.equal(initialCheck.status, 0, initialCheck.stderr);
+    const transitionPath = path.join(source, 'libobs', 'obs-source-transition.c');
+    const baselineTransition = fs.readFileSync(transitionPath);
     const baselinePipe = fs.readFileSync(path.join(source, 'libobs', 'util', 'pipe-windows.c'));
+    assert.equal(ps('prepare-mux-sdk.ps1', args).status, 0);
+    for (const file of ['obs-30.2.4sl41-windows-mux-drain.patch', 'obs-30.2.4sl41-transition-clear-ownership.patch']) {
+      assert.equal(run('git', ['-C', source, 'apply', '--reverse', path.join(patches, file)]).status, 0);
+    }
+    assert.deepEqual(fs.readFileSync(transitionPath), baselineTransition);
+    fs.writeFileSync(wrapperPath, oldWrapper);
+    // Emulate a previously prepared mux-only checkout without the ownership patch.
+    assert.equal(run('git', ['-C', source, 'apply', path.join(patches, 'obs-30.2.4sl41-windows-mux-drain.patch')]).status, 0);
     const check = ps('prepare-mux-sdk.ps1', [...args, '-CheckOnly']);
     assert.equal(check.status, 0, check.stderr);
-    assert.deepEqual(fs.readFileSync(path.join(source, 'libobs', 'util', 'pipe-windows.c')), baselinePipe);
+    const migrationPipe = fs.readFileSync(path.join(source, 'libobs', 'util', 'pipe-windows.c'));
+    assert.notDeepEqual(migrationPipe, baselinePipe);
+    assert.deepEqual(fs.readFileSync(transitionPath), baselineTransition);
+    fs.writeFileSync(transitionPath, 'unrecognized transition edit');
+    assert.notEqual(ps('prepare-mux-sdk.ps1', args).status, 0);
+    assert.deepEqual(fs.readFileSync(path.join(source, 'libobs', 'util', 'pipe-windows.c')), migrationPipe);
+    assert.equal(fs.readFileSync(wrapperPath, 'utf8'), oldWrapper);
+    fs.writeFileSync(transitionPath, baselineTransition);
+    assert.equal(fs.readFileSync(wrapperPath, 'utf8'), oldWrapper);
     for (let i = 0; i < 2; i++) {
       const prepared = ps('prepare-mux-sdk.ps1', args);
       assert.equal(prepared.status, 0, prepared.stderr);
     }
     const text = fs.readFileSync(path.join(source, 'libobs', 'util', 'pipe-windows.c'), 'utf8').replace(/\r\n/g, '\n');
     assert.equal(crypto.createHash('sha256').update(text).digest('hex'), inputs.patchedPipeSha256);
+    assert.equal(fs.readFileSync(wrapperPath, 'utf8'), currentWrapper);
+    const patchedTransition = fs.readFileSync(transitionPath);
+    assert.equal(crypto.createHash('sha256').update(patchedTransition.toString('utf8').replace(/\r\n/g, '\n')).digest('hex'), inputs.patchedTransitionSha256);
+    assert.equal(ps('prepare-mux-sdk.ps1', [...args, '-CheckOnly']).status, 0);
+    assert.deepEqual(fs.readFileSync(transitionPath), patchedTransition);
+    fs.writeFileSync(transitionPath, Buffer.concat([patchedTransition, Buffer.from('\n// unknown edit\n')]));
+    assert.notEqual(ps('prepare-mux-sdk.ps1', args).status, 0);
+    fs.writeFileSync(transitionPath, patchedTransition);
+    const wrapper = path.join(source, 'CMakeLists.txt');
+    const preparedWrapper = fs.readFileSync(wrapper);
+    fs.writeFileSync(wrapper, Buffer.concat([preparedWrapper, Buffer.from('\n# unknown wrapper edit\n')]));
+    assert.notEqual(ps('prepare-mux-sdk.ps1', args).status, 0);
+    fs.writeFileSync(wrapper, preparedWrapper);
     fs.writeFileSync(path.join(source, 'experimental.txt'), 'forbidden');
     const dirty = ps('prepare-mux-sdk.ps1', args);
     assert.notEqual(dirty.status, 0);
@@ -65,7 +119,12 @@ test('fixed mux SDK preparation is clean, idempotent, isolated and fails closed'
       ? path.join(original, 'obs.original.dll') : path.join(original, 'obs.dll');
     fs.copyFileSync(pinnedBaseline, path.join(runtime, 'obs.dll'));
     assert.equal(ps('prepare-mux-sdk.ps1', [...args, '-CheckOnly']).status, 0);
-    const deployArgs = ['-BaseRuntime', runtime, '-BuiltObs', process.env.OBS_MUX_BUILT_OBS];
+    const deployArgs = ['-BaseRuntime', runtime, '-BuiltObs', process.env.OBS_MUX_BUILT_OBS,
+      ...(coreFromSource ? ['-BuildCoreFromSource', '-BuiltPthreads', process.env.OBS_MUX_BUILT_PTHREADS] : [])];
+    if (coreFromSource) {
+      assert.notEqual(ps('deploy-mux-runtime.ps1', ['-BaseRuntime', runtime,
+        '-BuiltObs', process.env.OBS_MUX_BUILT_OBS, '-BuildCoreFromSource', '-OutputDir', output]).status, 0);
+    }
     assert.notEqual(ps('deploy-mux-runtime.ps1', [...deployArgs, '-OutputDir', runtime]).status, 0);
     for (let i = 0; i < 2; i++) {
       const deployed = ps('deploy-mux-runtime.ps1', [...deployArgs, '-OutputDir', output]);
@@ -73,7 +132,13 @@ test('fixed mux SDK preparation is clean, idempotent, isolated and fails closed'
     }
     assert.equal(hash(path.join(output, 'obs.dll')), hash(process.env.OBS_MUX_BUILT_OBS));
     assert.equal(hash(path.join(output, 'obs-ffmpeg-mux.exe')), hash(path.join(original, 'obs-ffmpeg-mux.exe')));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(output, 'mux-sdk-provenance.json'), 'utf8').replace(/^\uFEFF/, '')).commit, inputs.commit);
+    const provenance = JSON.parse(fs.readFileSync(path.join(output, 'mux-sdk-provenance.json'), 'utf8').replace(/^\uFEFF/, ''));
+    assert.equal(provenance.commit, inputs.commit);
+    assert.equal(provenance.transitionPatchSha256, hash(path.join(patches, 'obs-30.2.4sl41-transition-clear-ownership.patch')));
+    assert.equal(provenance.coreBuildMode, coreFromSource ? 'source-libobs-w32-pthreads' : 'libobs-imported-w32-pthreads');
+    assert.equal(provenance.w32PthreadsSha256, hash(path.join(output, 'w32-pthreads.dll')));
+    assert.equal(hash(path.join(output, 'w32-pthreads.dll')),
+      hash(coreFromSource ? process.env.OBS_MUX_BUILT_PTHREADS : path.join(runtime, 'w32-pthreads.dll')));
     assert.equal(hash(path.join(original, 'obs.dll')), before);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

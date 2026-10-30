@@ -12,6 +12,7 @@
 #include "performance.hpp"
 #include "source-events.hpp"
 #include "event-queue.hpp"
+#include "backend-event-failure.hpp"
 #include <util/base.h>
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
@@ -1033,7 +1034,7 @@ class Backend {
     }
     events = std::make_unique<EventQueue>([](const Json& event, const std::atomic<bool>& cancelled) {
       return WriteFrame(0, event, &cancelled);
-    });
+    }, bridge_backend::TerminateEventFailure);
     auto publish = [this](const Json& event) { return events->Enqueue(event); };
     sourceEvents = std::make_unique<SourceEvents>(session, publish);
     performance = std::make_unique<PerformanceStatistics>();

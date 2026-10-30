@@ -46,6 +46,7 @@ beforeEach(() => {
     builtObsSha256: hash(fs.readFileSync(path.join(runtime, 'obs.dll'))),
     muxHelperSha256: hash(fs.readFileSync(path.join(runtime, 'obs-ffmpeg-mux.exe'))),
     patchSha256: hash(fs.readFileSync(path.join(patches, 'obs-30.2.4sl41-windows-mux-drain.patch'))),
+    transitionPatchSha256: hash(fs.readFileSync(path.join(patches, 'obs-30.2.4sl41-transition-clear-ownership.patch'))),
     wrapperSha256: hash(fs.readFileSync(path.join(patches, 'libobs-only.cmake'))),
   }));
 });
@@ -74,7 +75,7 @@ test('legacy packages do not inspect files or mutate environment', () => {
   expect(environment).toEqual({ NAIR_OBS_BACKEND: 'osn' });
 });
 
-test.each(['tag', 'commit', 'baselineObsSha256', 'builtObsSha256', 'muxHelperSha256', 'patchSha256', 'wrapperSha256'])(
+test.each(['tag', 'commit', 'baselineObsSha256', 'builtObsSha256', 'muxHelperSha256', 'patchSha256', 'transitionPatchSha256', 'wrapperSha256'])(
   'rejects invalid provenance %s', key => {
     const file = path.join(runtime, 'mux-sdk-provenance.json');
     const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -83,6 +84,36 @@ test.each(['tag', 'commit', 'baselineObsSha256', 'builtObsSha256', 'muxHelperSha
     expect(prepare).toThrow(/provenance/);
   },
 );
+
+test.each(['source-libobs-w32-pthreads', 'libobs-imported-w32-pthreads'])('validates pthread provenance for %s', coreBuildMode => {
+  const file = path.join(runtime, 'mux-sdk-provenance.json');
+  const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  provenance.coreBuildMode = coreBuildMode;
+  provenance.w32PthreadsSha256 = hash(fs.readFileSync(path.join(runtime, 'w32-pthreads.dll')));
+  put(file, JSON.stringify(provenance));
+  expect(prepare).not.toThrow();
+  put(path.join(runtime, 'w32-pthreads.dll'), 'tampered');
+  expect(prepare).toThrow(/w32PthreadsSha256/);
+});
+
+test('rejects old mux-only provenance without transition ownership evidence', () => {
+  const file = path.join(runtime, 'mux-sdk-provenance.json');
+  const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  delete provenance.transitionPatchSha256;
+  put(file, JSON.stringify(provenance));
+  expect(prepare).toThrow(/transitionPatchSha256/);
+});
+
+test('rejects partial or unknown core provenance', () => {
+  const file = path.join(runtime, 'mux-sdk-provenance.json');
+  const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  provenance.coreBuildMode = 'full-sdk';
+  put(file, JSON.stringify(provenance));
+  expect(prepare).toThrow(/coreBuildMode/);
+  provenance.coreBuildMode = 'source-libobs-w32-pthreads';
+  put(file, JSON.stringify(provenance));
+  expect(prepare).toThrow(/w32PthreadsSha256/);
+});
 
 test('rejects missing addon, missing runtime assets, and empty resources', () => {
   fs.unlinkSync(path.join(build, 'obs_bridge.node'));

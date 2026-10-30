@@ -14,6 +14,15 @@ Flush は専用 thread で行い、30 秒の drain timeout と子終了を監視
 
 正常 drain 後は従来どおり shutdown → handle close → helper 終了待機を行う。helper の trailer 書込みや正常終了の待機については従来の無制限待機を維持する。OS が取消し・終了処理自体に失敗するケースの強制終了保証はない。timeout に到達した保存は失敗扱いで、partial file を有効な Replay とみなさない。
 
+## Transition clear の所有参照修正
+
+`obs-30.2.4sl41-transition-clear-ownership.patch` は `libobs/obs-source-transition.c` のみを変更する。
+clear 前に保持していた非 null child は、source/scene 登録一覧の存在判定によらず必ず release する。
+active flag が立っている場合の `obs_source_remove_active_child` と lock 外の release は維持する。
+これにより nested transition が登録一覧に含まれない場合の参照漏れを防ぐ。
+元のローカル `video-sdk-source` にも同じ条件があり、既存の同様修正は見つからなかった。
+固定原典/修正版 hash、mux-only checkout からの移行、配布 provenance は MUX-SDK.md の手順に従う。
+
 ## 適用・ビルド
 
 恒久的な明示 opt-in setup は [MUX-SDK.md](MUX-SDK.md) を使用する。
@@ -30,7 +39,10 @@ git apply C:\work\n-air-app\native\obs-bridge\patches\obs-30.2.4sl41-windows-mux
 
 ビルドは固定タグ OBS source project を CMake Tools で構成し、`ListBuildTargets_CMakeTools` で列挙した `libobs` target を `Build_CMakeTools` でビルドする。terminal の cmake build は使わない。SDK ABI/設定と同一の x64 Release を使う。
 
-必要な変更 binary は **`obs.dll` (libobs target)** のみ。`obs-ffmpeg.dll`、`obs-ffmpeg-mux.exe`、他の plugin、native bridge exe の再ビルドはこの patch のためには不要。opt-in install step は baseline を変更せず別 runtime へコピーし、構築した DLL だけを配置する。稼働中の生成 runtime は再構築しない。OBS source 全体の install/copy で他の固定 DLL を更新しない。
+従来モードの必要な変更 binary は **`obs.dll` (libobs target)** のみ。
+追加の `OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` は既存 pthread binary 依存を除くため
+固定 source の `w32-pthreads` も構築し、独立 `mux-core-sdk` / `mux-core-runtime` を使う。
+全 plugins/browser の再構築ではない。詳細は MUX-SDK.md を参照。`obs-ffmpeg.dll`、`obs-ffmpeg-mux.exe`、他の plugin、native bridge exe の再ビルドはこの patch のためには不要。opt-in install step は baseline を変更せず別 runtime へコピーし、構築した DLL だけを配置する。稼働中の生成 runtime は再構築しない。OBS source 全体の install/copy で他の固定 DLL を更新しない。
 
 ## 親側受入試験
 

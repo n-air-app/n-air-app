@@ -14,7 +14,8 @@
 必要物:
 
 - Windows x64、Git、Windows PowerShell、CMake >=3.24、Ninja、MSVC/Windows SDK。
-- 固定 SDK の `include` と `lib`（`obs.lib`、`w32-pthreads.lib`）。
+- 固定 SDK の `include` と `lib`（bridge 用 `obs.lib`）。従来モードのみ `w32-pthreads.lib` も必要。
+  core source モードは `w32-pthreads.lib` / DLL を固定 source から生成し、既存品へのリンクを行わない。
 - 対応 runtime 一式（DLL、helper、plugins、data）。baseline `obs.dll` SHA256:
   `06A86CF702E2A9EE9D3DF2536DCE254EE0732EF9E6D772675EA64AEB4EF772E0`。
 - matching deps の headers/import libraries（FFmpeg 61/59/8/5、Jansson、zlib、uthash）。
@@ -29,7 +30,13 @@ git -C .local\nair-obs\mux-sdk-source checkout --detach a14a0c90dd99ddc25d307936
 
 既存 directory は上書き/clean/reset しない。`prepare-mux-sdk.ps1` は HEAD/tag、変更一覧
 （ignored/untracked も対象）、pipe 内容、wrapper 内容、必要入力・baseline hash を確認する。
-許容変更は mux patch と `libobs-only.cmake` の root wrapper のみ。
+許容変更は mux pipe patch、transition clear ownership patch と `libobs-only.cmake` の root wrapper のみ。
+`obs_transition_clear` は保持する child の型・登録有無によらず非 null の所有参照を release し、
+active child の解除だけを active flag で制御する。nested transition の参照漏れを防ぐ。
+両 source の原典/修正版 hash を固定し、全 patch の正逆適用検査を済ませてから書き込む。
+従来 mux-only checkout もこの検査後に ownership patch を追加でき、`-CheckOnly` は変更しない。
+wrapper 更新時は固定入力に記録した前版 SHA256 の完全一致も受け入れて現版へ更新する。
+前版の部分編集や未知 wrapper は拒否する。
 CMake の生成する `cmake/.CMakeBuildNumber` だけは許容する。
 再実行は冪等、未知の patch は拒否する。Git 改行設定による CRLF は正規化して内容照合する。
 
@@ -65,7 +72,8 @@ ignored `CMakeUserPresets.json` の選択 preset に次の `cacheVariables` を�
 `OBS_MUX_RUNTIME_DIR` は既定 `${CMAKE_BINARY_DIR}/mux-runtime`。
 `OBS_RUNTIME_DIR` の cache 入力は元のまま保持し、opt-in 構成内の effective runtime のみ生成先へ切り替える。
 `OBS_MUX_BASE_RUNTIME_DIR` は生成先と別に指定する（親/子 directory 関係も拒否）。
-構成時に source を検証/準備し、build 時にも再検証する。
+構成時に source を検証/準備し、build 時にも再検証・準備する。
+configure 済み build に後から固定 patch が増えた場合も、compile 前に適用する。
 
 1. CMake Tools で configure。`ListBuildTargets_CMakeTools` で対象列挙。
 2. `Build_CMakeTools({buildTargets:["obs_mux_sdk"]})` で libobs + runtime のみ構築。
@@ -74,13 +82,30 @@ ignored `CMakeUserPresets.json` の選択 preset に次の `cacheVariables` を�
 4. `ListTests_CMakeTools` 後、`RunCtest_CMakeTools` で `mux-sdk-setup` と4件の `mux-pipe-*`、
    次に `outputs-libobs` 等を実行。
 
-terminal の cmake build/CTest は使わない。SDK は既存の header/import library と ABI を維持し、
-変更 binary は `libobs/obs.dll` のみ。install step は baseline 全体を生成先へコピーし、その DLL だけを
-構築物で置換する。baseline と他 plugin/helper のビルド/置換は行わない。
+terminal の cmake build/CTest は使わない。bridge は既存の header/obs import library と ABI を維持する。
+従来モード（既定）は libobs のみ再構築し、install step は baseline 全体を生成先へコピーして
+`obs.dll` だけを置換する。baseline と他 plugin/helper のビルド/置換は行わない。
+
+### libobs + w32-pthreads の source 構築（追加 opt-in）
+
+`OBS_ENABLE_MUX_SDK=ON` に加え `OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` を明示する。
+`OBS_ENABLE_MUX_SDK=OFF` と組み合わせると構成を拒否する。既定値は `OFF`。
+独立した `${CMAKE_BINARY_DIR}/mux-core-sdk` に libobs と `deps/w32-pthreads` の legacy CMake targetを構築し、
+`${CMAKE_BINARY_DIR}/mux-core-runtime` に `obs.dll` と `w32-pthreads.dll` を配置する。
+生成先は `OBS_MUX_CORE_RUNTIME_DIR` で指定できる。既存 `mux-sdk` / `mux-runtime` を上書きしない。
+準備単体の同モード指定は `-BuildCoreFromSource`。既存 pthread import library/DLL は不要。
+bridge 用の固定 OBS headers/obs.lib と FFmpeg/Jansson/zlib などの既存 deps は引き続き必要。
+plugins、browser、graphics DLL、mux helper は baseline の既存品を保持し、全 SDK のsource再構築を意味しない。
 実行中の **生成 runtime** を使う bridge/helper も停止してから再構築すること。
 コピー失敗時は build 失敗となる。生成先は検証専用 directory を使い、配布先やprofileと共用しない。
 
 生成先の `mux-sdk-provenance.json` に tag/commit、baseline/build DLL、patch/wrapper/helper の hash を保存する。
+新規生成分には `coreBuildMode`（`source-libobs-w32-pthreads` / `libobs-imported-w32-pthreads`）と
+実配置 `w32PthreadsSha256` も記録し、配布検証でモードと DLL hash を確認する。
+これらの core 項目が一方でも存在すれば両方の検証を必須にする。
+transition ownership patch の `transitionPatchSha256` は配布検証の必須項目であり、
+未記録の旧 runtime は再構築・再 deploy する。pipe patch の hash は別項目のまま保持し、
+両 patch artifact を配布 notices に保存する。
 CMake の native tests は生成 runtime を参照する。N Air の opt-in 起動時にもこの生成先を
 `NAIR_OBS_RUNTIME` に設定し、既存 backend/exe の選択手順を使う。
 通常経路へ戻す際は `OBS_ENABLE_MUX_SDK=OFF` で再構成する。
@@ -95,6 +120,37 @@ CMake の native tests は生成 runtime を参照する。N Air の opt-in 起�
 - `RunCtest_CMakeTools` の pipe 4件: 全成功（stall 約35秒）。
 - `mux-sdk-setup`: clean apply/check-only無変更/再適用、未知変更拒否、baseline不一致拒否、
   baseline上書き拒否、再deploy、DLL/helper/provenance一致を自動検証。
+
+追加 core 検証: CMakeTools の `obs_mux_sdk` で新規 `mux-core-sdk` に libobs+w32-pthreads を構築成功。
+core の `mux-sdk-setup` と pipe 4件が成功。既存 pthread import library/DLL を除いた準備fixtureも成功。
+従来モードへ戻して `obs_mux_sdk` の再deploy、`mux-sdk-setup` が成功。
+`pnpm exec jest --silent --config .\jest.bin-config.js --runInBand bin\obs-bridge-package.test.js`:
+22 tests 成功。対象 JS/CJS 3 files の `pnpm exec eslint` も成功。
+core runtime の実 package準備/hash照合も成功（既存 deps自動探索を含む）。
+生成 obs SHA256: `70cbc2943676c52f97568bcb9dd21962137684a50c5828422b32e17dd440abd1`、
+pthread SHA256: `00b3dc2d9b74455d8964f6c9d9f3dc6e451bb28072d3716e193397fc79acf6f2`。
+既存 baseline は reference修正版 `3e83122a...` と原典DLLの組のまま保持。
+
+追加 ownership 修正の検証:
+
+- CMakeTools `obs_mux_sdk`: 従来/core 両方で transition source の差分 compile、deploy 成功。
+- CMakeTools `source-libobs`: nested transition clear の子参照 invalid 化を含め従来 8.61 秒/core 8.42 秒で成功。
+- CMakeTools `mux-sdk-setup`: mux-only からの移行、check-only 無変更、未知 transition 編集拒否、冪等 deploy を含め
+  従来 16.78 秒/core 18.02 秒で成功。
+- 従来 obs SHA256: `a5968e1b6fdf49b5eb044767283a5debe9cf2a4c897bbe0eb107e1738d36e874`。
+  core obs SHA256: `cde7e6116c95d91b03e15989700fdb3b53fba77b420ed2dd3e0a9ec11aea5adf`。
+  pthread hash と baseline は上記のまま不変。
+- 両実 runtime の offline package copy/hash/environment 検証成功。
+  `.local\nair-obs\transition-ownership-evidence` に生成資産を保持。
+- preset/settings は元の bytes に復元、cache は mux ON/core OFF、最終従来再deploy 成功。
+  core CTest の最初の実行は別担当の編集中 EventQueue に対する自動事前 build で失敗。
+  一時的に CMakeTools の build-before-run を無効化し、既存 backend で受入成功後、設定を復元した。
+  EventQueue の変更 build は別担当が検証する。
+- clean checkout 適用も追加した最終 `node --test native\obs-bridge\tests\mux-sdk-setup.test.cjs` は
+  従来/core 両モード成功（17.0 秒/19.1 秒）。PowerShell 7 経由の実行では Windows PowerShell の
+  `PSModulePath` を明示した。初回は継承 module path により `Get-FileHash` が解決できず失敗した。
+- `pnpm exec jest --silent --config .\jest.bin-config.js --runInBand bin\obs-bridge-package.test.js`:
+  24 tests 成功（ownership provenance 欠落/改変拒否を含む）。対象 JS/CJS の eslint、diff check 成功。
 
 新規PCでの公開 source/deps/SDK 全取得・空 SDK build のフル再構築、アプリの生成 runtime 起動は
 この手順追加時には未検証。deps/SDK 自体のダウンロードは本 opt-in の対象外で、既存固定入力を明示指定する。

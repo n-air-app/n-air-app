@@ -40,7 +40,7 @@ const licenseName = name => /(?:licen[cs]e|copying|copyright|notice|patents|trad
 function dependencyDirectory(build, options) {
   const explicit = options.dependencies || process.env.NAIR_OBS_BRIDGE_DEPS;
   if (explicit) return path.resolve(explicit);
-  const cache = path.join(build, 'mux-sdk', 'CMakeCache.txt');
+  const cache = path.join(build, options.coreFromSource ? 'mux-core-sdk' : 'mux-sdk', 'CMakeCache.txt');
   if (!fs.existsSync(cache)) return undefined;
   const include = fs.readFileSync(cache, 'utf8').match(/^FFMPEG_avcodec_INCLUDE_DIR:PATH=(.+)$/m);
   return include ? path.resolve(include[1].trim(), '..') : undefined;
@@ -61,11 +61,21 @@ function prepareBridgePackage(options = {}) {
     builtObsSha256: path.join(runtime, 'obs.dll'),
     muxHelperSha256: path.join(runtime, 'obs-ffmpeg-mux.exe'),
     patchSha256: path.join(patches, 'obs-30.2.4sl41-windows-mux-drain.patch'),
+    transitionPatchSha256: path.join(patches, 'obs-30.2.4sl41-transition-clear-ownership.patch'),
     wrapperSha256: path.join(patches, 'libobs-only.cmake'),
   };
   for (const [key, file] of Object.entries(expected)) {
     if (!/^[a-f0-9]{64}$/.test(provenance[key]) || hash(fs.readFileSync(requireFile(file))) !== provenance[key]) {
       throw new Error(`Bridge package: provenance ${key} hash mismatch`);
+    }
+  }
+  if (provenance.coreBuildMode !== undefined || provenance.w32PthreadsSha256 !== undefined) {
+    if (!['source-libobs-w32-pthreads', 'libobs-imported-w32-pthreads'].includes(provenance.coreBuildMode)) {
+      throw new Error('Bridge package: provenance coreBuildMode mismatch');
+    }
+    if (!/^[a-f0-9]{64}$/.test(provenance.w32PthreadsSha256)
+      || hash(fs.readFileSync(requireFile(path.join(runtime, 'w32-pthreads.dll')))) !== provenance.w32PthreadsSha256) {
+      throw new Error('Bridge package: provenance w32PthreadsSha256 hash mismatch');
     }
   }
   if (provenance.builtObsSha256 === inputs.baselineObsSha256) throw new Error('Bridge package: unpatched libobs forbidden');
@@ -107,7 +117,9 @@ function prepareBridgePackage(options = {}) {
     if (normalize(current) !== normalize(original)) throw new Error(`Bridge package: modified SDK license ${file}`);
     add(path.join(source, file), path.join('licenses', 'sdk', file));
   }
-  const dependencies = dependencyDirectory(build, options);
+  const dependencies = dependencyDirectory(build, {
+    ...options, coreFromSource: provenance.coreBuildMode === 'source-libobs-w32-pthreads',
+  });
   const dependencyReview = { available: false, completeSources: false, binaries: [], notices: [] };
   if (dependencies) {
     const notices = walk(path.join(dependencies, 'licenses'));
@@ -139,7 +151,8 @@ function prepareBridgePackage(options = {}) {
   }
   add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
   add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
-  for (const file of ['mux-sdk-inputs.json', 'obs-30.2.4sl41-windows-mux-drain.patch', 'libobs-only.cmake']) {
+  for (const file of ['mux-sdk-inputs.json', 'obs-30.2.4sl41-windows-mux-drain.patch',
+    'obs-30.2.4sl41-transition-clear-ownership.patch', 'libobs-only.cmake']) {
     add(path.join(patches, file), path.join('licenses', 'build-inputs', file));
   }
   // Keep every upstream asset, including embedded notices and debug symbols, rather than guessing exclusions.

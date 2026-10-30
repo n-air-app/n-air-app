@@ -22,6 +22,16 @@ commit `a14a0c90dd99ddc25d3079362bc18f2282560518` です。
 HEAD と tag を照合し、ライセンス原典は同 commit の Git blob と一致する必要があります。
 `mux-sdk-provenance.json` の tag / commit / baseline hash / build DLL / mux helper / patch / wrapper hash を検証します。
 異なる compiler で生成した DLL は reference hash との一致を要求せず、provenance との一致を要求します。
+`OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` は明示 opt-in で libobs+w32-pthreads のみを source 構築します。
+その生成物を配布する場合は `NAIR_OBS_BRIDGE_RUNTIME` に `build\mux-core-runtime` を明示します。
+provenance の `coreBuildMode` / `w32PthreadsSha256` が存在する場合、既知モードと pthread DLL hashも必須検証します。
+依存物の自動探索もモードに応じて `mux-core-sdk\CMakeCache.txt` を選びます（明示deps指定が優先）。
+既存 default、baseline、plugins/browser/graphics/helper は再構築しておらず、全 SDK の再現構築とは主張しません。
+core 項目を持たない provenance も検証できますが、現 wrapper と transition clear ownership patch の
+`transitionPatchSha256` は必須です。旧 mux-only runtime は CMakeTools の選択モードの
+`obs_mux_sdk` target で再構築・再deployしてから配布してください。
+transition の保持 child を登録一覧の存在判定によらず release する固定 patch は、
+pipe patch と別 artifact として `licenses\build-inputs` に保存し、双方の hash を照合します。
 addon / backend を含む全コピー対象の SHA256 を manifest に記録し、コピー直前・コピー後・製品 main 起動時に検証します。
 ファイルの追加・欠落・改変、未知 backend、symlink を拒否します。失敗時 OSN へ fallback しません。
 

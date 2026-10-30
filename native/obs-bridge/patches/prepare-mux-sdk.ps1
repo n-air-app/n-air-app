@@ -4,7 +4,8 @@ param(
   [Parameter(Mandatory = $true)][string]$DepsDir,
   [Parameter(Mandatory = $true)][string]$SdkDir,
   [Parameter(Mandatory = $true)][string]$RuntimeDir,
-  [switch]$CheckOnly
+  [switch]$CheckOnly,
+  [switch]$BuildCoreFromSource
 )
 $ErrorActionPreference = 'Stop'
 $inputs = Get-Content (Join-Path $PSScriptRoot 'mux-sdk-inputs.json') -Raw | ConvertFrom-Json
@@ -35,7 +36,7 @@ foreach ($file in ($untracked -split "`n")) {
 }
 $dirty = Invoke-Git @('status', '--porcelain', '--untracked-files=all')
 foreach ($line in ($dirty -split "`n")) {
-  if ($line -and $line -notin @(' M CMakeLists.txt', ' M libobs/util/pipe-windows.c')) {
+  if ($line -and $line -notin @(' M CMakeLists.txt', ' M libobs/util/pipe-windows.c', ' M libobs/obs-source-transition.c')) {
     throw "Unexpected SDK source change (old experimental patches are forbidden): $line"
   }
 }
@@ -45,16 +46,30 @@ $pipeHash = Get-TextHash ([IO.File]::ReadAllText($pipe))
 if ($pipeHash -notin @($inputs.upstreamPipeSha256, $inputs.patchedPipeSha256)) {
   throw 'pipe-windows.c does not match either the pinned upstream or mux-only patch'
 }
+$transition = Join-Path $SourceDir 'libobs\obs-source-transition.c'
+$transitionHash = Get-TextHash ([IO.File]::ReadAllText($transition))
+if ($transitionHash -notin @($inputs.upstreamTransitionSha256, $inputs.patchedTransitionSha256)) {
+  throw 'obs-source-transition.c does not match the pinned upstream or ownership patch'
+}
 $expectedWrapper = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'libobs-only.cmake'))
 $actualWrapper = [IO.File]::ReadAllText($wrapper)
 if ($actualWrapper.Replace("`r`n", "`n") -ne $expectedWrapper.Replace("`r`n", "`n")) {
   $upstreamWrapper = Invoke-Git @('show', 'HEAD:CMakeLists.txt')
-  if ($actualWrapper.Replace("`r`n", "`n").TrimEnd("`n") -ne $upstreamWrapper.TrimEnd("`n")) {
-    throw 'CMakeLists.txt is neither the pinned upstream nor the mux-only wrapper'
+  if ($actualWrapper.Replace("`r`n", "`n").TrimEnd("`n") -ne $upstreamWrapper.TrimEnd("`n") -and
+      (Get-TextHash $actualWrapper) -ne $inputs.previousWrapperSha256) {
+    throw 'CMakeLists.txt is neither the pinned upstream nor an approved mux-only wrapper'
   }
 }
-foreach ($file in @('include\obs.h', 'include\util\pipe.h', 'lib\obs.lib', 'lib\w32-pthreads.lib')) {
+foreach ($file in @('include\obs.h', 'include\util\pipe.h', 'lib\obs.lib')) {
   Require-File (Join-Path $SdkDir $file)
+}
+if (-not $BuildCoreFromSource) { Require-File (Join-Path $SdkDir 'lib\w32-pthreads.lib') }
+if ($BuildCoreFromSource) {
+  foreach ($file in @('deps\w32-pthreads\pthread.c', 'deps\w32-pthreads\pthread.h',
+      'deps\w32-pthreads\sched.h', 'deps\w32-pthreads\semaphore.h',
+      'deps\w32-pthreads\cmake\legacy.cmake')) {
+    Require-File (Join-Path $SourceDir $file)
+  }
 }
 foreach ($file in @('include\jansson.h', 'include\zlib.h', 'include\uthash.h',
     'include\libavcodec\avcodec.h', 'include\libavformat\avformat.h',
@@ -62,7 +77,8 @@ foreach ($file in @('include\jansson.h', 'include\zlib.h', 'include\uthash.h',
     'lib\avutil.lib', 'lib\swscale.lib', 'lib\swresample.lib')) {
   Require-File (Join-Path $DepsDir $file)
 }
-foreach ($file in @('obs.dll', 'w32-pthreads.dll', 'obs-ffmpeg-mux.exe', 'avcodec-61.dll',
+if (-not $BuildCoreFromSource) { Require-File (Join-Path $RuntimeDir 'w32-pthreads.dll') }
+foreach ($file in @('obs.dll', 'obs-ffmpeg-mux.exe', 'avcodec-61.dll',
     'avformat-61.dll', 'avutil-59.dll', 'swresample-5.dll', 'swscale-8.dll', 'zlib.dll')) {
   Require-File (Join-Path $RuntimeDir $file)
 }
@@ -76,17 +92,28 @@ if ($runtimeHash -eq $inputs.referencePatchedObsSha256) {
 } elseif ($runtimeHash -ne $inputs.baselineObsSha256) {
   throw 'Runtime obs.dll does not match the pinned baseline (or documented legacy patched fixture)'
 }
-$patch = Join-Path $PSScriptRoot 'obs-30.2.4sl41-windows-mux-drain.patch'
-if ($pipeHash -eq $inputs.upstreamPipeSha256) {
-  Invoke-Git @('apply', '--check', $patch) | Out-Null
-  if (-not $CheckOnly) { Invoke-Git @('apply', $patch) | Out-Null }
-} else {
-  Invoke-Git @('apply', '--reverse', '--check', $patch) | Out-Null
+$patches = @(
+  @{ Path = (Join-Path $PSScriptRoot 'obs-30.2.4sl41-windows-mux-drain.patch'); Apply = ($pipeHash -eq $inputs.upstreamPipeSha256) },
+  @{ Path = (Join-Path $PSScriptRoot 'obs-30.2.4sl41-transition-clear-ownership.patch'); Apply = ($transitionHash -eq $inputs.upstreamTransitionSha256) }
+)
+# Validate every patch before changing any source, including migration from mux-only inputs.
+foreach ($patch in $patches) {
+  if ($patch.Apply) {
+    Invoke-Git @('apply', '--check', $patch.Path) | Out-Null
+  } else {
+    Invoke-Git @('apply', '--reverse', '--check', $patch.Path) | Out-Null
+  }
 }
 if (-not $CheckOnly) {
+  foreach ($patch in $patches) {
+    if ($patch.Apply) { Invoke-Git @('apply', $patch.Path) | Out-Null }
+  }
   [IO.File]::WriteAllText($wrapper, $expectedWrapper.Replace("`r`n", "`n"), (New-Object Text.UTF8Encoding $false))
   if ((Get-TextHash ([IO.File]::ReadAllText($pipe))) -ne $inputs.patchedPipeSha256) {
     throw 'Applied mux patch hash mismatch'
+  }
+  if ((Get-TextHash ([IO.File]::ReadAllText($transition))) -ne $inputs.patchedTransitionSha256) {
+    throw 'Applied transition ownership patch hash mismatch'
   }
 }
 Write-Output "Fixed mux SDK inputs verified: $($inputs.tag) / $($inputs.commit); runtime=$runtimeHash; checkOnly=$CheckOnly"
