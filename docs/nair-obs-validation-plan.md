@@ -58,6 +58,10 @@
 
 ### 起動・終了と設定既定値の追加受入
 
+- `outputs-libobs` に合成赤／緑sourceのフェードとカットの録画画素検証を追加。同期facadeで2秒fadeを開始し、H.264録画の中心領域をRGBへdecodeして赤保持・15frames以上の中間混色・緑保持・混色のない赤へのcutを確認した。既存録画／Replay終了回帰を含め成功（89.72秒、CTest budgetを120秒へ調整後も87.16秒で成功）。対象ESLint／diff check成功。これはbridgeの実描画受入であり、旧OSNとの画素・所要時間の比較や製品UIの完了イベント受入ではない。画面・音声device等のcaptureは使っていない。
+
+- 固定済み製品SDKの分離offline構築を `1187f46a7` に保存。必須24 plugins中22、7 helpers中6を構築し、OpenVR／VST／VST helperをblockedとしてtarget別path・hashを記録した。全SDK `complete=false` を維持。ProductPinned実入力のnode試験9成功・1skip、配布hash回帰24tests、`full-sdk-setup`／`mux-sdk-setup`が成功。詳細な構築条件とprebuilt／ライセンス／x86残件は [配布設計](./obs-bridge-packaging.md) を参照。
+
 - 全SDKの未固定依存の扱い：原配布の来歴を優先し、OpenVR SDK（上流指定はmutable master）とCrashpad（上流URLにchecksumなし）は原配布revision・認証済みhash判明まで構築保留とする。新規推測pinや取得物の実測hashで代替しない。VLCの固定hash不一致archiveも不採用。検証済みprebuiltに含まれる3.0.8 headersによるplugin構築は、VLC本体の再配布受入とは区別する。残りの固定入力が確認できたtargetを構築しても全SDK completeはfalseのままとする。
 
 - 最新統合単体回帰 `pnpm run test:unit:app -- --runInBand app/obs app/store/index.test.ts app/services/core/stateful-service.test.ts` はtypecheckと26 suites／643 tests成功。`source-facade-libobs` の二重初期化拒否と既存locale・設定category保持の追加assertも成功（13.53秒）。拒否後のsource操作とfresh process復元まで同じfixtureで確認した。

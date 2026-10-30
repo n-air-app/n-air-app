@@ -31,7 +31,10 @@ function loadModules() {
     loaded._compile(compiled.outputText, filename);
     return loaded.exports;
   }
-  return { ...load('bridge-session'), ...load('native-transport'), ...load('output-facade'), ...load('video-facade') };
+  return {
+    ...load('bridge-session'), ...load('native-transport'), ...load('output-facade'), ...load('video-facade'),
+    ...load('source-facade'), ...load('transition-facade'),
+  };
 }
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
@@ -197,3 +200,90 @@ for (const { recordFirst, lifecycle } of [
     }
   });
 }
+
+test('Fade renders intermediate pixels and cut switches without blended frames', { timeout: 30000 }, async () => {
+  const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
+  mkdirSync(fixtureRoot, { recursive: true });
+  const directory = mkdtempSync(path.join(fixtureRoot, 'transition-'));
+  const mediaDirectory = path.join(directory, 'media');
+  mkdirSync(mediaDirectory);
+  writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\n\n[SimpleOutput]\nFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nPreset=veryfast\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+  const {
+    BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade,
+    createSourceFacade, createTransitionFacade, resolveTransitionSource,
+  } = loadModules();
+  const callbackErrors = [];
+  const session = new BridgeSession(randomUUID(),
+    new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 60000),
+    error => callbackErrors.push(error));
+  try {
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    assert.equal(session.request('backend.resetVideo', [{
+      graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
+      baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
+    }]), 0);
+    const { InputFactory } = createSourceFacade(session);
+    const red = InputFactory.create('color_source_v3', 'transition-red', {
+      width: 320, height: 180, color: 0xff0000ff,
+    });
+    const green = InputFactory.create('color_source_v3', 'transition-green', {
+      width: 320, height: 180, color: 0xff00ff00,
+    });
+    const { TransitionFactory } = createTransitionFacade(session);
+    const fade = TransitionFactory.createPrivate('fade_transition', 'pixel-fade');
+    const cut = TransitionFactory.createPrivate('cut_transition', 'pixel-cut');
+    fade.set(red);
+    session.request('global.setOutputSource', [0, resolveTransitionSource(session, fade)]);
+    const { VideoFactory } = createVideoFacade(session);
+    const canvas = VideoFactory.create();
+    canvas.video = {
+      fpsNum: 30, fpsDen: 1, fpsType: 2, baseWidth: 320, baseHeight: 180,
+      outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
+    };
+    const outputs = createOutputFacade(session);
+    outputs.OBS_service_setVideoInfo(canvas, 'default');
+    const signals = [];
+    outputs.OBS_service_connectOutputSignals(info => signals.push(info));
+    outputs.OBS_service_startRecording();
+    await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'pixel recording start');
+    await delay(1000);
+    assert.equal(fade.start(2000, green), true);
+    await delay(3000);
+    cut.set(green);
+    // Keep both transitions showing through output 0; only synthetic colors are captured.
+    session.request('global.setOutputSource', [0, resolveTransitionSource(session, cut)]);
+    assert.equal(cut.start(2000, red), true);
+    await delay(1000);
+    outputs.OBS_service_stopRecording();
+    await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'pixel recording stop');
+    const file = outputs.OBS_service_getLastRecording();
+    verifyMedia(file);
+    const pixels = execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+      '-v', 'error', '-xerror', '-i', file, '-vf', 'crop=16:16:152:82,scale=1:1',
+      '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+    ], { timeout: 15000, maxBuffer: 1024 * 1024 });
+    const frames = [];
+    for (let offset = 0; offset < pixels.length; offset += 3) frames.push([...pixels.subarray(offset, offset + 3)]);
+    const isRed = ([r, g, b]) => r > 220 && g < 25 && b < 25;
+    const isGreen = ([r, g, b]) => g > 220 && r < 25 && b < 25;
+    assert.ok(frames.length >= 120, `Insufficient rendered frames: ${frames.length}`);
+    assert.ok(frames.slice(0, 15).every(isRed), 'Initial frames must show red');
+    assert.ok(frames.slice(-15).every(isRed), 'Cut must finish on red');
+    const firstGreen = frames.findIndex(isGreen);
+    assert.ok(firstGreen > 15, 'Fade must finish on green after the initial hold');
+    const blended = frames.slice(15, firstGreen).filter(([r, g, b]) => r > 35 && g > 35 && b < 25);
+    assert.ok(blended.length >= 15, `Fade must render intermediate red/green pixels: ${blended.length}`);
+    const afterFade = frames.slice(firstGreen);
+    const firstCutRed = afterFade.findIndex(isRed);
+    assert.ok(firstCutRed >= 15, 'Green must be held before the cut');
+    assert.ok(afterFade.slice(0, firstCutRed).every(isGreen), 'Cut must not render blended frames');
+    assert.ok(afterFade.slice(firstCutRed).every(isRed), 'Cut must remain on its target');
+    assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
+    assert.deepEqual(callbackErrors, []);
+    outputs.OBS_service_removeCallback();
+    session.request('backend.destroy', []);
+  } finally {
+    session.close();
+    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
