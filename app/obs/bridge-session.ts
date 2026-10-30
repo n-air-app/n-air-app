@@ -108,6 +108,10 @@ export class BridgeSession {
     return handle.id;
   }
 
+  hasHandle(handle: BridgeHandle): boolean {
+    return this.active && this.handles.has(handle);
+  }
+
   releaseHandle(handle: BridgeHandle): void {
     this.handles.delete(handle);
   }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { toRaw } from 'vue';
 
 import { Fader, Volmeter } from './audio-facade';
-import { BridgeError } from './bridge-session';
+import { BridgeError, BridgeSession } from './bridge-session';
 import { Scene, SceneItem } from './scene-facade';
 import { FilterSource, InputSource } from './source-facade';
 import { SourceProperties, SourceProperty } from './source-properties';
@@ -107,12 +107,26 @@ export class MainBridgeReferenceRpc implements ReferenceCodec {
   private register(object: object, kind: string): Reference {
     const previous = this.references.get(object);
     if (previous?.epoch === this.epoch) return previous;
+    if (this.nextId % 128 === 0 || this.objects.size >= 10000) {
+      for (const [id, entry] of this.objects) {
+        if (!this.isLive(entry.object, entry.reference.kind)) this.objects.delete(id);
+      }
+    }
     if (this.objects.size >= 10000) throw new BridgeError('reference_limit', 'Bridge reference registry is full');
+    if (!this.isLive(object, kind)) throw new BridgeError('invalid_handle', 'Stale bridge wrapper');
     const reference: Reference = { _type: marker, epoch: this.epoch, id: String(++this.nextId), kind,
       ...members(object, kind) };
     this.references.set(object, reference);
     this.objects.set(reference.id, { object, reference });
     return reference;
+  }
+
+  private isLive(object: any, kind: string): boolean {
+    if (!object) return false;
+    const constructor = Object.hasOwn(classes, kind) ? classes[kind as keyof typeof classes] : undefined;
+    if (!constructor || !(object instanceof constructor)) return true;
+    const wrapper: any = object;
+    return wrapper.session instanceof BridgeSession && wrapper.session.hasHandle(wrapper.handle);
   }
 
   encode(value: unknown): any {
@@ -121,7 +135,9 @@ export class MainBridgeReferenceRpc implements ReferenceCodec {
       const known = this.references.get(item);
       if (known) {
         this.refresh();
-        if (known.epoch !== this.epoch) throw new BridgeError('invalid_handle', 'Stale bridge wrapper');
+        if (known.epoch !== this.epoch || !this.objects.has(known.id) || !this.isLive(item, known.kind)) {
+          throw new BridgeError('invalid_handle', 'Stale bridge wrapper');
+        }
         return known;
       }
       for (const [kind, constructor] of Object.entries(classes)) {
@@ -141,8 +157,12 @@ export class MainBridgeReferenceRpc implements ReferenceCodec {
 
   private resolve(epoch?: string, id?: string) {
     const entry = id && this.objects.get(id);
-    if (epoch !== this.epoch || !entry) throw new BridgeError('invalid_handle', 'Foreign or stale bridge reference');
-    return entry;
+    const object = entry && entry.object;
+    if (epoch !== this.epoch || !entry || !this.isLive(object, entry.reference.kind)) {
+      if (entry && epoch === this.epoch) this.objects.delete(entry.reference.id);
+      throw new BridgeError('invalid_handle', 'Foreign or stale bridge reference');
+    }
+    return { object: object as any, reference: entry.reference };
   }
 
   execute(request: ReferenceRequest): ReferenceReply {
@@ -161,6 +181,9 @@ export class MainBridgeReferenceRpc implements ReferenceCodec {
         object[member] = this.decode(request.args?.[0]);
       } else if (request.operation === 'call' && reference.methods.includes(member)) {
         value = object[member](...this.decode(request.args ?? []));
+        if (!this.isLive(object, reference.kind)) {
+          this.objects.delete(reference.id);
+        }
       } else throw new BridgeError('invalid_request', 'Bridge member is not exposed');
       return { ok: true, value: this.encode(value) };
     } catch (error) {
@@ -171,7 +194,7 @@ export class MainBridgeReferenceRpc implements ReferenceCodec {
 }
 
 export class ChildBridgeReferenceRpc implements ReferenceCodec {
-  private proxies = new Map<string, object>();
+  private proxies = new Map<string, WeakRef<object>>();
   private references = new WeakMap<object, Reference>();
 
   constructor(private readonly send: (request: ReferenceRequest) => ReferenceReply) {}
@@ -198,8 +221,13 @@ export class ChildBridgeReferenceRpc implements ReferenceCodec {
         throw new BridgeError('invalid_reply', 'Malformed bridge reference');
       }
       const key = `${item.epoch}:${item.id}`;
-      const previous = this.proxies.get(key);
+      const previous = this.proxies.get(key)?.deref();
       if (previous) return previous;
+      if (this.proxies.size >= 10000) {
+        for (const [id, proxy] of this.proxies) {
+          if (!proxy.deref() || !id.startsWith(`${item.epoch}:`)) this.proxies.delete(id);
+        }
+      }
       const target: any = {};
       const request = (operation: ReferenceRequest['operation'], member: string, args?: unknown[]) =>
         this.request({ operation, member, args: this.encode(args), epoch: item.epoch, id: item.id });
@@ -211,7 +239,7 @@ export class ChildBridgeReferenceRpc implements ReferenceCodec {
           get: item.readable.includes(name) ? () => request('get', name) : undefined,
           set: item.writable.includes(name) ? value => { request('set', name, [value]); } : undefined });
       }
-      this.proxies.set(key, target);
+      this.proxies.set(key, new WeakRef(target));
       this.references.set(target, item);
       return target;
     });

@@ -54,6 +54,78 @@ test('service-returned inputs survive structured clone and synchronously execute
   expect(decoded.array[0].uid).toBeUndefined();
 });
 
+test('released RPC wrappers free registry capacity and cannot be encoded again', () => {
+  const { owner, child, session } = setup();
+  child.root();
+  for (let index = 0; index < 10020; index++) {
+    const input = new InputSource(session, session.createHandle('input', `source-${index}`));
+    const reference = owner.encode(input);
+    const proxy = child.decode(reference);
+    proxy.release();
+    expect(owner.execute({ operation: 'get', epoch: reference.epoch, id: reference.id, member: 'name' })).toEqual(
+      expect.objectContaining({ ok: false, error: expect.objectContaining({ code: 'invalid_handle' }) }),
+    );
+    expect(() => owner.encode(input)).toThrow('Stale bridge wrapper');
+  }
+});
+
+test('direct owner releases reclaim registry capacity and reject stale descriptors', () => {
+  const { owner, session } = setup();
+  for (let index = 0; index < 10020; index++) {
+    const input = new InputSource(session, session.createHandle('input', `direct-${index}`));
+    const reference = owner.encode(input);
+    input.release();
+    expect(() => owner.encode(input)).toThrow('Stale bridge wrapper');
+    if (index === 0) expect(() => owner.decode(reference)).toThrow('Foreign or stale');
+  }
+  const input = new InputSource(session, session.createHandle('input', 'never-registered'));
+  input.release();
+  expect(() => owner.encode(input)).toThrow('Stale bridge wrapper');
+});
+
+test('failed releases retain references and release-compatible filters retain identity', () => {
+  const { owner, child, session, transport } = setup();
+  const input = new InputSource(session, session.createHandle('input', 'failure'));
+  const descriptor = owner.encode(input);
+  const proxy = child.decode(descriptor);
+  const request = transport.request;
+  transport.request = call => call.operation === 'source.release'
+    ? { version: 1, session: call.session, sequence: call.sequence, ok: false,
+      error: { code: 'operation_failed', message: 'release failed' } }
+    : request(call);
+  expect(() => proxy.release()).toThrow('release failed');
+  expect(owner.encode(input)).toBe(descriptor);
+  expect(proxy.name).toBe('source-name');
+  expect(child.decode(descriptor)).toBe(proxy);
+  transport.request = request;
+  const filter = new FilterSource(session, session.createHandle('filter', 'retained'));
+  const filterDescriptor = owner.encode(filter);
+  const filterProxy = child.decode(filterDescriptor);
+  filterProxy.release();
+  expect(filterProxy.name).toBe('source-name');
+  expect(owner.encode(filter)).toBe(filterDescriptor);
+  expect(child.decode(filterDescriptor)).toBe(filterProxy);
+  filterProxy.remove();
+  expect(() => owner.encode(filter)).toThrow('Stale bridge wrapper');
+});
+
+test('live registry capacity is bounded without discarding active references', () => {
+  const { owner, session } = setup();
+  owner.execute({ operation: 'root' });
+  let count = 0;
+  let first: any;
+  expect(() => {
+    for (; count < 10000; count++) {
+      const reference = owner.encode(new InputSource(session, session.createHandle('input', `source-${count}`)));
+      first ??= reference;
+    }
+  }).toThrow('Bridge reference registry is full');
+  expect(count).toBeGreaterThan(9900);
+  expect(owner.execute({ operation: 'get', epoch: first.epoch, id: first.id, member: 'name' })).toEqual(
+    { ok: true, value: 'source-name' },
+  );
+});
+
 test('child facade factories and nested scene/video wrappers share the main registry', () => {
   const { child, owner, calls } = setup();
   const facade = child.root();
