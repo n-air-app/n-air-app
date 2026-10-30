@@ -53,6 +53,14 @@ mux/transition patch の変更 binary は **`obs.dll` (libobs target)**、slides
 固定 source の `w32-pthreads` も構築し、独立 `mux-core-sdk` / `mux-core-runtime` を使う。
 全 plugins/browser の再構築ではない。詳細は MUX-SDK.md を参照。`obs-ffmpeg.dll`、`obs-ffmpeg-mux.exe`、他の plugin、native bridge exe の再ビルドはこの patch のためには不要。opt-in install step は baseline を変更せず別 runtime へコピーし、構築した DLL だけを配置する。稼働中の生成 runtime は再構築しない。OBS source 全体の install/copy で他の固定 DLL を更新しない。
 
+## RTVC の固定同梱資産
+
+`OBS_MUX_RTVC_BASELINE_PACKAGE` を設定すると通常の mux runtime 再生成にも RTVC を含める。
+既定は空（従来動作を維持）。`rtvc-inputs.json` の固定 hash と来歴に従い、ローカルに
+インストール済みの plugin 1.0.5、VVFX 2.0.1、oneMKL を配置する。取得や外部通信はしない。
+専用 deploy、provenance、実マイクの opt-in native/録画試験は [MUX-SDK.md](MUX-SDK.md) を参照。
+これは既存 prebuilt plugin の ABI/動作確認であり、source rebuild や配布許諾の確認ではない。
+
 ## 親側受入試験
 
 - Replay-only と録画→Replay の両経路で 2 秒/10 秒を保存。

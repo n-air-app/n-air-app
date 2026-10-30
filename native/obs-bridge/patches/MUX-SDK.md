@@ -88,6 +88,41 @@ terminal の cmake build/CTest は使わない。bridge は既存の header/obs 
 従来モード（既定）は libobs/image-source を再構築し、install step は baseline 全体を生成先へコピーして
 `obs.dll` と `image-source.dll` を置換する。baseline と他 plugin/helper のビルド/置換は行わない。
 
+### RTVC 同梱資産の opt-in deploy
+
+CMake preset の `OBS_MUX_RTVC_BASELINE_PACKAGE` にローカルの
+`C:\work\n-air-app\node_modules\obs-studio-node` を設定すると、`obs_mux_sdk` の通常 install が
+RTVC 入力を copy 前に検証し、core provenance 生成後に専用 deploy を自動実行する。
+既定は空で既存動作を変えない。再生成後の手動再適用は不要。
+手動の通常 deploy でも `-RtvcBaselinePackage` で同じ経路を使える。
+`BuiltRtvc` は設けない：今回の入力は source-built DLL ではなく固定 baseline の prebuilt 一式である。
+
+```powershell
+pwsh -NoProfile -File native\obs-bridge\patches\deploy-mux-runtime.ps1 -BaseRuntime $baseline -BuiltObs $builtObs -OutputDir $generatedRuntime -BuiltImageSource $builtPlugin -RtvcBaselinePackage node_modules\obs-studio-node
+# source-built core の場合はさらに -BuildCoreFromSource -BuiltPthreads $builtPthreads
+# 既に生成済み runtime への限定追加
+pwsh -NoProfile -File native\obs-bridge\patches\deploy-mux-rtvc.ps1 -BaselinePackage node_modules\obs-studio-node -OutputDir $generatedRuntime
+```
+
+稼働中の app/backend は先に正常終了する。専用 script は既存 destination の hash と exclusive open を
+確認する。`-CheckInputsOnly` は新規生成先にも使え、入力検証だけで何も書かない。
+`rtvc-inputs.json` は baseline package `@streamlabs/obs-studio-node@0.25.56`、plugin 1.0.5、
+VVFX 2.0.1 と oneMKL 18 DLL の size/SHA256/公開 release 来歴を固定する（URL から取得しない）。
+plugin/VVFX は `obs-plugins\64bit` 配下、oneMKL は生成 runtime root に配置し子process PATH で解決する。
+`rtvc-provenance.json` は core binary、入力 manifest、専用 deploy script の hash と全 asset を記録する。
+既存 mux/image-source provenance は変更しない。新規配布の license/再配布可否は別途確認が必要。
+
+PowerShell 7 と Node 24 で focused acceptance を実施できる。
+`OBS_BRIDGE_RUNTIME`（絶対パス）、`OBS_BRIDGE_ADDON`、`OBS_BRIDGE_BACKEND` を設定し、
+`node --test --test-concurrency=1 native\obs-bridge\tests\rtvc-runtime.test.cjs native\obs-bridge\tests\rtvc-recording.test.cjs` を実行する。
+既定では実マイク試験を skip、`RTVC_MICROPHONE_TEST=1` で明示許可する。
+`RTVC_POWERSHELL` は guard 試験の PowerShell executable override（既定 `pwsh.exe`）。
+実マイク試験は device 0 を使い監視音声を無効にし、専用未追跡 build directory 内だけで録画する。
+録画は primary_voice 101 / pitch_shift 100 の RTVC を唯一の音声出力として AAC 保存し、
+ffprobe duration/codec と ffmpeg PCM decode の有限・非zero peak/RMS を確認する。録音は試験後に削除する。
+これで変換設定済み音声の録画経路は確認できるが、主観的音質や原音との差異の定量評価は含まない。
+システム Common Files の VVFX override がある環境は固定同梱 engine の試験対象外。
+
 ### Slideshow plugin の限定構築・deploy
 
 `ListBuildTargets_CMakeTools` 後に `Build_CMakeTools({buildTargets:["obs_mux_image_source_build"]})`

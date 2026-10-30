@@ -84,6 +84,38 @@ Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加
 - CMakeToolsで `source_cache_test`／`obs_backend` をbuild成功。`source-cache-contracts`／`source-cache-plugin`／`source-libobs`／`source-facade-libobs` の4CTest成功。NONE→I420、未確定タイムアウト、実MP4のデコード開始前登録を回帰対象にした。
 - 更新backendでfresh起動し、実UI追加済み4ソースの復元を確認。さらに「＋」から合成動画を新規追加・繰り返し設定し、640×360／20秒／playing状態／caching=trueと、後続のソース列挙request成功を確認した。全出力offlineから正常終了。これは再生時刻の進行や録画画素を再検査した結果ではない。
 
+### 全表示ソースの対応・受入（進行中）
+
+- 現在の実追加一覧は20種類。RTVCはruntimeに未登録で、この20種類の対応後に扱う。一覧表示だけを実動作の合格根拠にせず、外部依存ソースも隠さない。
+- 同期bridgeの実UIからWebページ・画像スライド、画面／ウィンドウ／PCゲーム／Webカメラ、音声入力／出力／アプリ音声、NDI／Spoutの11種類を新規追加し、プロパティ取得・完了とアプリ正常終了（exit 0）を確認。Webページはローカル合成HTMLへURL変更、画像スライドは編集コンポーネントの入力経路で合成PNGを設定し320×180を確認した（OSファイル選択ダイアログの自動操作は未実施）。新たな映像画素・録音・再起動復元の受入はまだ完了していない。
+- 画面キャプチャのディスプレイ設定変更後、nativeの実寸法は3840×2560になる一方、アプリのsourceモデルは0×0のままだった。追加直後のモデル寸法のみで判定せず、この非同期寸法反映差を調査対象とする。カメラは候補6件を列挙し640×480を取得したが、実フレームの受入ではない。NDI送信元0件・Spout外部送信元なしは実入力未検証として保持する。
+- 独自追加経路では、リプレイmanager破棄時の通知解除漏れ、琴詠ニアmanager置換後の追跡残留、文字起こし／リプレイの実体型とmanagerによる既存候補判定、ニアのstyle比較・生成引継ぎを修正。同期facade＋mock transportによる追加・設定保持と、破棄後通知の回帰を追加した。
+- `pnpm run test:unit:app --runInBand --runTestsByPath app\components\sources\AddSource.test.ts app\services\nvoice-character.test.ts app\services\sources\properties-managers\special-sources.test.ts app\services\transcription\transcription-source.test.ts` は型検査・4 suites／18 tests成功。対象ESLint・Problems・diff check成功。これは独自ソースの実native描画・ディスク復元・リプレイ実ファイル再生・実マイク文字起こしの受入とは区別する。
+
+### 全表示ソースの実UI・録画追加検証
+
+- `pnpm run compile` は終了コード0で3 bundleの成功を確認した。更新bundleの実追加一覧から琴詠ニア、カスタムキャスト、リプレイ、既存シーン、文字起こしを追加し、実体型と専用managerを確認した。文字起こしは非稼働案内だけを省略して通常追加経路を通し、外部文字起こしを開始していない。実体はGDI+テキストで、ファイル参照・行数・配置設定が生成された。
+- ブラウザー、画像スライド、ニアを同一シーンへ配置して実UIで録画。1280×720録画の各対応領域に非黒画素を確認した。リプレイは通常のファイル保存通知へ既存合成AVを渡し、640×360へ更新、繰り返し再生を録画して映像と音声（mean -21.1dB）を確認した。リプレイbuffer自体の保存試験とは区別する。
+- 画面、N Air自身のウィンドウ、Webカメラを配置した実録画でも、各領域に非黒画素を確認。ウィンドウ3839×2400、画面3840×2560、カメラ640×480を取得した。カメラpropertiesの同一起動内3回取得は896／1009／1203ms。fresh起動の反復安定性までは保証しない。映像・deviceログはローカル検証用で外部共有・commitしない。
+- PCへ合成660Hz音を出し、他の音声ソースをミュートしてWASAPI出力キャプチャのみで録音。meterはpeak -20dB→音量0.5で約-26dB→ミュート値へ変化した。録音もmean -23dB→-29dB、ミュート区間 -91dBを確認し、元のmute／音量へ復元した。WASAPI入力・アプリ音声の実入力受入とは区別する。
+- 全追加後の実UIを `app.quit()` で通常終了し、exit 0とbackend残存なしを確認した。同じ隔離プロファイルをfresh起動し、シーン21項目、独自4ソースの専用manager／ニアstyle、既存シーン参照を復元した。リプレイはmanager初期化で前回ファイルを空に戻す既存仕様を確認。再起動後のカメラpropertiesは745ms、2回目の通常終了もexit 0だった。NDI／Spout送信元とゲームhook対象はないため実入力未検証、文字起こしの外部通信も未実施。全20種類の追加経路は確認できたが、全種類の実入力・多数回の反復復元まで完了した意味ではない。
+
+### スライドショー終了処理とRTVCの追加受入
+
+- old slideshowがprivate transitionを公開sourceの存在判定で判別し、参照を解放しない問題を固定SDK patchで修正した。plugin限定構築・receipt検証・通常SDK deploy経路を接続し、合成赤／緑の録画106frames（赤57／緑31／fade10）を全decodeした。単独終了の参照残存警告が消え、CMakeToolsのSDK setupと `source-libobs`／`audio-facade-libobs`／`transport`／`transport-electron` が成功した。全ソース入りの実UIも21項目と画像スライド320×180・ファイル設定を復元し、通常終了exit 0、double destroy／参照残存警告なしを確認した。
+- RTVCは既存同梱plugin／VVFX／oneMKLを固定SHA256と来歴付きの専用deployで配置し、libobs imports全16個の一致を確認した。通常deployの `-RtvcBaselinePackage`／CMakeの `OBS_MUX_RTVC_BASELINE_PACKAGE` に固定baselineを指定すれば、入力検証後にruntime再生成時も自動配置する（詳細は [MUX-SDK.md](../native/obs-bridge/patches/MUX-SDK.md)）。別コピーruntimeの `node --test native\obs-bridge\tests\rtvc-runtime.test.cjs` は3件成功し、実マイク入力・設定編集／別process復元・meter・終了を確認した。これは録音内容の音質評価や配布ライセンス確認ではない。
+- RTVCの追加録画試験ではprimary_voice 101／pitch_shift 100で5秒のAAC音声を保存し、PCMへdecodeしてpeak 0.01638／RMS 0.00223の非無音を確認した。nativeと録画の計4件が一度成功したが、後続試行は無音、その次はdevice一覧が空で失敗した。初回成功は入力から録画までの経路の証拠に限り、反復安定性や主観的な変換音質は未受入。録音は削除済みで外部送信していない。マイクを使わない配置検証2件とCMakeToolsの `obs_mux_sdk` build／`mux-sdk-setup` は成功した。
+- ゲームキャプチャの追加とは別に、終了診断ログで `get-graphics-offsets32.exe` の起動失敗（Windows error 87）を確認した。ゲームhook実入力は未検証のままとし、追加・保存できることをゲームキャプチャの動作保証には使わない。アプリ音声キャプチャも対象未選択時のwindow未検出であり、実音声受入は未完了。
+- 実UIの追加画面に「ボイスチェンジャー」が表示され、通常追加から専用RTVC設定画面を開いた。ずんだもんのプリセットとpitch 100 centを選び、nativeのprimary_voice 101／pitch_shift 100への反映を確認。完了後にミュートし、通常終了exit 0。fresh起動で22シーン項目、プリセット／pitch／device／latencyとミュートを復元し、再び通常終了exit 0を確認した。外部送信は行っていない。
+
+### 全ソース復元時の通知滞留と終了調査
+
+- 同期復元中にカメラのプロパティ列挙を行うと、未配送の音量メーター通知が128件の上限に達してbackendが切断することを実要求再生で確認。メーターだけを同一sessionの最新snapshotへ集約し、output/source通知の順序、session分離、128件／16MiBの保護は維持した。修正後の同期要求再生は完走し、CMakeToolsの `transport`／`transport-electron` は成功した。
+- 修正後の実UIで保存済み25ソースを復元し、表示シーン16項目を取得できた。画面キャプチャのアプリモデル寸法3840×2560、カメラ640×480を確認した。ただし別の起動ではproperties取得が10秒を超えて失敗し、成功した起動でもカメラpropertiesは6.4秒かかった。起動安定性・画素・音声の受入完了とはしない。
+- SDKがpluginをunloadしてからoutput viewを解放するため、保持されたGDI+ソースの破棄が遅れる問題に対し、停止時に全64output channelsを解除した。sceneとtextを出力に残すshutdown回帰を追加し、`source-libobs`／`source-events-libobs` は成功した。混在ソースの停止待ちと実アプリ通常終了は別途未合格であり、強制終了した試行のexit 0を正常終了の根拠にはしない。
+- OBS本体のWindows executableが担う `RtwqStartup`／`RtwqShutdown` がbridgeホストに欠落していたため、backend生成前の初期化とbackend破棄後の終了を追加した。修正前のカメラ＋WASAPI混在は停止timeout、修正後の保存済み全ソース混在direct IPC試験は `backend.destroy` 完了とbackend exit 0を確認した。`source-libobs`／`audio-facade-libobs`／`transport`／`transport-electron` は成功。ただし終了ログにdouble destroy／private source残存の警告があり、実UI通常終了・反復安定性と合わせて調査を継続する。
+- native stderrのローカル診断は `NAIR_OBS_BRIDGE_STDERR_PATH` で明示的に有効化する。Windowsの絶対drive pathに新規ファイルのみ作成し、既存ファイルは上書きせず起動を拒否する。未指定時は従来どおりNUL。Unicode、新規作成、相対path拒否、既存内容保持を `transport` で確認した。ログにはdevice名・設定・ローカルpath等が含まれ得るため外部共有しない。検証後は不要な診断ログを削除する。
+
 ### 最小ソース構成の実アプリ受入
 
 - 配布作業より実動作を優先し、bridge opt-in／`mux-core-runtime`／専用プロファイルで色・合成PNG・GDI+テキスト・合成H.264/AAC動画の4入力を同じシーンへ配置した。画面・マイク・カメラのcapture、外部配信、既存配信キーの利用は行っていない。
@@ -719,7 +751,7 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 [Source facade](../app/obs/source-facade.ts)と[別プロセスbackend](../native/obs-bridge/src/backend.cpp)を追加した。同期getter／setter、InputFactoryのcreate／fromName／types、update／save／remove／releaseを固定libobsに接続する。種別IDとbridge UIDを分離し、取得ごとのwrapper、共有native source、lookupからのreleaseも旧OSNに合わせる。syncOffsetは `{sec,nsec}`、typesは文字列配列。settings更新はlibobsのmergeを使用する。
 
 - native registryは作成時の所有refとweak refを分離する。input remove／releaseで作成refを解放し、scene等が保持している間は同じUIDで参照可能、最後のref解放後は `invalid_reference` となる。
-- libobsログはstderr、stdoutはframed reply専用。指定runtimeのplugin directoryのみロードする。`OBS_SDK_ROOT`／`JSON_INCLUDE_DIR`を指定するとbackendをbuildし、`OBS_RUNTIME_DIR`で実libobs試験を有効にする。絶対ローカルSDKパスはcommit対象外presetにのみ保存する。
+- libobsログはstderr、stdoutはframed reply専用。指定runtimeのplugin directoryのみロードする。`JSON_INCLUDE_DIR` はメーターsnapshotを識別するaddonのみの構築でも必須。加えて `OBS_SDK_ROOT` を指定するとbackendをbuildし、`OBS_RUNTIME_DIR`で実libobs試験を有効にする。絶対ローカルSDKパスはcommit対象外presetにのみ保存する。
 - CMake Tools build **PASS**。SDK headerの匿名structについてMSVC C4201警告あり。アプリ固有のcompile errorなし。
 - CMake Tools CTest `source-libobs` **PASS**。実生成color sourceのcreate／lookup／rename／settings merge／save／mute／remove／release、operation error後の継続を検証。Sceneのcreate／lookup／一覧／item追加・位置・列挙・削除、scene保持中と最後のitem削除後のinput寿命、scene release後のitem失効も限定確認。
 - CMake Tools CTest `source-facade-libobs` **PASS**。[統合試験](../native/obs-bridge/tests/source-facade.test.cjs)でfacade → BridgeSession → NativeBridgeTransport → addon → 実libobsを接続。同期戻り値、別wrapperからの同source参照、設定往復、負のsyncOffset、borrowed release、古いnative参照／session終了後の拒否を確認。テスト時のTS transpileは実行用であり、型検査の代わりにはしない。

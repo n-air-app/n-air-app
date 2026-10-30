@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "baselinePackage": "@streamlabs/obs-studio-node@0.25.56",
+  "pluginVersion": "1.0.5",
+  "runtimeVersion": "2.0.1",
+  "provenance": "Locally installed baseline assets described by additional/additional.json; URLs are provenance only and are not fetched.",
+  "files": [
+    {
+      "source": "obs-plugins\\64bit\\nair-rtvc-source.dll",
+      "destination": "obs-plugins\\64bit\\nair-rtvc-source.dll",
+      "size": 38912,
+      "sha256": "1fdbcb9b839e24641c7028efeeb37937750e077d97f3b892e04092beb5ebedad",
+      "origin": "https://github.com/n-air-app/rtvc_plugin/releases/download/1.0.5/nair-rtvc-source.dll"
+    },
+    {
+      "source": "obs-plugins\\64bit\\VVFX\\rtvc.vvfx",
+      "destination": "obs-plugins\\64bit\\VVFX\\rtvc.vvfx",
+      "size": 23726592,
+      "sha256": "ffd4939be3f63fe17f570a476e018a4b0a6372bb8165d88b5cd74f6632ac762f",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/2.0.1/rtvc.vvfx"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_avx.2.dll",
+      "destination": "mkl_avx.2.dll",
+      "size": 45743624,
+      "sha256": "1a83605f7778d52cca4809943a559cfabdddd8104a64752330c64898db895327",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_avx2.2.dll",
+      "destination": "mkl_avx2.2.dll",
+      "size": 43543560,
+      "sha256": "75ba92bbff959c3dd63bedff61f85d687b1254ba535b9a22f9e807bd094b5b4b",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_avx512.2.dll",
+      "destination": "mkl_avx512.2.dll",
+      "size": 58583560,
+      "sha256": "f2bd8e3bbfd155104a4d7306aeae6cfa9dd9d2963dc767a55fc89a0c6ec079df",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_blacs_lp64.2.dll",
+      "destination": "mkl_blacs_lp64.2.dll",
+      "size": 314888,
+      "sha256": "19a424cd871b7fcbfb87ddf061ec1a90cc6c7b102f5af72468407c372a6cffd1",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_core.2.dll",
+      "destination": "mkl_core.2.dll",
+      "size": 78470664,
+      "sha256": "055005d03368d29402069acc42dd8a4344379ac2bb674a516da4793be7e24845",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_def.2.dll",
+      "destination": "mkl_def.2.dll",
+      "size": 39152136,
+      "sha256": "92d811d4c2e0efbdbe791928f5b5423073be45e721c33174c0d9a5e36efa4671",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_mc.2.dll",
+      "destination": "mkl_mc.2.dll",
+      "size": 43036168,
+      "sha256": "6430e7a65282b35d2bd16dcde97934d41020b3471dcb0b3db3ac91f2d9b678df",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_mc3.2.dll",
+      "destination": "mkl_mc3.2.dll",
+      "size": 44365320,
+      "sha256": "38edb01e058525acaa5f011f11f746efa9b72bc34083c03179a5ada07079685b",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_msg.dll",
+      "destination": "mkl_msg.dll",
+      "size": 194568,
+      "sha256": "839b4ff6b40fac94077617cbd5579d2ff62d240b541ecb1367d380aff7aa58f3",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_rt.2.dll",
+      "destination": "mkl_rt.2.dll",
+      "size": 38086152,
+      "sha256": "25fd69f6791a0c5ab481636145202937d5f47634485802b41e56eb8fe5506625",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_sequential.2.dll",
+      "destination": "mkl_sequential.2.dll",
+      "size": 25575432,
+      "sha256": "340a8f3beb4571dd715a07f827faa0573c9ec69d604af435ada560de2209a41d",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_avx.2.dll",
+      "destination": "mkl_vml_avx.2.dll",
+      "size": 16476680,
+      "sha256": "643934373020aa7279a84351c8efd3baf17cbe711d9b890e7f0ac1f9c1c20cbe",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_avx2.2.dll",
+      "destination": "mkl_vml_avx2.2.dll",
+      "size": 15330312,
+      "sha256": "37c74ffae1bb17b373a2320cbcdcc4714ae5f53dd2aa2d287ca66bbfcbc81b00",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_avx512.2.dll",
+      "destination": "mkl_vml_avx512.2.dll",
+      "size": 14597128,
+      "sha256": "44b40ffdb45cbcbe39ff4b9082889674a1c0b58fe7a47d1ef2b7290f95007aa3",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_cmpt.2.dll",
+      "destination": "mkl_vml_cmpt.2.dll",
+      "size": 7994376,
+      "sha256": "266b64baaad8e93901d42c6b76c35d8b2e5cf20ff48d4b6606e50fb06d72809e",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_def.2.dll",
+      "destination": "mkl_vml_def.2.dll",
+      "size": 8929800,
+      "sha256": "0eb686cd21734d48e004633c602f08355dcc779ce29902c1bc3c23b6c64b5a91",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_mc.2.dll",
+      "destination": "mkl_vml_mc.2.dll",
+      "size": 15598088,
+      "sha256": "12aaca4a1999286b050f416b2b598c0e6dde45eae57599ae16b7b419f8155cfe",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    },
+    {
+      "source": "obs-plugins\\64bit\\mkl_vml_mc3.2.dll",
+      "destination": "mkl_vml_mc3.2.dll",
+      "size": 15346696,
+      "sha256": "1387c7232289edff6ab1adc618e3d95a2fde8574af55f657a18c7dcef84ddbef",
+      "origin": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip"
+    }
+  ]
+}

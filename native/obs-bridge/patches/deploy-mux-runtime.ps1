@@ -5,7 +5,8 @@ param(
   [Parameter(Mandatory = $true)][string]$OutputDir,
   [switch]$BuildCoreFromSource,
   [string]$BuiltPthreads,
-  [string]$BuiltImageSource
+  [string]$BuiltImageSource,
+  [string]$RtvcBaselinePackage
 )
 $ErrorActionPreference = 'Stop'
 $inputs = Get-Content (Join-Path $PSScriptRoot 'mux-sdk-inputs.json') -Raw | ConvertFrom-Json
@@ -32,9 +33,12 @@ if ($BuildCoreFromSource) {
 $pthreadsHash = (Get-FileHash -LiteralPath $pthreads -Algorithm SHA256).Hash.ToLowerInvariant()
 $builtHash = (Get-FileHash -LiteralPath $BuiltObs -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($builtHash -eq $inputs.baselineObsSha256) { throw 'Built libobs unexpectedly equals the unpatched baseline' }
+if ($RtvcBaselinePackage) {
+  & (Join-Path $PSScriptRoot 'deploy-mux-rtvc.ps1') -BaselinePackage $RtvcBaselinePackage -OutputDir $output -CheckInputsOnly
+}
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 foreach ($entry in (Get-ChildItem -LiteralPath $base)) {
-  if ($entry.Name -notin @('obs.dll', 'obs.original.dll', 'mux-sdk-provenance.json')) {
+  if ($entry.Name -notin @('obs.dll', 'obs.original.dll', 'mux-sdk-provenance.json', 'rtvc-provenance.json')) {
     Copy-Item -LiteralPath $entry.FullName -Destination $output -Recurse -Force
   }
 }
@@ -60,5 +64,8 @@ if ((Get-FileHash -LiteralPath (Join-Path $output 'obs.dll') -Algorithm SHA256).
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'mux-sdk-provenance.json') -Encoding UTF8
 if ($BuiltImageSource) {
   & (Join-Path $PSScriptRoot 'deploy-mux-image-source.ps1') -BuiltImageSource $BuiltImageSource -OutputDir $output
+}
+if ($RtvcBaselinePackage) {
+  & (Join-Path $PSScriptRoot 'deploy-mux-rtvc.ps1') -BaselinePackage $RtvcBaselinePackage -OutputDir $output
 }
 Write-Output "Mux runtime deployed without modifying the baseline: $output; obs.dll=$builtHash"
