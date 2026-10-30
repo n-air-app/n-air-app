@@ -62,8 +62,9 @@ uint64_t RawSize(obs_source_t* source, bool& haveVideo) {
       !calldata_get_int(&call.value, "num_frames", &frames) ||
       width < 0 || height < 0 || frames < 0)
     throw Failure("source_cache_metadata_failed", "Invalid media dimensions/frame count");
-  // An unopened decoder may report zero dimensions before it knows the format.
-  if (!width || !height || !frames) return 0;
+  // Fixed media-playback reports the decoded OBS format, not codec->format.
+  // Dimensions/frame count can be ready before the first decoded frame sets it.
+  if (!width || !height || !frames || format == VIDEO_FORMAT_NONE) return 0;
   // Fixed OSN's estimates, including Y800/I444/BGR3 at four bytes per pixel.
   unsigned twiceBpp = 0;
   switch (format) {

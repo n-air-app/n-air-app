@@ -76,6 +76,7 @@ struct Controlled {
   bool malformed = false;
   bool haveVideo = true;
   int64_t format = VIDEO_FORMAT_RGBA;
+  unsigned formatPolls = 0;
 };
 std::atomic<unsigned> destroyed{0};
 const char* Name(void*) { return "Source cache contract probe"; }
@@ -84,7 +85,8 @@ void Info(void* value, calldata_t* call) {
   std::lock_guard<std::mutex> lock(state->mutex);
   calldata_set_bool(call, "have_video", state->haveVideo);
   if (state->malformed) return;
-  calldata_set_int(call, "pix_format", state->format);
+  calldata_set_int(call, "pix_format", state->formatPolls ? VIDEO_FORMAT_NONE : state->format);
+  if (state->formatPolls) --state->formatPolls;
   calldata_set_int(call, "width", 16);
   calldata_set_int(call, "height", 16);
   calldata_set_int(call, "num_frames", state->frames);
@@ -96,6 +98,7 @@ void* Create(obs_data_t* settings, obs_source_t* source) {
   state->malformed = obs_data_get_bool(settings, "malformed");
   state->haveVideo = !obs_data_get_bool(settings, "no_video");
   state->format = obs_data_get_int(settings, "format");
+  state->formatPolls = static_cast<unsigned>(obs_data_get_int(settings, "format_polls"));
   auto* proc = obs_source_get_proc_handler(source);
   if (!obs_data_get_bool(settings, "missing_info"))
     proc_handler_add(proc, "void get_file_info(out bool have_video, out int pix_format, out int width, out int height, out int num_frames)", Info, state.get());
@@ -196,9 +199,23 @@ void Contracts(const std::filesystem::path& runtime) {
   cache.Register(noVideo.value); Idle(cache);
   Require(!Caching(noVideo.value) && cache.CachedBytes() == 0, "Audio-only source consumed video cache");
   cache.Unregister(noVideo.value); Idle(cache);
+  Data delayedFormat; Configure(delayedFormat);
+  obs_data_set_bool(delayedFormat.value, "close_when_inactive", false);
+  obs_data_set_int(delayedFormat.value, "format", VIDEO_FORMAT_I420);
+  obs_data_set_int(delayedFormat.value, "format_polls", 2);
+  Source decoding("format pending first decode", delayedFormat.value, true);
+  cache.Register(decoding.value); Idle(cache);
+  Require(Caching(decoding.value) && cache.CachedBytes() == 768, "Undecoded OBS format did not retry and cache I420");
+  cache.Unregister(decoding.value); Idle(cache);
+  obs_data_set_int(delayedFormat.value, "format", VIDEO_FORMAT_NONE);
+  obs_data_set_int(delayedFormat.value, "format_polls", 0);
+  Source neverDecoded("format never decoded", delayedFormat.value, true);
+  cache.Register(neverDecoded.value); ExpectFailure(cache, "source_cache_metadata_timeout");
+  Require(!Caching(neverDecoded.value) && cache.CachedBytes() == 0, "Unknown decoded format was cached");
+  cache.Unregister(neverDecoded.value); Idle(cache);
   Data badFormat; Configure(badFormat);
   obs_data_set_bool(badFormat.value, "close_when_inactive", false);
-  obs_data_set_int(badFormat.value, "format", VIDEO_FORMAT_NONE);
+  obs_data_set_int(badFormat.value, "format", -1);
   Source unsupported("unsupported format", badFormat.value, true);
   cache.Register(unsupported.value); ExpectFailure(cache, "source_cache_format_unsupported");
   cache.Unregister(unsupported.value); Idle(cache);
@@ -287,25 +304,16 @@ void RealPlugin(const std::filesystem::path& runtime, const std::filesystem::pat
   const auto filename = media.u8string(); obs_data_set_string(data.value, "local_file", filename.c_str());
   Source source("real cache media", data.value);
   SourceCache cache;
-  obs_source_inc_active(source.value);
-  // Showing alone is AUX_VIEW; this plugin opens close_when_inactive media on MAIN_VIEW.
-  const auto readyDeadline = std::chrono::steady_clock::now() + 10s;
-  bool ready = false;
-  do {
-    calldata_t metadata{};
-    Require(proc_handler_call(obs_source_get_proc_handler(source.value), "get_file_info", &metadata), "Real metadata proc unavailable");
-    ready = calldata_bool(&metadata, "have_video") && calldata_int(&metadata, "num_frames") > 0;
-    calldata_free(&metadata);
-    if (ready) break;
-    std::this_thread::sleep_for(20ms);
-  } while (std::chrono::steady_clock::now() < readyDeadline);
-  Require(ready, "Real media never became ready before cache registration");
+  // Register before activation/decoding, as the product does for newly added media.
   cache.Register(source.value);
+  // Showing alone is AUX_VIEW; this plugin opens close_when_inactive media on MAIN_VIEW.
+  obs_source_inc_active(source.value);
   AwaitCaching(cache, source.value, true);
   Require(Caching(source.value) && cache.CachedBytes() > 0 && cache.CachedBytes() < cache.Budget(), "Real ffmpeg plugin did not cache local looping video");
   calldata_t info{};
   auto* proc = obs_source_get_proc_handler(source.value);
   Require(proc_handler_call(proc, "get_file_info", &info), "Real file info proc failed");
+  Require(calldata_int(&info, "pix_format") == VIDEO_FORMAT_I420, "Real file info did not return the decoded OBS I420 format");
   const uint64_t expected = static_cast<uint64_t>(calldata_int(&info, "width")) * static_cast<uint64_t>(calldata_int(&info, "height")) * static_cast<uint64_t>(calldata_int(&info, "num_frames")) * 3 / 2;
   calldata_free(&info);
   Require(cache.CachedBytes() == expected && expected > 0, "Real I420 metadata accounting differs from fixed OSN");

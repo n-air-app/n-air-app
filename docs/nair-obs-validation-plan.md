@@ -78,6 +78,12 @@ Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加
 - 新規隔離プロファイルでログインをスキップし、実画面の「＋」→種類選択→新規追加→プロパティ→完了から、カラー・画像・テキスト・動画を追加した。画像パス／テキスト／動画パス・繰り返しを画面から設定し、画像320×180、テキスト174×36、動画640×360のモデル反映と正常終了（exit 0）を確認した。録画や実配信の受入とは区別する。
 - `pnpm run test:unit:app --runTestsByPath app\services\sources\sources.test.ts` は型チェック・1 suite／23 tests成功。関連ESLintと `git diff --check` 成功。`pnpm run compile` 相当の既存VS Codeタスクも成功（タスク環境はNode 26のengine警告あり、製品検証helperはNode 24使用）。
 
+### 動画追加直後のキャッシュ修正
+
+- 固定SDKの `get_file_info.pix_format` はデコード後のOBS形式であり、幅・フレーム数が取得できても最初のデコード前には `VIDEO_FORMAT_NONE` になる。これを未対応形式として故障させず、メタデータ未確定として既存の上限時間内で再試行するよう修正した。真の未対応形式の拒否は維持する。
+- CMakeToolsで `source_cache_test`／`obs_backend` をbuild成功。`source-cache-contracts`／`source-cache-plugin`／`source-libobs`／`source-facade-libobs` の4CTest成功。NONE→I420、未確定タイムアウト、実MP4のデコード開始前登録を回帰対象にした。
+- 更新backendでfresh起動し、実UI追加済み4ソースの復元を確認。さらに「＋」から合成動画を新規追加・繰り返し設定し、640×360／20秒／playing状態／caching=trueと、後続のソース列挙request成功を確認した。全出力offlineから正常終了。これは再生時刻の進行や録画画素を再検査した結果ではない。
+
 ### 最小ソース構成の実アプリ受入
 
 - 配布作業より実動作を優先し、bridge opt-in／`mux-core-runtime`／専用プロファイルで色・合成PNG・GDI+テキスト・合成H.264/AAC動画の4入力を同じシーンへ配置した。画面・マイク・カメラのcapture、外部配信、既存配信キーの利用は行っていない。
