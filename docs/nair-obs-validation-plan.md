@@ -56,6 +56,13 @@
 - 明示選択 `NAIR_OBS_BACKEND=bridge` 用 `loadProductObs` を追加。既定／`osn` は旧入口を維持し、未知選択・path不足はfallbackせず失敗する。主windowはlazy facade、子windowはRPCのみでownerを生成しない。`pnpm run test:unit:app -- --runInBand app/obs/product-loader.test.ts` はtypecheckと6 tests成功、対象ESLint成功。製品入口と `SetWorkingDirectory` へopt-in選択を接続した。所有者／選択／集約facadeのfocused回帰はtypecheckと3 suites／18 tests成功。子window状態同期と配布資産の統合・製品起動受入は未完了。
 - CMakeToolsの追加回帰 `source-facade-libobs`／`transport-electron`／`source-events-libobs`／`performance-libobs` はすべて成功。その後の全20CTestも成功（実録画／Replay／mux終了待ちを含む）。製品UI・子window参照RPC・packaged受入は別途未完了。
 
+### 最小ソース構成の実アプリ受入
+
+- 配布作業より実動作を優先し、bridge opt-in／`mux-core-runtime`／専用プロファイルで色・合成PNG・GDI+テキスト・合成H.264/AAC動画の4入力を同じシーンへ配置した。画面・マイク・カメラのcapture、外部配信、既存配信キーの利用は行っていない。
+- 実UIの録画ボタンから開始・停止し、20.466667秒の1280×720 H.264／44.1kHz stereo AAC録画を保存。ffprobeで形式・長さを確認し、ffmpegのdecodeで黄色画像（RGB 253/254/1）、背景（31/31/31）、テキスト領域（104/107/104）、動画領域を確認した。配置は1920×1080主canvasから1280×720出力への縮小を考慮した。合成音声はmean -21.1dB／max -12.0dBで無音ではない。
+- 既存色シーンへ切替・最小構成へ復帰後、全output offlineを確認して正常終了（exit 0）。fresh起動でactive scene、4入力、画像320×180／テキスト426×36／動画640×360と設定の復元を確認した。再度実UIで10.1秒録画し、映像・音声形式、mean -21.1dB／max -11.8dB、停止・正常終了（exit 0）を確認した。
+- 検証起動はElectronのstdout/stderrを専用ファイルへredirectし、親の標準出力パイプ終了によるEPIPEを避けた。素材・録画・起動ログはsession証跡に保存し、製品コードの変更は不要だった。これは最小構成の局所受入であり、長時間運用、実device capture、外部配信先での受信、配布版の完成を意味しない。
+
 ### 起動・終了と設定既定値の追加受入
 
 - `outputs-libobs` に合成赤／緑sourceのフェードとカットの録画画素検証を追加。同期facadeで2秒fadeを開始し、H.264録画の中心領域をRGBへdecodeして赤保持・15frames以上の中間混色・緑保持・混色のない赤へのcutを確認した。既存録画／Replay終了回帰を含め成功（89.72秒、CTest budgetを120秒へ調整後も87.16秒で成功）。対象ESLint／diff check成功。これはbridgeの実描画受入であり、旧OSNとの画素・所要時間の比較や製品UIの完了イベント受入ではない。画面・音声device等のcaptureは使っていない。
