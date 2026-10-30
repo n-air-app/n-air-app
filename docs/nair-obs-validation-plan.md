@@ -32,6 +32,7 @@
 - 実asar製品で環境変数のbridge指定なしにmetadataから同梱addonを選択し、保存済み3シーン・色ソース・30FPSを確認。backendをruntime外へ配置すると固定libobsが同階層のmux helperを見つけられず録画開始に失敗したため、`runtime\obs_backend.exe` へ配置を修正した。配置と改変拒否の関連19 tests／ESLintが成功。
 - 修正版展開配布版のUIで録画開始・停止とReplay開始・保存・停止が成功。録画19.30秒／Replay13.53秒、両ファイル1280×720 H.264＋44.1kHz AAC、ffprobe検査とffmpeg全体デコードが成功。両出力offline後に正常終了（exit 0）。ローカル構成の自動更新用 `app-update.yml` 欠落警告は既存の別件として記録する。
 - 配布版検証後の全21 CTestが成功（実Electron RPC、Outputs、SDK setup、mux停止試験を含む）。`pnpm run typecheck:bin` と配布処理／派生構成の対象ESLint、`git diff --check` も成功。
+- `settings-libobs` に2回連続の音声・映像コンテキストresetと、低遅延音声の実libobsログ検査を追加し成功（16.39秒）。主canvasは保存済みlegacy設定へ再適用され、副canvasの寸法は維持される。General値とducking=falseも維持。低遅延の20ms指定は48kHzではlibobsの1024-frame単位へ切り上がり、実ログは21ms／fixed。無効時は960ms／dynamically increasingで、起動時とreset後の両方を確認した。音声デバイスや外部配信は使用していない。
 - installer・署名・公開許諾・空SDKからの全構築は未完了。公開ゲート `releaseReady=false` は維持する。
 
 ### Source変更callbackの互換契約

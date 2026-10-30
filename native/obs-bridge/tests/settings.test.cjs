@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const Module = require('node:module');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -104,6 +105,19 @@ test('Settings preserve General/Audio values across fresh backend processes and 
     });
     assert.equal(parameter(get('Advanced'), 'ColorSpace').currentValue, '601');
     assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      session.request('backend.resetVideoContext', []);
+      const main = session.request('backend.contextInfo', []).video;
+      assert.equal(main.colorspace, 1);
+      assert.deepEqual(session.request('video.get', [canvas.id, 'video']), main);
+      assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
+        ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
+      });
+      session.request('backend.resetAudioContext', []);
+      assert.deepEqual(session.request('backend.contextInfo', []).audio, { samplesPerSec: 48000, speakers: 2 });
+      assert.equal(parameter(get('General'), 'SnapDistance').currentValue, 17);
+      assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
+    }
     session.request('video.destroy', [secondaryCanvas.id]);
     session.request('video.destroy', [canvas.id]);
     const video = get('Video');
@@ -185,6 +199,47 @@ test('Fresh settings create fixed Twitch services and Windows recording paths wi
     session.request('backend.destroy', []);
   } finally {
     session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Low latency audio uses the fixed 20ms request rounded to one libobs audio block', () => {
+  const directory = path.join(__dirname, `.settings-buffering-${randomUUID()}`);
+  mkdirSync(directory);
+  try {
+    writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\nSampleRate=48000\n');
+    for (const enabled of [true, false]) {
+      writeFileSync(path.join(directory, 'global.ini'), `[Audio]\nLowLatencyAudioBuffering=${enabled}\n`);
+      const frames = ['backend.init', 'backend.resetAudioContext', 'backend.destroy'].map((operation, index) => {
+        const body = Buffer.from(JSON.stringify({
+          version: 1, session: 'buffering-test', sequence: index + 1, operation,
+          args: index === 0 ? ['ja-JP', directory, runtime] : [],
+        }));
+        const header = Buffer.alloc(8);
+        header.writeUInt32LE(index + 1, 0);
+        header.writeUInt32LE(body.length, 4);
+        return Buffer.concat([header, body]);
+      });
+      const result = spawnSync(process.env.OBS_BRIDGE_BACKEND, [], {
+        input: Buffer.concat(frames), timeout: 30000, windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr.toString());
+      const replies = [];
+      for (let offset = 0; offset < result.stdout.length;) {
+        const size = result.stdout.readUInt32LE(offset + 4);
+        replies.push(JSON.parse(result.stdout.subarray(offset + 8, offset + 8 + size).toString()));
+        offset += 8 + size;
+      }
+      assert.equal(replies.length, 3);
+      assert.ok(replies.every(reply => reply.ok), JSON.stringify(replies));
+      // libobs rounds 20ms at 48kHz to one 1024-frame block (21ms in its log).
+      const expected = enabled ? ['21', 'fixed'] : ['960', 'dynamically increasing'];
+      const resets = [...result.stderr.toString().matchAll(/max buffering:\s+(\d+) milliseconds\s+buffering type:\s+([^\r\n]+)/g)];
+      assert.equal(resets.length, 2);
+      for (const reset of resets) assert.deepEqual(reset.slice(1), expected);
+    }
+  } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
