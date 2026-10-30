@@ -4,9 +4,10 @@ import { createDisplayFacade } from './display-facade';
 import { createGlobalFacade } from './global-facade';
 import { createLifecycleFacade } from './lifecycle-facade';
 import { createOutputFacade } from './output-facade';
+import { createPerformanceFacade } from './performance-facade';
 import { createSceneFacade } from './scene-facade';
 import { createSettingsFacade } from './settings-facade';
-import { createSourceFacade } from './source-facade';
+import { createSourceFacade, SourceCallbacksFacade } from './source-facade';
 import { createTransitionFacade } from './transition-facade';
 import { createVideoFacade } from './video-facade';
 
@@ -27,6 +28,7 @@ export function createCompatibilityFacade(session: BridgeSession, runtimeDirecto
   const audio = createAudioFacade(session);
   const display = createDisplayFacade(session);
   const settings = createSettingsFacade(session);
+  const sourceCallbacks = new SourceCallbacksFacade(session);
   return {
     ...createSourceFacade(session),
     ...createSceneFacade(session),
@@ -44,6 +46,9 @@ export function createCompatibilityFacade(session: BridgeSession, runtimeDirecto
       ...bindNodeObs(settings.NodeObs),
       ...bindNodeObs(display.NodeObs),
       ...createOutputFacade(session),
+      ...createPerformanceFacade(session),
+      RegisterSourceCallback: sourceCallbacks.RegisterSourceCallback.bind(sourceCallbacks),
+      RemoveSourceCallback: sourceCallbacks.RemoveSourceCallback.bind(sourceCallbacks),
       RegisterVolmeterCallback: audio.NodeObs.RegisterVolmeterCallback.bind(audio.NodeObs),
       RemoveVolmeterCallback: audio.NodeObs.RemoveVolmeterCallback.bind(audio.NodeObs),
     },

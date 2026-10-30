@@ -60,6 +60,8 @@ struct Outputs::Impl {
     std::string type;
     int index;
     obs_output_t* output = nullptr;
+    uint64_t generation = 0;
+    uint64_t startedAt = 0;
     obs_service_t* service = nullptr;
     obs_encoder_t* video = nullptr;
     obs_video_info* canvas = nullptr;
@@ -95,6 +97,7 @@ struct Outputs::Impl {
   bool encoderSettingsSupplied = false;
   std::array<obs_video_info*, 2> canvases{};
   std::array<std::unique_ptr<Entry>, 4> entries;
+  uint64_t nextGeneration = 0;
   std::mutex mutex;
   std::condition_variable wake;
   std::deque<Json> events;
@@ -367,6 +370,8 @@ struct Outputs::Impl {
     obs_output_update(entry.output, data.get());
   }
   void StartOutput(std::unique_ptr<Entry> entry, size_t slot) {
+    entry->generation = ++nextGeneration;
+    entry->startedAt = os_gettime_ns();
     Connect(*entry);
     entries[slot] = std::move(entry);
     auto& started = *entries[slot];
@@ -675,6 +680,23 @@ void Outputs::SetEncoderSettings(const Json& streaming, const Json& recording) {
   InvalidatePreparedOutputs();
   impl_->streamSettings = streaming; impl_->recordSettings = recording;
   impl_->encoderSettingsSupplied = true;
+}
+std::array<Outputs::PerformanceCounter, 3> Outputs::GetPerformanceCounters() const {
+  impl_->Check();
+  std::array<PerformanceCounter, 3> result{};
+  for (size_t index = 0; index < result.size(); ++index) {
+    const auto& entry = impl_->entries[index];
+    if (!entry || !entry->output) continue;
+    auto& counter = result[index];
+    counter.generation = entry->generation;
+    counter.startedAt = entry->startedAt;
+    counter.active = obs_output_active(entry->output);
+    if (!counter.active) continue;
+    counter.bytes = obs_output_get_total_bytes(entry->output);
+    counter.droppedFrames = obs_output_get_frames_dropped(entry->output);
+    counter.totalFrames = obs_output_get_total_frames(entry->output);
+  }
+  return result;
 }
 bool Outputs::IsActive() const { return impl_->IsActive(); }
 bool Outputs::StreamsInactive() const {

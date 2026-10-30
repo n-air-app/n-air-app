@@ -3,6 +3,8 @@
 #include <obs.h>
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <functional>
 #include <stdexcept>
@@ -32,6 +34,16 @@ public:
   Json GetEncoderSettings(bool recording) const;
   void SetEncoderSettings(const Json& streaming, const Json& recording);
   Json Operation(const std::string& operation, const Json& args, obs_video_info* resolvedVideo = nullptr);
+  struct PerformanceCounter {
+    bool active = false;
+    uint64_t generation = 0;
+    uint64_t startedAt = 0;
+    uint64_t bytes = 0;
+    int droppedFrames = 0;
+    int totalFrames = 0;
+  };
+  // Request-thread snapshot: main stream, secondary stream, recording (no replay).
+  std::array<PerformanceCounter, 3> GetPerformanceCounters() const;
   bool IsActive() const;
   bool StreamsInactive() const;
   // Requires all outputs idle; keeps canvas assignments, configs, and service documents.

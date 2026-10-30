@@ -13,7 +13,7 @@ type CompatibilityFacade = ReturnType<typeof createCompatibilityFacade>;
 
 /** Owns one backend; renderer service RPC must route child-window operations to this owner. */
 export class CompatibilityHost {
-  private current?: { uri: string; facade: CompatibilityFacade };
+  private current?: { uri: string; facade: CompatibilityFacade; session: BridgeSession };
 
   constructor(
     private readonly createSession: () => BridgeSession,
@@ -23,11 +23,13 @@ export class CompatibilityHost {
   readonly IPC = {
     host: (uri: string): EIPCError => {
       this.validateUri(uri);
+      this.detachClosedSession();
       if (this.current) return EIPCError.STILL_RUNNING;
       const session = this.createSession();
       try {
         const facade = createCompatibilityFacade(session, this.runtimeDirectory);
-        this.current = { uri, facade };
+        if (session.isClosed) throw new BridgeError('session_closed', 'Backend exited during startup');
+        this.current = { uri, facade, session };
       } catch (error) {
         session.close();
         throw error;
@@ -36,12 +38,14 @@ export class CompatibilityHost {
     },
     connect: (uri: string): EIPCError => {
       this.validateUri(uri);
+      this.detachClosedSession();
       if (!this.current || this.current.uri !== uri) {
         throw new BridgeError('connection_unavailable', 'No backend owner is available for this endpoint');
       }
       return EIPCError.NORMAL_EXIT;
     },
     disconnect: (): void => {
+      this.detachClosedSession();
       const current = this.current;
       if (!current) return;
       this.current = undefined;
@@ -50,8 +54,13 @@ export class CompatibilityHost {
   };
 
   get facade(): CompatibilityFacade {
+    this.detachClosedSession();
     if (!this.current) throw new BridgeError('session_closed', 'Backend owner is not connected');
     return this.current.facade;
+  }
+
+  private detachClosedSession(): void {
+    if (this.current?.session.isClosed) this.current = undefined;
   }
 
   private validateUri(uri: string): void {

@@ -9,6 +9,8 @@
 #include "source-cache.hpp"
 #include "displays.hpp"
 #include "outputs.hpp"
+#include "performance.hpp"
+#include "source-events.hpp"
 #include "event-queue.hpp"
 #include <util/base.h>
 #include <util/config-file.h>
@@ -79,6 +81,7 @@ bool WriteFrame(uint32_t sequence, const Json& value, const std::atomic<bool>* c
 class Backend {
   bool initialized = false;
   bool stopped = false;
+  std::string moduleDirectory;
   uint64_t nextId = 0;
   std::string session;
   uint64_t lastSequence = 0;
@@ -100,6 +103,8 @@ class Backend {
   std::unique_ptr<Displays> displays;
   std::unique_ptr<EventQueue> events;
   std::unique_ptr<Outputs> outputs;
+  std::unique_ptr<PerformanceStatistics> performance;
+  std::unique_ptr<SourceEvents> sourceEvents;
   std::unique_ptr<bridge_source_cache::SourceCache> sourceCache;
 
   static Json AudioNumber(float value) {
@@ -159,6 +164,69 @@ class Backend {
   std::unique_ptr<config_t, decltype(&config_close)> basicConfig{nullptr, config_close};
   std::unique_ptr<config_t, decltype(&config_close)> globalConfig{nullptr, config_close};
   std::string configDirectory;
+
+  void InitializeContextDefaults(config_t* basic, config_t* global) {
+    bridge_settings::InitializeDefaults(basic);
+    obs_video_info defaults{};
+    DefaultVideoResolution(&defaults);
+    config_set_default_uint(basic, "Video", "BaseCX", defaults.base_width);
+    config_set_default_uint(basic, "Video", "BaseCY", defaults.base_height);
+    config_set_default_uint(basic, "Video", "OutputCX", defaults.output_width);
+    config_set_default_uint(basic, "Video", "OutputCY", defaults.output_height);
+    config_set_default_uint(basic, "Video", "FPSType", 0);
+    config_set_default_uint(basic, "Video", "FPSInt", 30);
+    config_set_default_uint(basic, "Video", "FPSNum", 30);
+    config_set_default_uint(basic, "Video", "FPSDen", 1);
+    config_set_default_string(basic, "Video", "FPSCommon", "30");
+    config_set_default_uint(basic, "Video", "SdrWhiteLevel", 300);
+    config_set_default_uint(basic, "Video", "HdrNominalPeakLevel", 1000);
+    config_set_default_uint(basic, "Audio", "SampleRate", 44100);
+    config_set_default_string(basic, "Audio", "ChannelSetup", "Stereo");
+    config_set_default_bool(global, "BasicWindow", "SnappingEnabled", true);
+    config_set_default_uint(global, "BasicWindow", "SnapDistance", 10);
+    config_set_default_bool(global, "BasicWindow", "ScreenSnapping", true);
+    config_set_default_bool(global, "BasicWindow", "SourceSnapping", true);
+    config_set_default_bool(global, "BasicWindow", "CenterSnapping", false);
+    config_set_default_bool(global, "General", "fileCaching", true);
+    for (const auto* section : {"Video", "AdvVideo"}) {
+      config_set_default_string(basic, section, "ColorFormat", "NV12");
+      config_set_default_string(basic, section, "ColorSpace", "709");
+      config_set_default_string(basic, section, "ColorRange", "Partial");
+      config_set_default_string(basic, section, "ScaleType", "bicubic");
+    }
+  }
+
+  void ReloadContextConfigs() {
+    std::unique_ptr<config_t, decltype(&config_close)> basic{nullptr, config_close};
+    std::unique_ptr<config_t, decltype(&config_close)> global{nullptr, config_close};
+    config_t* opened = nullptr;
+    const auto directory = std::filesystem::u8path(configDirectory);
+    if (config_open(&opened, Utf8(directory / "basic.ini").c_str(), CONFIG_OPEN_EXISTING) != CONFIG_SUCCESS)
+      throw Error("config_failed", "Cannot reload basic.ini");
+    basic.reset(opened);
+    opened = nullptr;
+    if (config_open(&opened, Utf8(directory / "global.ini").c_str(), CONFIG_OPEN_ALWAYS) != CONFIG_SUCCESS)
+      throw Error("config_failed", "Cannot reload global.ini");
+    global.reset(opened);
+    InitializeContextDefaults(basic.get(), global.get());
+    basicConfig.swap(basic);
+    globalConfig.swap(global);
+    outputs->SetConfigs(basicConfig.get(), globalConfig.get());
+  }
+
+  obs_audio_info2 ConfigAudio() {
+    obs_audio_info2 audio{};
+    audio.samples_per_sec = static_cast<uint32_t>(config_get_uint(basicConfig.get(), "Audio", "SampleRate"));
+    const std::string channels = config_get_string(basicConfig.get(), "Audio", "ChannelSetup");
+    audio.speakers = channels == "Mono" ? SPEAKERS_MONO : channels == "2.1" ? SPEAKERS_2POINT1 :
+      channels == "4.0" ? SPEAKERS_4POINT0 : channels == "4.1" ? SPEAKERS_4POINT1 :
+      channels == "5.1" ? SPEAKERS_5POINT1 : channels == "7.1" ? SPEAKERS_7POINT1 : SPEAKERS_STEREO;
+    if (config_get_bool(globalConfig.get(), "Audio", "LowLatencyAudioBuffering")) {
+      audio.max_buffering_ms = 20;
+      audio.fixed_buffering = true;
+    }
+    return audio;
+  }
 
   static bool AllOutputsInactive() {
     bool inactive = true;
@@ -701,6 +769,7 @@ class Backend {
   }
   Json Describe(obs_source_t* source) {
     if (!source) return nullptr;
+    sourceEvents->Register(source);
     auto weak = obs_source_get_weak_source(source);
     const auto found = ids.find(weak);
     obs_weak_source_release(weak);
@@ -861,6 +930,8 @@ class Backend {
   }
   void Stop() {
     if (!initialized) return;
+    sourceEvents.reset();
+    performance.reset();
     if (outputs) outputs->Stop();
     outputs.reset();
     if (displays) displays->Stop();
@@ -897,6 +968,11 @@ class Backend {
     const auto config = Text(args.at(1));
     configDirectory = config;
     const auto runtime = std::filesystem::u8path(Text(args.at(2)));
+    if (!moduleDirectory.empty()) {
+      std::error_code error;
+      if (!std::filesystem::equivalent(std::filesystem::u8path(moduleDirectory), runtime, error))
+        throw Error("invalid_runtime", "Module directory does not match the verified runtime");
+    }
     if (!std::filesystem::is_directory(runtime / "data" / "libobs"))
       throw Error("invalid_runtime", "Runtime does not contain libobs data");
     if (!obs_startup(locale.c_str(), config.c_str(), nullptr)) throw Error("init_failed", "Cannot initialize OBS");
@@ -922,34 +998,9 @@ class Backend {
       throw Error("config_failed", "Cannot open global.ini");
     }
     globalConfig.reset(global);
-    obs_video_info defaults{};
-    DefaultVideoResolution(&defaults);
-    config_set_default_uint(basic, "Video", "BaseCX", defaults.base_width);
-    config_set_default_uint(basic, "Video", "BaseCY", defaults.base_height);
-    config_set_default_uint(basic, "Video", "OutputCX", defaults.output_width);
-    config_set_default_uint(basic, "Video", "OutputCY", defaults.output_height);
-    config_set_default_bool(global, "BasicWindow", "SnappingEnabled", true);
-    config_set_default_uint(global, "BasicWindow", "SnapDistance", 10);
-    config_set_default_bool(global, "BasicWindow", "ScreenSnapping", true);
-    config_set_default_bool(global, "BasicWindow", "SourceSnapping", true);
-    config_set_default_bool(global, "BasicWindow", "CenterSnapping", false);
-    config_set_default_uint(basic, "Video", "FPSType", 0);
-    config_set_default_uint(basic, "Video", "FPSInt", 30);
-    config_set_default_uint(basic, "Video", "FPSNum", 30);
-    config_set_default_uint(basic, "Video", "FPSDen", 1);
-    config_set_default_string(basic, "Video", "FPSCommon", "30");
-    config_set_default_uint(basic, "Audio", "SampleRate", 44100);
-    config_set_default_string(basic, "Audio", "ChannelSetup", "Stereo");
+    InitializeContextDefaults(basic, global);
     if (config_get_uint(basic, "Audio", "SampleRate") == 0)
       config_set_uint(basic, "Audio", "SampleRate", 44100);
-    config_set_default_uint(basic, "Video", "SdrWhiteLevel", 300);
-    config_set_default_uint(basic, "Video", "HdrNominalPeakLevel", 1000);
-    for (const auto* section : {"Video", "AdvVideo"}) {
-      config_set_default_string(basic, section, "ColorFormat", "NV12");
-      config_set_default_string(basic, section, "ColorSpace", "709");
-      config_set_default_string(basic, section, "ColorRange", "Partial");
-      config_set_default_string(basic, section, "ScaleType", "bicubic");
-    }
     const auto data = Utf8(runtime / "data" / "libobs") + '/';
     obs_add_data_path(data.c_str());
     const auto binaries = runtime / "obs-plugins" / "64bit";
@@ -966,12 +1017,7 @@ class Backend {
       }
     }
     obs_post_load_modules();
-    obs_audio_info2 audio{};
-    audio.samples_per_sec = static_cast<uint32_t>(config_get_uint(basic, "Audio", "SampleRate"));
-    const std::string channels = config_get_string(basic, "Audio", "ChannelSetup");
-    audio.speakers = channels == "Mono" ? SPEAKERS_MONO : channels == "2.1" ? SPEAKERS_2POINT1 :
-      channels == "4.0" ? SPEAKERS_4POINT0 : channels == "4.1" ? SPEAKERS_4POINT1 :
-      channels == "5.1" ? SPEAKERS_5POINT1 : channels == "7.1" ? SPEAKERS_7POINT1 : SPEAKERS_STEREO;
+    auto audio = ConfigAudio();
     if (!obs_reset_audio2(&audio)) {
       Stop();
       throw Error("audio_init_failed", "Cannot initialize audio context");
@@ -980,6 +1026,8 @@ class Backend {
       return WriteFrame(0, event, &cancelled);
     });
     auto publish = [this](const Json& event) { return events->Enqueue(event); };
+    sourceEvents = std::make_unique<SourceEvents>(session, publish);
+    performance = std::make_unique<PerformanceStatistics>();
     meters = std::make_unique<AudioMeters>(session, publish);
     outputs = std::make_unique<Outputs>(session, publish);
     outputs->SetConfigs(basicConfig.get(), globalConfig.get());
@@ -1067,9 +1115,78 @@ class Backend {
     return nullptr;
   }
   Json Dispatch(const std::string& operation, const Json& args) {
+    if (operation == "backend.setWorkingDirectory") {
+      if (initialized) throw Error("already_initialized", "Cannot change module directory after initialization");
+      if (stopped) throw Error("restart_required", "Create a new backend process after shutdown");
+      const auto directory = Text(args.at(0));
+      std::error_code error;
+      if (directory.empty() || !std::filesystem::is_directory(std::filesystem::u8path(directory), error))
+        throw Error("invalid_runtime", "Module directory does not exist");
+      moduleDirectory = directory;
+      return nullptr;
+    }
     if (operation == "backend.init") return Start(args);
     if (operation == "backend.destroy") { Stop(); return nullptr; }
     if (!initialized) throw Error("not_initialized", "OBS is not initialized");
+    if (operation == "performance.statistics") {
+      if (!args.is_array() || !args.empty())
+        throw Error("invalid_argument", "Invalid performance arguments");
+      return performance->Sample(*outputs, basicConfig.get());
+    }
+    if (operation == "source.subscribe") {
+      if (args.size() != 1) throw Error("invalid_argument", "Expected source callback generation");
+      sourceEvents->Subscribe(Text(args.at(0)));
+      return true;
+    }
+    if (operation == "source.unsubscribe") {
+      sourceEvents->Unsubscribe();
+      return nullptr;
+    }
+    if (operation == "backend.contextInfo") {
+      obs_video_info video{};
+      obs_audio_info audio{};
+      if (!obs_get_video_info(&video) || !obs_get_audio_info(&audio))
+        throw Error("not_initialized", "Video or audio context is not initialized");
+      return {{"video", VideoInfo(video)}, {"audio", {{"samplesPerSec", audio.samples_per_sec},
+        {"speakers", audio.speakers}}}};
+    }
+    if (operation == "backend.resetAudioContext" || operation == "backend.resetVideoContext") {
+      if (outputs->IsActive() || !AllOutputsInactive())
+        throw Error("output_active", "Cannot reset contexts while an output is active");
+      outputs->InvalidatePreparedOutputs();
+      ReloadContextConfigs();
+      if (operation == "backend.resetAudioContext") {
+        auto audio = ConfigAudio();
+        if (!obs_reset_audio2(&audio)) throw Error("audio_init_failed", "Cannot reset audio context");
+      } else {
+        obs_video_info info{};
+        info.graphics_module = "libobs-d3d11.dll";
+        info.gpu_conversion = true;
+        int result = OBS_VIDEO_INVALID_PARAM;
+        try {
+          info = UpdatedVideo(info, LegacyVideo());
+          result = obs_reset_video(&info);
+        } catch (const Error& error) {
+          if (error.code != "invalid_argument") throw;
+        }
+        if (result == OBS_VIDEO_FAIL || result == OBS_VIDEO_INVALID_PARAM) {
+          DefaultVideoResolution(&info);
+          info.fps_num = 30;
+          info.fps_den = 1;
+          info.fps_type = 0;
+          info.output_format = VIDEO_FORMAT_NV12;
+          info.colorspace = VIDEO_CS_709;
+          info.range = VIDEO_RANGE_PARTIAL;
+          info.scale_type = OBS_SCALE_BICUBIC;
+          result = obs_reset_video(&info);
+          if (result == OBS_VIDEO_SUCCESS) SetLegacyVideo(VideoInfo(info));
+        }
+        if (result != OBS_VIDEO_SUCCESS) throw Error("video_init_failed", "Cannot reset video context");
+        obs_set_video_levels(static_cast<float>(config_get_uint(basicConfig.get(), "Video", "SdrWhiteLevel")),
+          static_cast<float>(config_get_uint(basicConfig.get(), "Video", "HdrNominalPeakLevel")));
+      }
+      return nullptr;
+    }
     if (operation == "backend.resetVideo") {
       if (outputs->IsActive() || !AllOutputsInactive())
         throw Error("output_active", "Cannot reset video while an output is active");

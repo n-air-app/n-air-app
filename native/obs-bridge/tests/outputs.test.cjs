@@ -102,6 +102,8 @@ for (const { recordFirst, lifecycle } of [
         outputs.OBS_service_startRecording();
         await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'recording start');
         assert.throws(() => session.request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 2 }]), { code: 'output_active' });
+        assert.throws(() => outputs.OBS_service_resetAudioContext(), { code: 'output_active' });
+        assert.throws(() => outputs.OBS_service_resetVideoContext(), { code: 'output_active' });
         await delay(1500);
         outputs.OBS_service_stopRecording();
         await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'recording stop');

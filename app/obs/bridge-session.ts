@@ -43,6 +43,7 @@ function isValue(value: unknown, depth = 0): value is BridgeValue {
 export class BridgeSession {
   private sequence = 0;
   private active = true;
+  private callbacksStopped = false;
   private inRequest = false;
   private readonly handles = new WeakSet<BridgeHandle>();
   private readonly listeners = new Map<string, Set<(value: BridgeValue) => void>>();
@@ -56,6 +57,10 @@ export class BridgeSession {
     if (!id) throw new BridgeError('invalid_session', 'Session identity is required');
     this.unsubscribe = transport.subscribe(event => this.receive(event), () => this.close());
     if (!this.active) this.unsubscribe();
+  }
+
+  get isClosed(): boolean {
+    return !this.active;
   }
 
   request(operation: string, args: BridgeValue[] = []): BridgeValue {
@@ -109,6 +114,7 @@ export class BridgeSession {
 
   subscribe(event: string, listener: (value: BridgeValue) => void): () => void {
     this.assertActive();
+    if (this.callbacksStopped) throw new BridgeError('callbacks_stopped', 'Backend callbacks have been stopped');
     const listeners = this.listeners.get(event) ?? new Set();
     const registered = (value: BridgeValue) => listener(value);
     listeners.add(registered);
@@ -117,6 +123,11 @@ export class BridgeSession {
       listeners.delete(registered);
       if (!listeners.size && this.listeners.get(event) === listeners) this.listeners.delete(event);
     };
+  }
+
+  stopCallbacks(): void {
+    this.callbacksStopped = true;
+    this.listeners.clear();
   }
 
   close(): void {
@@ -145,6 +156,7 @@ export class BridgeSession {
       this.close();
       return;
     }
+    if (this.callbacksStopped) return;
     const name = event.event;
     const value = event.value;
     const listeners = [...(this.listeners.get(name) ?? [])];

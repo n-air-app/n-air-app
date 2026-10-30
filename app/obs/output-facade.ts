@@ -65,6 +65,8 @@ export function createOutputFacade(session: BridgeSession) {
     OBS_service_stopStreaming(forceStop: boolean, service?: string): void {
       command('output.stop', ['streaming', serviceIndex(service), Boolean(forceStop)]);
     },
+    OBS_service_resetVideoContext(): void { command('backend.resetVideoContext'); },
+    OBS_service_resetAudioContext(): void { command('backend.resetAudioContext'); },
     OBS_service_startRecording(): void { command('output.start', ['recording', 0]); },
     OBS_service_stopRecording(): void { command('output.stop', ['recording', 0, false]); },
     OBS_service_startReplayBuffer(): void { command('output.start', ['replay-buffer', 0]); },

@@ -55,6 +55,15 @@ test('output controls synchronously forward OSN service ids and return undefined
   ]);
 });
 
+test('profile context resets synchronously reload backend settings', () => {
+  const { facade, request } = setup();
+  expect(facade.OBS_service_resetVideoContext()).toBeUndefined();
+  expect(facade.OBS_service_resetAudioContext()).toBeUndefined();
+  expect(request.mock.calls.map(([r]) => [r.operation, r.args])).toEqual([
+    ['backend.resetVideoContext', []], ['backend.resetAudioContext', []],
+  ]);
+});
+
 test('video assignment resolves authenticated session ownership before forwarding', () => {
   const { facade, session, request, respond } = setup();
   respond.mockReturnValueOnce({ kind: 'video', id: 'canvas' });

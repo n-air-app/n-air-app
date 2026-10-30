@@ -15,6 +15,20 @@ test('initialization forwards the verified runtime rather than the version or cr
   expect(request.mock.calls[0][0]).toMatchObject({ operation: 'backend.init', args: ['ja-JP', '設定', 'runtime'] });
 });
 
+test('module directory is forwarded to the backend without changing the verified runtime', () => {
+  const { NodeObs, request } = setup();
+  NodeObs.SetWorkingDirectory('runtime');
+  expect(request.mock.calls[0][0]).toMatchObject({ operation: 'backend.setWorkingDirectory', args: ['runtime'] });
+  NodeObs.OBS_API_initAPI('en-US', 'config', '1');
+  expect(request.mock.calls[1][0].args).toEqual(['en-US', 'config', 'runtime']);
+});
+
+test.each(['', 'runtime\0', null, 1])('invalid module directory %s never contacts the backend', directory => {
+  const { NodeObs, request } = setup();
+  expect(() => NodeObs.SetWorkingDirectory(directory as string)).toThrow('nonempty string without NUL');
+  expect(request).not.toHaveBeenCalled();
+});
+
 test('missing runtime and invalid arguments never contact the backend', () => {
   const { NodeObs, request } = setup('');
   expect(() => NodeObs.OBS_API_initAPI('en-US', 'config', '1')).toThrow('runtime directory');
@@ -44,6 +58,23 @@ test('destroy is idempotent and invalidates handles after orderly shutdown', () 
   expect(request).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
   expect(() => session.resolveHandle(handle, 'source')).toThrow('Backend session is closed');
+});
+
+test('shutdown sequence stops queued callbacks without destroying the backend', async () => {
+  const { NodeObs, session, request, close } = setup();
+  const listener = jest.fn();
+  session.subscribe('signal', listener);
+  NodeObs.InitShutdownSequence();
+  NodeObs.InitShutdownSequence();
+  expect(() => session.subscribe('signal', listener)).toThrow('Backend callbacks have been stopped');
+  expect(request).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(NodeObs.OBS_API_initAPI('en-US', 'config', '1')).toBe(0);
+  NodeObs.OBS_API_destroyOBS_API();
+  await Promise.resolve();
+  expect(listener).not.toHaveBeenCalled();
+  expect(request.mock.calls.map(([message]) => message.operation)).toEqual(['backend.init', 'backend.destroy']);
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 test('destroy also closes the transport when backend cleanup fails', () => {

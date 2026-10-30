@@ -376,6 +376,55 @@ export class InputFactoryFacade {
   }
 }
 
+export interface SourceCallbackInfo {
+  name: string;
+  width: number;
+  height: number;
+  flags: number;
+}
+
+export class SourceCallbacksFacade {
+  private generation = 0;
+  private unsubscribe?: () => void;
+
+  constructor(private readonly session: BridgeSession) {}
+
+  RegisterSourceCallback(callback: (infos: SourceCallbackInfo[]) => void): boolean {
+    if (typeof callback !== 'function') throw new TypeError('Function expected');
+    const generation = String(++this.generation);
+    const unsubscribe = this.session.subscribe('source', value => {
+      if (!isSettings(value) || typeof value.generation !== 'string' || !Array.isArray(value.sources)) {
+        return invalidValue(this.session);
+      }
+      if (value.generation !== generation) return;
+      const infos = value.sources.map(info => {
+        if (!isSettings(info) || typeof info.name !== 'string' ||
+            !['width', 'height', 'flags'].every(key => typeof info[key] === 'number' &&
+              Number.isInteger(info[key]) && Number(info[key]) >= 0 && Number(info[key]) <= 0xffffffff)) {
+          return invalidValue(this.session);
+        }
+        return { name: info.name, width: Number(info.width), height: Number(info.height), flags: Number(info.flags) };
+      });
+      if (infos.length) callback(infos);
+    });
+    try {
+      if (this.session.request('source.subscribe', [generation]) !== true) invalidValue(this.session);
+    } catch (error) {
+      unsubscribe();
+      throw error;
+    }
+    this.unsubscribe?.();
+    this.unsubscribe = unsubscribe;
+    return true;
+  }
+
+  RemoveSourceCallback(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    if (!this.session.isClosed && this.session.request('source.unsubscribe') !== null) invalidValue(this.session);
+  }
+}
+
 export function createSourceFacade(session: BridgeSession): {
   InputFactory: InputFactoryFacade;
   FilterFactory: FilterFactoryFacade;

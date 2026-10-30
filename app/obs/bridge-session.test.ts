@@ -198,6 +198,20 @@ test.each(['unsubscribe', 'disconnect'] as const)('queued callbacks are blocked 
   expect(listener).not.toHaveBeenCalled();
 });
 
+test('stopping callbacks cancels queued and future events while retaining requests', async () => {
+  const { session, event } = setup();
+  const listener = jest.fn();
+  session.subscribe('signal', listener);
+  event();
+  session.stopCallbacks();
+  session.stopCallbacks();
+  event();
+  await Promise.resolve();
+  expect(listener).not.toHaveBeenCalled();
+  expectCode(() => session.subscribe('signal', listener), 'callbacks_stopped');
+  expect(() => session.request('get')).not.toThrow();
+});
+
 test('callback exceptions are reported without preventing other callbacks', async () => {
   const { session, event, callbackError } = setup();
   const error = new Error('Consumer failure');

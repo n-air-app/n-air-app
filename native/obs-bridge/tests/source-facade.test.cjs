@@ -19,7 +19,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'lifecycle-facade', 'compatibility-facade', 'compatibility-host']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-facade', 'compatibility-host']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -45,7 +45,12 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(host.IPC.host('duplicate'), EIPCError.STILL_RUNNING);
     assert.equal(host.IPC.connect('source-facade'), EIPCError.NORMAL_EXIT);
     const facade = host.facade;
+    assert.throws(() => facade.NodeObs.SetWorkingDirectory(path.join(directory, 'missing')), { code: 'invalid_runtime' });
+    facade.NodeObs.SetWorkingDirectory(directory);
+    assert.throws(() => facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), { code: 'invalid_runtime' });
+    facade.NodeObs.SetWorkingDirectory(runtime);
     assert.equal(facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), facade.EVideoCodes.Success);
+    assert.throws(() => facade.NodeObs.SetWorkingDirectory(runtime), { code: 'already_initialized' });
     for (const property of ['laggedFrames', 'totalFrames']) {
       assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
     }
@@ -555,6 +560,29 @@ test('OSN source, filter and scene facades run synchronously against the real li
     const restarted = host.facade.InputFactory.create('color_source_v3', 'fresh-owner', { width: 64 });
     assert.equal(restarted.width, 64);
     restarted.release();
+    writeFileSync(path.join(directory, 'basic.ini'), '[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=640\nOutputCY=360\nFPSType=1\nFPSInt=25\n[Audio]\nSampleRate=48000\nChannelSetup=Mono\nDisableAudioDucking=false\n');
+    writeFileSync(path.join(directory, 'global.ini'), '[Audio]\nLowLatencyAudioBuffering=true\n');
+    host.facade.NodeObs.OBS_service_resetVideoContext();
+    host.facade.NodeObs.OBS_service_resetAudioContext();
+    const importedContexts = activeSession.request('backend.contextInfo');
+    assert.equal(importedContexts.video.baseWidth, 640);
+    assert.equal(importedContexts.video.outputHeight, 360);
+    assert.equal(importedContexts.video.fpsNum, 25);
+    assert.deepEqual(importedContexts.audio, { samplesPerSec: 48000, speakers: 1 });
+    writeFileSync(path.join(directory, 'basic.ini'), '[Video]\nBaseCX=1\nBaseCY=1\nOutputCX=1\nOutputCY=1\n');
+    host.facade.NodeObs.OBS_service_resetVideoContext();
+    const fallbackContexts = activeSession.request('backend.contextInfo');
+    assert.ok(fallbackContexts.video.baseWidth >= 2);
+    assert.equal(fallbackContexts.video.fpsNum, 30);
+    const abandoned = host.facade.InputFactory.create('color_source_v3', 'abandoned-owner', { width: 32 });
+    activeSession.close();
+    assert.throws(() => abandoned.width, { code: 'session_closed' });
+    assert.throws(() => host.IPC.connect('source-facade'), { code: 'connection_unavailable' });
+    assert.equal(host.IPC.host('source-facade'), EIPCError.NORMAL_EXIT);
+    assert.equal(host.facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), facade.EVideoCodes.Success);
+    const recovered = host.facade.InputFactory.create('color_source_v3', 'recovered-owner', { width: 48 });
+    assert.equal(recovered.width, 48);
+    recovered.release();
     host.IPC.disconnect();
     assert.deepEqual(callbackErrors, []);
   } finally {

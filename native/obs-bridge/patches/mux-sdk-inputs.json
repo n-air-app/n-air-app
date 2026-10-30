@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/streamlabs/obs-studio.git",
+  "tag": "30.2.4sl41",
+  "commit": "a14a0c90dd99ddc25d3079362bc18f2282560518",
+  "upstreamPipeSha256": "6d81d18e02d8ff49b21d32e2d0853362aed9cc9cfb75ceb309c13dbf729595ed",
+  "patchedPipeSha256": "c4af7ab2745c83e3458ca452b921031a4bf97c9ef6b813675fa9ffed3ebfe4d5",
+  "baselineObsSha256": "06a86cf702e2a9ee9d3df2536dce254ee0732ef9e6d772675ea64aeb4ef772e0",
+  "referencePatchedObsSha256": "3e83122aee6e9d0c8c06d3022c17cccc2e0fb8109a8e6518a3061b1d0e4fcd34"
+}

@@ -77,6 +77,32 @@ test.each(['', 'bad\0endpoint', null, 1])('invalid endpoint %p never starts a ba
   expect(create).not.toHaveBeenCalled();
 });
 
+test('backend request failure detaches the owner and allows a fresh backend', () => {
+  const { host, request, create, close } = setup();
+  host.IPC.host('nair-test');
+  const previous = host.facade;
+  request.mockImplementationOnce(() => { throw new Error('backend exited'); });
+  expect(() => previous.InputFactory.types()).toThrow('backend exited');
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(() => host.IPC.connect('nair-test')).toThrow('No backend owner');
+  expect(() => host.facade).toThrow('Backend owner is not connected');
+  expect(() => host.IPC.disconnect()).not.toThrow();
+  expect(host.IPC.host('nair-test')).toBe(EIPCError.NORMAL_EXIT);
+  expect(host.facade).not.toBe(previous);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(() => previous.InputFactory.types()).toThrow('Backend session is closed');
+});
+
+test('a backend already disconnected during spawn is not registered as an owner', () => {
+  const { host, create } = setup();
+  create.mockImplementationOnce(() => new BridgeSession('dead', {
+    request: jest.fn(), close: jest.fn(),
+    subscribe: (_event, disconnect) => { disconnect(); return () => {}; },
+  }, jest.fn()));
+  expect(() => host.IPC.host('nair-test')).toThrow('Backend exited during startup');
+  expect(host.IPC.host('nair-test')).toBe(EIPCError.NORMAL_EXIT);
+});
+
 test('startup failure leaves the owner disconnected and is retryable', () => {
   const { host, create } = setup();
   create.mockImplementationOnce(() => { throw new Error('spawn failed'); });

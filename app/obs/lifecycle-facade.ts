@@ -14,6 +14,16 @@ export function createLifecycleFacade(session: BridgeSession, runtimeDirectory?:
   return {
     EVideoCodes,
     NodeObs: {
+      SetWorkingDirectory(directory: string): void {
+        if (typeof directory !== 'string' || !directory || directory.includes('\0')) {
+          throw new BridgeError('invalid_argument', 'Module directory must be a nonempty string without NUL');
+        }
+        session.request('backend.setWorkingDirectory', [directory]);
+      },
+      InitShutdownSequence(): void {
+        // Crash reporting is not hosted by this backend; only callback delivery needs stopping.
+        session.stopCallbacks();
+      },
       OBS_API_initAPI(locale: string, configDirectory: string, version: string, crashServerUrl?: string): number {
         if (![locale, configDirectory, version].every(value => typeof value === 'string' && !value.includes('\0'))
           || (crashServerUrl !== undefined && (typeof crashServerUrl !== 'string' || crashServerUrl.includes('\0')))) {

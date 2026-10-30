@@ -20,8 +20,25 @@
 - `createCompatibilityFacade(session)` を追加し、Source／Scene／Transition／Video／Global／Audio／Settings／Display／Outputsを同じsessionへ集約した。NodeObsのclassメソッドはreceiverを保持して公開し、factory別名と音声・出力callbackの独立性を維持する。型検査と14 suites／510 tests、集約入口経由の実libobs source-facade試験が成功。これは未実装の起動procedural API・enum・multi-window hostを補うものではなく、既定OSN入口は引き続き変更しない。
 - JS sessionは `event_queue_overflow`／`event_delivery_failed` を受けると通信を閉じ、全handleと予約callbackを失効する。通常のoperationエラーは従来どおり継続可能。故障後に同backendを使い続けないことを単体試験で確認した。fresh backend生成と利用側の復旧表示は残件。
 
+### Source変更callbackの互換契約
+
+- OSN 0.25.56の `RegisterSourceCallback` は `true`、`RemoveSourceCallback` は `undefined` を返す。callbackは `{name,width,height,flags}[]` のbatchで、映像INPUTの寸法・output flagsを50ms間隔で比較する。Settings変更による寸法変化は通知するが、rename・mute・enabled・source flagsだけでは個別イベントを送らない。寸法変化時のnameは最新名となる。Filter／Scene／Transition／音声専用INPUTは対象外。
+- 独立native `SourceEvents` とJS `SourceCallbacksFacade` を追加。global source_create／source_remove signal、private source明示登録、weak source参照、generation付きbatchと解除後の予約通知失効を実装。Node 24で `pnpm run test:unit:app --runInBand --runTestsByPath app\obs\source-callbacks.test.ts app\obs\source-facade.test.ts` はtypecheckと106件成功、対象ESLint成功。
+- backendと集約facadeを接続し、統合build、`source-events-contracts`、`source-events-libobs` が成功。初回batch、寸法変更、callback内同期getter、解除後の通知停止、解放済みhandle拒否を確認した。fixtureは映像contextを初期化し、libobsのvideo tickによる寸法更新を待つ。製品UIからの受入は別の残件。
+
+### 性能統計・プロファイル再読み込み・SDK構築の追加受入
+
+- `OBS_API_getPerformanceStatistics` を実libobs/process/output countersへ接続。`performance-libobs` で実録画、停止、再開とbandwidth／MiB単位を確認（成功）。停止signalと非active化は別タイミングのため、fixtureは非active化完了後に停止時の0を検査する。
+- `OBS_service_resetVideoContext`／`OBS_service_resetAudioContext` を追加。`source-facade-libobs` で外部INIの640×360／25FPS／48kHz Monoの実反映と無効解像度のdefault fallback、故障した所有者からfresh processへの再生成を確認（成功）。`outputs-libobs` で録画中の両context reset拒否も確認（成功、80.17秒）。LowLatencyAudioBufferingの20ms実値、複数canvasでの原典同等性は未検証。
+- 固定source検証・mux patch適用・別runtime生成をCMakeの明示opt-inへ接続。`mux-sdk-setup` はclean apply、冪等性、未知変更／baseline上書き拒否、DLL/helper/provenance検証が成功（11.72秒）。baselineは変更しない。空SDKからの全構築、配布物への組込みは未完了。
+- 統合後の `pnpm run test:unit:app -- --runInBand app/obs/source-callbacks.test.ts app/obs/performance-facade.test.ts app/obs/compatibility-host.test.ts app/obs/lifecycle-facade.test.ts app/obs/bridge-session.test.ts app/obs/output-facade.test.ts` はtypecheckと6 suites／101 tests成功。
+
 ### 起動・終了と設定既定値の追加受入
 
+- 2026-10-30: 原典の `InitShutdownSequence` はOBS破棄ではなくcallback worker停止とcrash handler停止であることを確認し、互換facadeへcallback停止を追加した。予約済み・以後の通知と新規購読を停止する一方、正常destroy用のrequestとtransportは維持する。独自backendにcrash handlerはまだ存在しない。`pnpm run test:unit:app -- --runInBand app/obs/bridge-session.test.ts app/obs/lifecycle-facade.test.ts app/obs/compatibility-facade.test.ts app/obs/compatibility-host.test.ts` はtypecheckと4 suites／64 tests成功、変更した4 TSファイルのESLint成功。ServicesManagerとInternalApiClientを直接確認し、子windowの登録サービスのメソッドが同期RPCでmainへ転送されることを確認した。これは子windowでの直接OBS操作を含む製品受入の完了ではない。
+
+- `SetWorkingDirectory` を追加。原典同様にprocess cwdは変更せず、module資源の基準directoryを保持する。backendはspawn時に選択したverified runtimeとの同一性をinit時に検査し、異なるSDKのDLLと資源を混在させない。missing directory・runtime mismatch・正常設定・init後の変更拒否を `source-facade-libobs` で確認（成功、6.95秒）。`obs_backend` buildも成功。
+- backend故障または直接destroyで閉じたsessionを `CompatibilityHost` からdetachし、古いfacadeを失効したままfresh backend生成を許可する。spawn中に切断済みのsessionは所有者として登録しない。`pnpm run test:unit:app -- --runInBand app/obs/bridge-session.test.ts app/obs/compatibility-host.test.ts app/obs/lifecycle-facade.test.ts` はtypecheckと3 suites／65 tests成功、対象6 TSファイルのESLint成功。これは自動的なUI状態復元ではなく、再生成できる所有者契約の検証。
 - 集約facadeへ `EVideoCodes` と `OBS_API_initAPI`／`OBS_API_destroyOBS_API` を追加。検証済みruntimeを外部から渡し、initの整数結果を検査する。destroyはbackendの正常終了後に通信を閉じ、再実行は無操作とする。SDK mux drainを通常requestの短い期限で打ち切らないよう、native transportのdestroy期限を60秒とした。versionとcrash URLは引数検査のみで、crash reporting連携は未実装。
 - Settings既定値を起動時に接続。Windows Videosディレクトリを録画先のdefaultにし、既存ユーザー設定は上書きしない。欠損した両serviceを固定OSN同様のTwitch／空key設定で作成・safe保存する。既存serviceは復元を維持する。これは外部配信の実行ではない。
 - `DisableAudioDucking=true` の場合だけ起動時にWindows duckingを無効化し、終了時に当該音声sessionの設定を解除する。失敗は原典同様に起動を阻止しない。Windowsの `UserDuckingPreference` レジストリ値は原典同様に復元しない。共有設定への副作用を避けるため、実CTest fixtureはすべてfalseを明示し、true適用は実試験していない。

@@ -16,6 +16,11 @@ Flush は専用 thread で行い、30 秒の drain timeout と子終了を監視
 
 ## 適用・ビルド
 
+恒久的な明示 opt-in setup は [MUX-SDK.md](MUX-SDK.md) を使用する。
+`OBS_ENABLE_MUX_SDK=ON` の CMake Tools build は固定入力・clean patch を検証し、
+別 directory の runtime を自動生成する。手動 DLL 交換や旧実験 source の再利用は不要。
+以下の単体適用コマンドは patch artifact の確認用であり、runtime 構築手順の代替ではない。
+
 固定 SDK の `build-ninja\libobs-src` は配布済み headers/binaries であり、OBS source checkout ではない。`streamlabs/obs-studio` の固定タグ checkout の root で以下を実行する。
 
 ```powershell
@@ -25,7 +30,7 @@ git apply C:\work\n-air-app\native\obs-bridge\patches\obs-30.2.4sl41-windows-mux
 
 ビルドは固定タグ OBS source project を CMake Tools で構成し、`ListBuildTargets_CMakeTools` で列挙した `libobs` target を `Build_CMakeTools` でビルドする。terminal の cmake build は使わない。SDK ABI/設定と同一の x64 Release を使う。
 
-必要な変更 binary は **`obs.dll` (libobs target)** のみ。`obs-ffmpeg.dll`、`obs-ffmpeg-mux.exe`、他の plugin、native bridge exe の再ビルドはこの patch のためには不要。稼働中 runtime の DLL を上書きしない。既存 SDK と runtime の該当 DLL を backup して hash を記録し、bridge/helper 停止後、検証環境だけで差し替える。OBS source 全体の install/copy で他の固定 DLL を更新しない。
+必要な変更 binary は **`obs.dll` (libobs target)** のみ。`obs-ffmpeg.dll`、`obs-ffmpeg-mux.exe`、他の plugin、native bridge exe の再ビルドはこの patch のためには不要。opt-in install step は baseline を変更せず別 runtime へコピーし、構築した DLL だけを配置する。稼働中の生成 runtime は再構築しない。OBS source 全体の install/copy で他の固定 DLL を更新しない。
 
 ## 親側受入試験
 
@@ -36,7 +41,7 @@ git apply C:\work\n-air-app\native\obs-bridge\patches\obs-30.2.4sl41-windows-mux
 - local fixture の helper 終了/reader stall 時は成功イベントを返さず、安全に終了すること。
 - 通常録画の stop と ffprobe/decode が引き続き成功すること。
 
-固定commit `a14a0c90dd99ddc25d3079362bc18f2282560518` のclean checkoutに適用し、`libobs-only.cmake` をroot wrapperにした専用buildでlibobsを構築済み。修正版DLLを検証runtimeへ配置し、Replay-onlyと録画→Replayの2秒／10秒連続保存、ffprobeとffmpeg全decodeが成功した。保存中stop／session closeと配布SDKへの恒久接続は残件。詳細なhash・受入範囲は [最新検証結果](../../../docs/nair-obs-validation-plan.md) を参照。
+固定commit `a14a0c90dd99ddc25d3079362bc18f2282560518` のclean checkoutに適用し、`libobs-only.cmake` をroot wrapperにした専用buildでlibobsを構築済み。修正版DLLを検証runtimeへ配置し、Replay-onlyと録画→Replayの2秒／10秒連続保存、ffprobeとffmpeg全decodeが成功した。これは初期受入記録であり、その後の保存中stop／session closeの範囲は親側の最新検証計画を参照する。検証SDKへの恒久接続は MUX-SDK.md の opt-in に移行したが、配布SDKへの採用は別途判断する。詳細なhash・受入範囲は [最新検証結果](../../../docs/nair-obs-validation-plan.md) を参照。
 
 ## 独立 Windows pipe 試験
 
@@ -57,6 +62,7 @@ Windows SDK + MSVC の C11、Git、固定 SDK headers のみ必要。実SDKの`o
 
 全件でpipeが所有した5個のhandleがdestroy後に閉じられたことを検査する。process全体のhandle数はCRT/Win32のlazy initializationに影響されるため参考値としてのみ表示する。inspection seamは同translation unitでprivate handleをsnapshotするだけで、create/write/destroyの実装を置換しない。named events/pipeは実Win32 APIで、fileやネットワークへの出力なし。成功・終了・stallの各caseは別processで隔離される。CTest timeoutはstallを含め50秒。4件ともビルド・CTest実行済みで成功した（stallは約35秒）。
 
-本担当では固定タグのフルOBS source checkoutは作成していない。既存 `obs-studio-node-0.25.56\build-ninja\CMakeCache.txt` はOSN project（Ninja / RelWithDebInfo）で、OBS SDK再ビルドcacheではない。`libobs-build` は空。
-
-親確認済みの既存OBS sourceは `C:\work\n-air-obs\build\video-sdk-source`、依存は `C:\work\n-air-obs\build\video-deps`、buildは `C:\work\n-air-obs\build\video-sdk-build`。sourceには旧video/text/ffmpeg実験patchがあるため、そのDLLを今回の検証へ再利用しない。親が別clean checkoutと専用buildを作成する。`scripts\video-sdk-CMakeLists.txt` のlibobs-only wrapper/deps設定は再利用候補。この独立pipe-test projectはフルSDK再ビルドに先行して利用できる。
+現在の専用 source は `.local\nair-obs\mux-sdk-source`、build は `native\obs-bridge\build\mux-sdk`。
+旧 `C:\work\n-air-obs\build\video-sdk-source` / `video-sdk-build` の実験 patch や DLL は再利用しない。
+依存物 directory のみ `C:\work\n-air-obs\build\video-deps` を明示入力として使用する。
+この独立 pipe-test project はフル SDK 再ビルドに先行して利用できる。
