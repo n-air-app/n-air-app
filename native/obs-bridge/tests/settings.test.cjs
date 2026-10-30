@@ -149,6 +149,76 @@ test('Settings preserve General/Audio values across fresh backend processes and 
   }
 });
 
+test('Niconico ingest settings preserve the selected service, dynamic URL and key across fresh backends', () => {
+  const directory = path.join(__dirname, `.niconico-settings-${randomUUID()}`);
+  mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
+  const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
+  const callbackErrors = [];
+  let session;
+  function start() {
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+      error => callbackErrors.push(error));
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    return createSettingsFacade(session).NodeObs;
+  }
+  const expected = {
+    service: 'niconico ニコニコ生放送',
+    server: 'rtmp://ingest.invalid/live/program',
+    key: 'synthetic-niconico-key',
+  };
+  try {
+    let settings = start();
+    const stream = settings.OBS_settings_getSettings('Stream');
+    for (const [name, value] of Object.entries(expected)) parameter(stream, name).currentValue = value;
+    settings.OBS_settings_saveSettings('Stream', stream.data);
+    for (const [name, value] of Object.entries(expected))
+      assert.equal(parameter(settings.OBS_settings_getSettings('Stream'), name).currentValue, value);
+    const optimized = {
+      Output: { Mode: 'Simple', VBitrate: 5808, ABitrate: '192', StreamEncoder: 'x264', UseAdvanced: true, Preset: 'ultrafast' },
+      Audio: { SampleRate: 48000 },
+      Video: { Output: '1280x720', FPSType: 'Common FPS Values', FPSCommon: '30' },
+    };
+    function verifyOptimization() {
+      for (const [category, values] of Object.entries(optimized)) {
+        const actual = settings.OBS_settings_getSettings(category);
+        for (const [name, value] of Object.entries(values)) assert.equal(parameter(actual, name).currentValue, value);
+      }
+    }
+    for (const [category, values] of Object.entries(optimized)) {
+      for (const [name, value] of Object.entries(values)) {
+        const data = settings.OBS_settings_getSettings(category);
+        parameter(data, name).currentValue = value;
+        settings.OBS_settings_saveSettings(category, data.data);
+      }
+    }
+    verifyOptimization();
+    const saved = JSON.parse(readFileSync(path.join(directory, 'service.json'), 'utf8'));
+    assert.equal(saved.type, 'rtmp_common');
+    for (const [name, value] of Object.entries(expected)) assert.equal(saved.settings[name], value);
+    session.request('backend.destroy', []);
+    session.close();
+    settings = start();
+    for (const [name, value] of Object.entries(expected))
+      assert.equal(parameter(settings.OBS_settings_getSettings('Stream'), name).currentValue, value);
+    verifyOptimization();
+    session.request('backend.resetVideoContext', []);
+    session.request('backend.resetAudioContext', []);
+    const context = session.request('backend.contextInfo', []);
+    assert.equal(context.video.outputWidth, 1280);
+    assert.equal(context.video.outputHeight, 720);
+    assert.equal(context.video.fpsNum, 30);
+    assert.equal(context.video.fpsDen, 1);
+    assert.deepEqual(context.audio, { samplesPerSec: 48000, speakers: 2 });
+    assert.deepEqual(callbackErrors, []);
+    session.request('backend.destroy', []);
+  } finally {
+    session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('Fresh settings create fixed Twitch services and Windows recording paths without streaming', () => {
   const directory = path.join(__dirname, `.settings-defaults-${randomUUID()}`);
   mkdirSync(directory);

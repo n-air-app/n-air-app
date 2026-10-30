@@ -5,6 +5,7 @@ const { execFileSync } = require('node:child_process');
 const { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const Module = require('node:module');
+const net = require('node:net');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
@@ -61,6 +62,77 @@ function verifyMedia(file) {
     '-v', 'error', '-xerror', '-i', file, '-f', 'null', '-',
   ], { timeout: 15000, stdio: 'pipe' });
 }
+
+test('Failed stream connection reports stop, permits retry and preserves concurrent recording', { timeout: 60000 }, async () => {
+  const directory = path.join(__dirname, `.stream-failure-${randomUUID()}`);
+  mkdirSync(directory);
+  const sockets = new Set();
+  const server = net.createServer(socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.destroy();
+  });
+  let session;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\nReconnect=false\n\n[SimpleOutput]\nFilePath=${directory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=Stream\nStreamEncoder=x264\nStreamAudioEncoder=aac\nVBitrate=1000\nABitrate=160\nPreset=ultrafast\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+    writeFileSync(path.join(directory, 'service.json'), JSON.stringify({
+      type: 'rtmp_common', settings: {
+        service: 'niconico ニコニコ生放送',
+        server: `rtmp://127.0.0.1:${server.address().port}/live/program`,
+        key: 'synthetic-niconico-key',
+      },
+    }));
+    const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
+    const callbackErrors = [];
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 60000),
+      error => callbackErrors.push(error));
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    const canvas = createVideoFacade(session).VideoFactory.create();
+    canvas.video = {
+      fpsNum: 30, fpsDen: 1, fpsType: 2, baseWidth: 320, baseHeight: 180,
+      outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
+    };
+    const color = session.request('source.create', ['color_source_v3', 'stream-color', {
+      width: 320, height: 180, color: 0xff00ff00,
+    }]);
+    session.request('global.setOutputSource', [0, color.id]);
+    const outputs = createOutputFacade(session);
+    const signals = [];
+    outputs.OBS_service_setVideoInfo(canvas, 'horizontal');
+    outputs.OBS_service_connectOutputSignals(info => signals.push(info));
+    outputs.OBS_service_startRecording();
+    await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'recording start');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const previous = signals.length;
+      outputs.OBS_service_startStreaming('horizontal');
+      await waitFor(() => signals.slice(previous).some(info => info.type === 'streaming' && info.signal === 'stop'), 'failed streaming stop');
+      const stopped = signals.slice(previous).find(info => info.type === 'streaming' && info.signal === 'stop');
+      assert.notEqual(stopped.code, 0);
+      assert.equal(stopped.service, 'default');
+      assert.ok(!signals.slice(previous).some(info => info.type === 'streaming' && info.signal === 'start'));
+      assert.ok(!JSON.stringify(signals).includes('synthetic-niconico-key'));
+      assert.ok(!JSON.stringify(signals).includes('rtmp://'));
+      assert.ok(!signals.some(info => info.type === 'recording' && info.signal === 'stop'));
+      outputs.OBS_service_stopStreaming(false, 'horizontal');
+    }
+    await delay(1000);
+    outputs.OBS_service_stopRecording();
+    await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'recording stop');
+    verifyMedia(outputs.OBS_service_getLastRecording());
+    assert.deepEqual(callbackErrors, []);
+    session.request('backend.destroy', []);
+  } finally {
+    session?.close();
+    for (const socket of sockets) socket.destroy();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 for (const { recordFirst, lifecycle } of [
   { recordFirst: true, lifecycle: 'repeated saves' },

@@ -56,6 +56,15 @@
 - 明示選択 `NAIR_OBS_BACKEND=bridge` 用 `loadProductObs` を追加。既定／`osn` は旧入口を維持し、未知選択・path不足はfallbackせず失敗する。主windowはlazy facade、子windowはRPCのみでownerを生成しない。`pnpm run test:unit:app -- --runInBand app/obs/product-loader.test.ts` はtypecheckと6 tests成功、対象ESLint成功。製品入口と `SetWorkingDirectory` へopt-in選択を接続した。所有者／選択／集約facadeのfocused回帰はtypecheckと3 suites／18 tests成功。子window状態同期と配布資産の統合・製品起動受入は未完了。
 - CMakeToolsの追加回帰 `source-facade-libobs`／`transport-electron`／`source-events-libobs`／`performance-libobs` はすべて成功。その後の全20CTestも成功（実録画／Replay／mux終了待ちを含む）。製品UI・子window参照RPC・packaged受入は別途未完了。
 
+### 次の実動作受入：配信とニコニコ連携
+
+配布より実動作を優先する。ニコニコ連携全体の再検証や別途ローカル配信環境の構築を先行条件にせず、OSN置換に関係する境界を優先する。以下の実配信項目は未受入。
+
+- 配信：実アプリからの映像・音声送信、受信側のdecode、開始・停止、シーン切替、録画との同時動作、切断時の状態・エラー表示と再接続を検証する。
+- ニコニコ生放送：既存のログイン・番組取得・コメント機能は維持し、ブリッジへ渡る番組の配信URL／キーと最適化設定、配信開始・停止と番組状態の整合、読み上げ音声の出力経路を優先して確認する。実サービスでの配信受入と、外部通信しない境界回帰を区別する。
+- 境界回帰：`pnpm run test:unit:app -- --runInBand app/services/platforms/niconico.test.ts app/services/settings/niconico-optimization.test.ts app/services/streaming/streaming.test.ts app/obs/output-facade.test.ts app/obs/settings-facade.test.ts` は型チェック・5 suites／122 tests／2 snapshots成功。`settings-libobs` に合成ニコニコ配信情報の保存・fresh backend復元と、x264／5808kbps映像／192kbps音声／1280×720・30fps／48kHzの最適化設定の保存・復元・context反映を追加し成功（19.50秒）。UseAdvanced変更後に設定formを再取得し、条件付きpresetを更新した。実認証・外部送信は行っていない。
+- 配信失敗回帰：`outputs-libobs` 成功（90.54秒）。テスト内だけで動的localhostポートを確保してRTMP接続を即時切断し、実libobsの非ゼロstop通知、horizontal→defaultのサービス対応、失敗後の再開始、URL／キーを通知しないこと、同時録画の継続・停止・decodeを確認した。受信成功・再接続成功を示すものではなく、独立したローカル配信環境は構築していない。- 外部送信や実番組の操作前には、検証用アカウント・番組、配信先、公開範囲、実行する操作をユーザーに確認する。既存認証情報を無断利用せず、配信キー・cookie等をログや証跡へ出さない。実サービスで未実施の項目は未受入のまま記録する。
+
 ### 最小ソース構成の実アプリ受入
 
 - 配布作業より実動作を優先し、bridge opt-in／`mux-core-runtime`／専用プロファイルで色・合成PNG・GDI+テキスト・合成H.264/AAC動画の4入力を同じシーンへ配置した。画面・マイク・カメラのcapture、外部配信、既存配信キーの利用は行っていない。
