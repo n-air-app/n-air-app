@@ -503,15 +503,6 @@ test('OSN source, filter and scene facades run synchronously against the real li
     removedTransition.remove();
     assert.throws(() => removedTransition.name, { code: 'invalid_handle' });
 
-    const mediaFile = path.join(directory, 'playback.mp4');
-    execFileSync(path.join(runtime, 'ffmpeg.exe'), [
-      '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:r=30',
-      '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
-      '-t', '2', '-c:v', 'mpeg4', '-c:a', 'aac', mediaFile,
-    ], { timeout: 10000, windowsHide: true });
-    const playback = InputFactory.create('ffmpeg_source', 'media playback', {
-      local_file: mediaFile, is_local_file: true, looping: true, restart_on_activate: false,
-    });
     async function until(predicate, message) {
       const deadline = Date.now() + 5000;
       while (!predicate()) {
@@ -519,24 +510,43 @@ test('OSN source, filter and scene facades run synchronously against the real li
         await delay(20);
       }
     }
-    await until(() => playback.getDuration() > 0, 'Media duration not ready');
-    assert.equal(playback.getDuration(), 2000);
-    playback.pause();
-    await until(() => playback.getMediaState() === 4, 'Media did not pause');
-    playback.seek = 500;
-    await until(() => Math.abs(playback.seek - 500) <= 100, 'Media did not seek');
-    await delay(100);
-    const pausedTime = playback.seek;
-    await delay(100);
-    assert.equal(playback.seek, pausedTime);
-    playback.play();
-    await until(() => playback.getMediaState() === 1, 'Media did not play');
-    playback.stop();
-    await until(() => playback.getMediaState() === 5, 'Media did not stop');
-    playback.restart();
-    await until(() => playback.getMediaState() === 1, 'Media did not restart');
-    playback.release();
-    assert.throws(() => playback.seek, { code: 'invalid_handle' });
+    for (const withAudio of [true, false]) {
+      const variant = withAudio ? 'audio-video' : 'video-only';
+      const mediaFile = path.join(directory, `playback-${variant}.mp4`);
+      execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+        '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:r=30',
+        ...(withAudio ? ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'] : []),
+        '-t', '2', '-c:v', 'mpeg4', ...(withAudio ? ['-c:a', 'aac'] : ['-an']), mediaFile,
+      ], { timeout: 10000, windowsHide: true });
+      const playback = InputFactory.create('ffmpeg_source', `media playback ${variant}`, {
+        local_file: mediaFile, is_local_file: true, looping: true, restart_on_activate: false,
+      });
+      // ffmpeg_source only restarts a showing source, as it does in the product's active scene.
+      Global.setOutputSource(0, playback);
+      await until(() => playback.getDuration() > 0, `${variant}: duration not ready`);
+      assert.equal(playback.getDuration(), 2000);
+      playback.pause();
+      await until(() => playback.getMediaState() === 4, `${variant}: did not pause`);
+      playback.seek = 500;
+      await until(() => Math.abs(playback.seek - 500) <= 100, `${variant}: did not seek`);
+      await delay(100);
+      const pausedTime = playback.seek;
+      await delay(100);
+      assert.equal(playback.seek, pausedTime);
+      playback.play();
+      await until(() => playback.getMediaState() === 1, `${variant}: did not play`);
+      await until(() => playback.seek > pausedTime + 100, `${variant}: playback clock did not advance`);
+      playback.stop();
+      await until(() => playback.getMediaState() === 5, `${variant}: did not stop`);
+      playback.restart();
+      await until(() => playback.getMediaState() === 1, `${variant}: did not restart`);
+      await until(() => playback.seek < pausedTime, `${variant}: restart did not rewind`);
+      const restartedTime = playback.seek;
+      await until(() => playback.seek > restartedTime + 100, `${variant}: restart clock did not advance`);
+      Global.setOutputSource(0, null);
+      playback.release();
+      assert.throws(() => playback.seek, { code: 'invalid_handle' });
+    }
     assert.equal(retained.getDuration(), 0);
     assert.equal(retained.getMediaState(), 0);
     retained.play();

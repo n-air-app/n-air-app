@@ -58,6 +58,8 @@
 
 ### 起動・終了と設定既定値の追加受入
 
+- `source-facade-libobs` で合成AV／映像のみMP4のduration・非同期seek収束・pause保持・play clock前進・stop後restartの巻戻しとclock前進を確認（13.45秒）。最初は出力から外れたsourceでrestart状態だけがplayingになる固定ffmpeg_sourceの仕様を検出したため、製品の表示中source相当として出力slotへ接続し検証した。非表示sourceのrestartを再生成功と扱わず、既存libobs仕様は変更していない。seek応答は現在clockであり完了通知ではない。
+
 - backend EventQueueのoverflow／publisher false／publisher exceptionで、次requestを待たずbackend限定hard-failure終了を行う。`obs_backend`／`event_queue_test` buildと `event-queue`／`backend-event-failure`（6故障fixture）が成功し、addonへの単発null切断通知・以後request拒否を確認した。故障fixtureは実backendと共通のqueue／終了handlerを使用するが、実libobs callbackへの故障注入、製品UIの自動復元、故障時の録画保存保証は検証していない。
 - 固定SDKの `obs_transition_clear` が子transitionの所有参照を解放しない問題を修正した。`source-libobs` で外側clear後の内側transition失効と外部色sourceの生存を確認（8.03秒）。修正後の `mux-sdk-setup`（16.89秒）と `transport-electron`（2.39秒）も成功。ソース構築core／従来runtimeの両modeはSDK担当が追加確認し、baselineを変更していない。
 - 上記を統合した22件のCTestを再実行し、outputs／mux drain・stall／RPC／audio／video／displayを含め全件成功。これは自動fixtureの範囲であり、外部配信・画素同等性・installer受入の完了を意味しない。

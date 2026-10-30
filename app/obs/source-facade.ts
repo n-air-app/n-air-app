@@ -289,6 +289,7 @@ export class InputSource {
     if (!Number.isSafeInteger(milliseconds)) {
       throw new BridgeError('invalid_request', 'Media seek must truncate to a safe integer');
     }
+    // libobs schedules the seek asynchronously; the response is only the current clock.
     const actualTime = this.session.request('source.mediaSetTime', [id, milliseconds]);
     if (typeof actualTime !== 'number') invalidValue(this.session);
   }
