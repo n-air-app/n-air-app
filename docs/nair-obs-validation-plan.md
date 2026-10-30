@@ -58,6 +58,8 @@
 
 ### 起動・終了と設定既定値の追加受入
 
+- 全SDKの未固定依存の扱い：原配布の来歴を優先し、OpenVR SDK（上流指定はmutable master）とCrashpad（上流URLにchecksumなし）は原配布revision・認証済みhash判明まで構築保留とする。新規推測pinや取得物の実測hashで代替しない。VLCの固定hash不一致archiveも不採用。検証済みprebuiltに含まれる3.0.8 headersによるplugin構築は、VLC本体の再配布受入とは区別する。残りの固定入力が確認できたtargetを構築しても全SDK completeはfalseのままとする。
+
 - 最新統合単体回帰 `pnpm run test:unit:app -- --runInBand app/obs app/store/index.test.ts app/services/core/stateful-service.test.ts` はtypecheckと26 suites／643 tests成功。`source-facade-libobs` の二重初期化拒否と既存locale・設定category保持の追加assertも成功（13.53秒）。拒否後のsource操作とfresh process復元まで同じfixtureで確認した。
 
 - 合成PNGのみを使うslideshowのeditable-list（type 10）を実libobsで検証。日本語パスを含む `{ value: path }` 配列の取得、値のコピー独立性、空リストへの更新と保存、再設定、旧property snapshot保持、source解放後のmodified拒否が `source-facade-libobs` で成功した。外部画像・captureは使っていない。
