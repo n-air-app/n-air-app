@@ -35,6 +35,19 @@ async function check() {
   } finally {
     silent.close();
   }
+  const idleEvents = [];
+  const idle = addon.create(process.env.OBS_BRIDGE_NODE, [backend, 'idle-overflow'], body => idleEvents.push(body));
+  try {
+    assert.equal(idle.request('ready', 3000), 'ready');
+    // Renderer threads cannot use Atomics.wait; block JS delivery while the native reader fills its queue.
+    const blockedUntil = process.hrtime.bigint() + 500000000n;
+    while (process.hrtime.bigint() < blockedUntil) { /* intentionally keep the JS event loop busy */ }
+    for (let i = 0; i < 100 && !idleEvents.includes(null); i++) await delay(10);
+    assert.deepEqual(idleEvents, [null]);
+    assert.throws(() => idle.request('retry', 100));
+  } finally {
+    idle.close();
+  }
   return { processType: process.type, electron: process.versions.electron, passed: true };
 }
 exports.check = check;

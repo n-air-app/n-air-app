@@ -75,6 +75,19 @@ for (const mode of ['die', 'silent', 'wrong', 'oversized', 'stall', 'overflow'])
   });
 }
 
+test('event queue overflow while idle disconnects without another request', async () => {
+  const events = [];
+  const connection = create('idle-overflow', body => events.push(body));
+  try {
+    assert.equal(connection.request('ready', 3000), 'ready');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    await waitFor(() => events.includes(null));
+    await delay(30);
+    assert.deepEqual(events, [null]);
+    assert.throws(() => connection.request('retry', 100));
+  } finally { connection.close(); }
+});
+
 test('explicit close suppresses queued events and is idempotent', async () => {
   const events = [];
   const connection = create('events', body => events.push(body));

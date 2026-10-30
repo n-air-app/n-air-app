@@ -32,6 +32,11 @@ if (mode === 'stall') {
         send(sequence, body);
       } else if (mode === 'overflow') {
         for (let i = 0; i < 200; i++) send(0, String(i));
+      } else if (mode === 'idle-overflow') {
+        send(sequence, body);
+        setTimeout(() => {
+          for (let i = 0; i < 200; i++) send(0, String(i));
+        }, 50);
       } else send(sequence, body);
     }
   });

@@ -58,6 +58,8 @@
 
 ### 起動・終了と設定既定値の追加受入
 
+- native addonの通知queue overflowを、正常request応答後にJS側の通知処理を止めて注入した。以後requestを送らなくても切断通知が一度だけ届き、再requestを拒否することをNodeとElectron main／rendererで確認した（`transport`／`transport-electron` 成功）。これはaddon queueの試験であり、backend側EventQueueの無要求時故障通知の検証ではない。
+
 - 2026-10-30: 原典の `InitShutdownSequence` はOBS破棄ではなくcallback worker停止とcrash handler停止であることを確認し、互換facadeへcallback停止を追加した。予約済み・以後の通知と新規購読を停止する一方、正常destroy用のrequestとtransportは維持する。独自backendにcrash handlerはまだ存在しない。`pnpm run test:unit:app -- --runInBand app/obs/bridge-session.test.ts app/obs/lifecycle-facade.test.ts app/obs/compatibility-facade.test.ts app/obs/compatibility-host.test.ts` はtypecheckと4 suites／64 tests成功、変更した4 TSファイルのESLint成功。ServicesManagerとInternalApiClientを直接確認し、子windowの登録サービスのメソッドが同期RPCでmainへ転送されることを確認した。これは子windowでの直接OBS操作を含む製品受入の完了ではない。
 
 - `SetWorkingDirectory` を追加。原典同様にprocess cwdは変更せず、module資源の基準directoryを保持する。backendはspawn時に選択したverified runtimeとの同一性をinit時に検査し、異なるSDKのDLLと資源を混在させない。missing directory・runtime mismatch・正常設定・init後の変更拒否を `source-facade-libobs` で確認（成功、6.95秒）。`obs_backend` buildも成功。
