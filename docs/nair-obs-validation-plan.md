@@ -63,7 +63,7 @@
 - 配信：実アプリからの映像・音声送信、受信側のdecode、開始・停止、シーン切替、録画との同時動作、切断時の状態・エラー表示と再接続を検証する。
 - ニコニコ生放送：既存のログイン・番組取得・コメント機能は維持し、ブリッジへ渡る番組の配信URL／キーと最適化設定、配信開始・停止と番組状態の整合、読み上げ音声の出力経路を優先して確認する。実サービスでの配信受入と、外部通信しない境界回帰を区別する。
 - 境界回帰：`pnpm run test:unit:app -- --runInBand app/services/platforms/niconico.test.ts app/services/settings/niconico-optimization.test.ts app/services/streaming/streaming.test.ts app/obs/output-facade.test.ts app/obs/settings-facade.test.ts` は型チェック・5 suites／122 tests／2 snapshots成功。`settings-libobs` に合成ニコニコ配信情報の保存・fresh backend復元と、x264／5808kbps映像／192kbps音声／1280×720・30fps／48kHzの最適化設定の保存・復元・context反映を追加し成功（19.50秒）。UseAdvanced変更後に設定formを再取得し、条件付きpresetを更新した。実認証・外部送信は行っていない。
-- 配信失敗回帰：`outputs-libobs` 成功（90.54秒）。テスト内だけで動的localhostポートを確保してRTMP接続を即時切断し、実libobsの非ゼロstop通知、horizontal→defaultのサービス対応、失敗後の再開始、URL／キーを通知しないこと、同時録画の継続・停止・decodeを確認した。受信成功・再接続成功を示すものではなく、独立したローカル配信環境は構築していない。- 外部送信や実番組の操作前には、検証用アカウント・番組、配信先、公開範囲、実行する操作をユーザーに確認する。既存認証情報を無断利用せず、配信キー・cookie等をログや証跡へ出さない。実サービスで未実施の項目は未受入のまま記録する。
+- 配信失敗回帰：`outputs-libobs` 成功（90.54秒）。テスト内だけで動的localhostポートを確保してRTMP接続を即時切断し、実libobsの非ゼロstop通知、horizontal→defaultのサービス対応、失敗後の再開始、URL／キーを通知しないこと、同時録画の継続・停止・decodeを確認した。接続相手をworker threadへ分離し、RTMP handshake完了前の通常停止・強制停止、停止後の再開始、全出力inactiveも確認して再実行成功（90.67秒）。相手は250ms後に閉じるため、無応答の接続先を即時中断できることは示さない。libobsのRTMP stopは接続threadの終了を待つ。受信成功・再接続成功を示すものではなく、独立したローカル配信環境は構築していない。- 外部送信や実番組の操作前には、検証用アカウント・番組、配信先、公開範囲、実行する操作をユーザーに確認する。既存認証情報を無断利用せず、配信キー・cookie等をログや証跡へ出さない。実サービスで未実施の項目は未受入のまま記録する。
 
 ### 最小ソース構成の実アプリ受入
 

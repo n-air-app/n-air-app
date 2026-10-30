@@ -5,7 +5,7 @@ const { execFileSync } = require('node:child_process');
 const { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const Module = require('node:module');
-const net = require('node:net');
+const { Worker } = require('node:worker_threads');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
@@ -66,23 +66,33 @@ function verifyMedia(file) {
 test('Failed stream connection reports stop, permits retry and preserves concurrent recording', { timeout: 60000 }, async () => {
   const directory = path.join(__dirname, `.stream-failure-${randomUUID()}`);
   mkdirSync(directory);
-  const sockets = new Set();
-  const server = net.createServer(socket => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-    socket.destroy();
-  });
+  // The facade is synchronous, so the peer must close stalled handshakes on another thread.
+  const peer = new Worker(`
+    const { parentPort } = require('node:worker_threads');
+    const net = require('node:net');
+    let hold = false;
+    parentPort.on('message', () => { hold = true; parentPort.postMessage('holding'); });
+    const server = net.createServer(socket => {
+      socket.on('error', () => {});
+      parentPort.postMessage('connected');
+      if (hold) setTimeout(() => socket.destroy(), 250);
+      else socket.destroy();
+    });
+    server.listen(0, '127.0.0.1', () => parentPort.postMessage(server.address().port));
+  `, { eval: true });
+  const peerState = { connections: 0 };
+  peer.on('message', message => { if (message === 'connected') peerState.connections++; });
   let session;
   try {
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
+    const port = await new Promise((resolve, reject) => {
+      peer.once('error', reject);
+      peer.once('message', resolve);
     });
     writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\nReconnect=false\n\n[SimpleOutput]\nFilePath=${directory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=Stream\nStreamEncoder=x264\nStreamAudioEncoder=aac\nVBitrate=1000\nABitrate=160\nPreset=ultrafast\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
     writeFileSync(path.join(directory, 'service.json'), JSON.stringify({
       type: 'rtmp_common', settings: {
         service: 'niconico ニコニコ生放送',
-        server: `rtmp://127.0.0.1:${server.address().port}/live/program`,
+        server: `rtmp://127.0.0.1:${port}/live/program`,
         key: 'synthetic-niconico-key',
       },
     }));
@@ -120,17 +130,33 @@ test('Failed stream connection reports stop, permits retry and preserves concurr
       assert.ok(!signals.some(info => info.type === 'recording' && info.signal === 'stop'));
       outputs.OBS_service_stopStreaming(false, 'horizontal');
     }
+    await new Promise(resolve => {
+      peer.once('message', resolve);
+      peer.postMessage('hold');
+    });
+    for (const force of [false, true]) {
+      const previous = signals.length;
+      const previousConnections = peerState.connections;
+      outputs.OBS_service_startStreaming('horizontal');
+      await waitFor(() => peerState.connections > previousConnections, 'pending RTMP handshake');
+      assert.ok(!signals.slice(previous).some(info => info.type === 'streaming' && ['start', 'stop'].includes(info.signal)));
+      outputs.OBS_service_stopStreaming(force, 'horizontal');
+      await waitFor(() => signals.slice(previous).some(info => info.type === 'streaming' && info.signal === 'stop'), 'cancelled streaming stop');
+      assert.ok(!signals.some(info => info.type === 'recording' && info.signal === 'stop'));
+    }
     await delay(1000);
     outputs.OBS_service_stopRecording();
     await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'recording stop');
     verifyMedia(outputs.OBS_service_getLastRecording());
+    await waitFor(() => !session.request('output.isActive', []), 'all outputs inactive');
+    assert.ok(!JSON.stringify(signals).includes('synthetic-niconico-key'));
+    assert.ok(!JSON.stringify(signals).includes('rtmp://'));
     assert.deepEqual(callbackErrors, []);
     session.request('backend.destroy', []);
   } finally {
     session?.close();
-    for (const socket of sockets) socket.destroy();
-    if (server.listening) await new Promise(resolve => server.close(resolve));
-    rmSync(directory, { recursive: true, force: true });
+    await peer.terminate();
+    rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
