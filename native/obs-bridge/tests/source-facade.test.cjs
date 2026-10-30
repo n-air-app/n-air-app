@@ -50,6 +50,10 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.throws(() => facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), { code: 'invalid_runtime' });
     facade.NodeObs.SetWorkingDirectory(runtime);
     assert.equal(facade.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), facade.EVideoCodes.Success);
+    const originalCategories = facade.NodeObs.OBS_settings_getListCategories();
+    assert.throws(() => facade.NodeObs.OBS_API_initAPI('en-US', directory, 'duplicate-init'), { code: 'already_initialized' });
+    assert.deepEqual(facade.NodeObs.OBS_settings_getListCategories(), originalCategories);
+    assert.equal(facade.Global.locale, 'ja-JP');
     assert.throws(() => facade.NodeObs.SetWorkingDirectory(runtime), { code: 'already_initialized' });
     for (const property of ['laggedFrames', 'totalFrames']) {
       assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
