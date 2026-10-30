@@ -231,11 +231,13 @@ document.addEventListener('DOMContentLoaded', () => {
         );
       }
       obs.NodeObs.SetWorkingDirectory(
-        path.join(
-          remote.app.getAppPath().replace('app.asar', 'app.asar.unpacked'),
-          'node_modules',
-          'obs-studio-node',
-        ),
+        process.env.NAIR_OBS_BACKEND === 'bridge'
+          ? process.env.NAIR_OBS_BRIDGE_RUNTIME!
+          : path.join(
+            remote.app.getAppPath().replace('app.asar', 'app.asar.unpacked'),
+            'node_modules',
+            'obs-studio-node',
+          ),
       );
 
       // Initialize crash handler

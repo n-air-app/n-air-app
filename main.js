@@ -47,6 +47,12 @@ const fs = require('node:fs');
 const remote = require('@electron/remote/main');
 const { fetchViaElectronNet } = require('./main-process/fetch');
 
+if (app.isPackaged) {
+  require('./bin/obs-bridge-package').configurePackagedBridgeEnvironment(
+    process.resourcesPath, pjson, process.env,
+  );
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // Dev Hosts Configuration
 ////////////////////////////////////////////////////////////////////////////////
@@ -975,6 +981,53 @@ function initialize(crashHandler) {
     });
 
     // if (process.env.NAIR_PRODUCTION_DEBUG || process.env.DEV_SERVER) openDevTools();
+
+    // Bridge reference RPC relays only app windows to the single main-renderer owner.
+    if (process.env.NAIR_OBS_BACKEND === 'bridge') {
+      const bridgeRequests = new Map();
+      let bridgeRequestId = 0;
+      const failBridgeRequest = (id, code, message) => {
+        const pending = bridgeRequests.get(id);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        bridgeRequests.delete(id);
+        pending.event.returnValue = { ok: false, error: { code, message } };
+      };
+      ipcMain.on('obs-bridge-request', (event, request) => {
+        const window = BrowserWindow.fromWebContents(event.sender);
+        const appUrl = new URL(global.indexUrl);
+        let senderUrl;
+        try { senderUrl = new URL(event.sender.getURL()); } catch { /* Reject uninitialized windows. */ }
+        if (!window || window.isDestroyed() || event.sender === mainWindow.webContents
+          || event.senderFrame !== event.sender.mainFrame || !senderUrl
+          || senderUrl.origin !== appUrl.origin || senderUrl.pathname !== appUrl.pathname) {
+          event.returnValue = { ok: false, error: { code: 'invalid_owner', message: 'Unauthorized bridge RPC sender' } };
+          return;
+        }
+        if (!request || !['root', 'get', 'set', 'call'].includes(request.operation)) {
+          event.returnValue = { ok: false, error: { code: 'invalid_request', message: 'Invalid bridge RPC request' } };
+          return;
+        }
+        const transportId = String(++bridgeRequestId);
+        const timer = setTimeout(() => failBridgeRequest(transportId, 'owner_unavailable', 'Bridge RPC owner timed out'), 10000);
+        bridgeRequests.set(transportId, { event, timer });
+        if (!safeSend(mainWindow, 'obs-bridge-request', { ...request, transportId })) {
+          failBridgeRequest(transportId, 'owner_unavailable', 'Bridge RPC owner is unavailable');
+        }
+      });
+      ipcMain.on('obs-bridge-response', (event, response) => {
+        if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+          || event.senderFrame !== event.sender.mainFrame) return;
+        const pending = bridgeRequests.get(response?.transportId);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        bridgeRequests.delete(response.transportId);
+        pending.event.returnValue = response.reply;
+      });
+      mainWindow.webContents.once('destroyed', () => {
+        for (const id of bridgeRequests.keys()) failBridgeRequest(id, 'owner_unavailable', 'Bridge RPC owner was destroyed');
+      });
+    }
 
     // simple messaging system for services between windows
     // WARNING! the child window use synchronous requests and will be frozen

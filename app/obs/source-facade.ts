@@ -358,7 +358,7 @@ export class InputFactoryFacade {
   }
 
   fromName(name: string): InputSource | null {
-    return this.wrap(this.session.request('source.fromName', [name]));
+    return this.wrap(this.session.request('source.fromName', [name]), true);
   }
 
   createPrivate(type: string, name: string, settings: SourceSettings = {}): InputSource | null {
@@ -366,9 +366,11 @@ export class InputFactoryFacade {
   }
   getPublicSources(): never { return unsupported('getPublicSources'); }
 
-  private wrap(value: BridgeValue): InputSource | null {
+  private wrap(value: BridgeValue, lookup = false): InputSource | null {
     if (value === null) return null;
-    if (!isSettings(value) || value.kind !== 'input' || typeof value.id !== 'string' || !value.id) {
+    // OSN Input.fromName wraps any named source, including scenes and transitions.
+    const kinds = lookup ? ['input', 'scene', 'transition', 'filter'] : ['input'];
+    if (!isSettings(value) || !kinds.includes(String(value.kind)) || typeof value.id !== 'string' || !value.id) {
       return invalidValue(this.session);
     }
     // OSN creates a distinct JS wrapper for every lookup, even for the same native source.

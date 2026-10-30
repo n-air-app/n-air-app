@@ -618,6 +618,15 @@ class Backend {
       obs_scene_set_items_order(scene, order.data(), static_cast<int>(order.size()));
       return nullptr;
     }
+    if (operation == "scene.findItem") {
+      const auto& key = args.at(1);
+      obs_sceneitem_t* item = nullptr;
+      if (key.is_string()) item = obs_scene_find_source(scene, Text(key).c_str());
+      else if (key.is_number_integer()) item = obs_scene_find_sceneitem_by_id(scene, key.get<int64_t>());
+      else throw Error("invalid_argument", "Expected a source name or scene item ID");
+      if (!item) throw Error("not_found", "Source not found in scene");
+      return ItemDescriptor(item);
+    }
     if (operation == "scene.items") {
       std::vector<obs_sceneitem_t*> children;
       obs_scene_enum_items(scene, [](obs_scene_t*, obs_sceneitem_t* item, void* data) {

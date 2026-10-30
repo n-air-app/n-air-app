@@ -79,6 +79,16 @@ test('factory operations preserve synchronous results, settings and opaque UID s
   ]);
 });
 
+test.each(['input', 'scene', 'transition', 'filter'])('fromName preserves OSN generic source lookup for %s', kind => {
+  const { InputFactory, respond, session } = setup();
+  respond.mockReturnValueOnce({ id: '42', kind });
+  const source = InputFactory.fromName('Named source')!;
+  expect(source).toBeInstanceOf(InputSource);
+  respond.mockReturnValueOnce('Named source');
+  expect(source.name).toBe('Named source');
+  expect(session.isClosed).toBe(false);
+});
+
 test('input UID resolution validates wrapper identity, session and lifetime without backend requests', () => {
   const { create, session, request } = setup();
   const source = create();
@@ -233,7 +243,7 @@ test('closed sessions reject all core operations before contacting the transport
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-test.each([{}, { id: '', kind: 'input' }, { id: '1', kind: 'scene' }, 3, []])(
+test.each([{}, { id: '', kind: 'input' }, { id: '1', kind: 'unknown' }, 3, []])(
   'malformed source descriptors close the session: %j', descriptor => {
     const { InputFactory, respond, close } = setup();
     respond.mockReturnValueOnce(descriptor as BridgeValue);

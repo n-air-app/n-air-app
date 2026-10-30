@@ -1,5 +1,7 @@
 import { createAudioFacade } from './audio-facade';
 import { BridgeSession } from './bridge-session';
+import { createCompatibilityHelpers } from './compatibility-helpers';
+import { compatibilityValues } from './compatibility-values';
 import { createDisplayFacade } from './display-facade';
 import { createGlobalFacade } from './global-facade';
 import { createLifecycleFacade } from './lifecycle-facade';
@@ -29,8 +31,11 @@ export function createCompatibilityFacade(session: BridgeSession, runtimeDirecto
   const display = createDisplayFacade(session);
   const settings = createSettingsFacade(session);
   const sourceCallbacks = new SourceCallbacksFacade(session);
+  const source = createSourceFacade(session);
   return {
-    ...createSourceFacade(session),
+    ...source,
+    ...compatibilityValues,
+    ...createCompatibilityHelpers(source),
     ...createSceneFacade(session),
     ...createTransitionFacade(session),
     ...createVideoFacade(session),

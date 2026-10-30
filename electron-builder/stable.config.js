@@ -2,6 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { prepareBridgePackage, copyBridgePackage } = require('../bin/obs-bridge-package');
+
+const backend = process.env.NAIR_OBS_BACKEND;
+if (backend && !['osn', 'bridge'].includes(backend)) throw new Error('Unknown NAIR_OBS_BACKEND');
+const bridgePackage = backend === 'bridge' ? prepareBridgePackage() : null;
 
 /** @type {import('electron-builder').Configuration} */
 const config = {
@@ -21,6 +26,7 @@ const config = {
     'main.js',
     'main-process/*.js',
     'obs-api',
+    'bin/obs-bridge-package.js',
   ],
   extraFiles: [
     'scene-presets',
@@ -31,6 +37,12 @@ const config = {
   ],
   detectUpdateChannel: false,
   afterPack: async (context) => {
+    if (bridgePackage) {
+      if (context.electronPlatformName !== 'win32' || context.arch !== 1) {
+        throw new Error('Bridge packaging requires Windows x64');
+      }
+      copyBridgePackage(bridgePackage, path.join(context.appOutDir, 'resources'));
+    }
     const localesDir = path.join(context.appOutDir, 'locales');
     if (fs.existsSync(localesDir)) {
       const files = fs.readdirSync(localesDir);
@@ -76,6 +88,16 @@ const config = {
     env: 'production',
   },
 };
+
+if (bridgePackage) {
+  // License/source distribution review is still pending; opt-in packages are local-only.
+  config.publish = null;
+  config.extraMetadata.nairObsBackend = 'bridge';
+  config.extraMetadata.nairObsBridge = {
+    directory: 'obs-bridge',
+    manifestSha256: bridgePackage.manifestSha256,
+  };
+}
 
 if (process.env.CERTIFICATE_SUBJECT_NAME) {
   // @ts-expect-error - signtoolOptions は型定義上 readonly だが、動的に設定する必要がある

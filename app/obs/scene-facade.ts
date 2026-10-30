@@ -253,7 +253,11 @@ export class Scene {
 
   get properties(): never { return unsupported('properties'); }
   duplicate(..._args: unknown[]): never { return unsupported('duplicate'); }
-  findItem(_id: string | number): never { return unsupported('findItem'); }
+  findItem(id: string | number): SceneItem {
+    if (typeof id !== 'string' && typeof id !== 'number') throw new TypeError('Expected a source name or scene item ID');
+    const value = this.session.request('scene.findItem', [this.uid(), typeof id === 'number' ? Math.trunc(id) : id]);
+    return wrapItem(this.session, value);
+  }
   getItemAtIdx(_index: number): never { return unsupported('getItemAtIdx'); }
   getItemsInRange(..._args: unknown[]): never { return unsupported('getItemsInRange'); }
   // OSN MoveItem uses top-first indexes, unlike GetItems and SceneItem.move.

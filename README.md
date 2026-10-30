@@ -91,6 +91,13 @@ pnpm start
 
 環境変数、dev環境接続（dev-hosts）、npmスクリプト、設定ファイル等の詳細は [docs/development.md](docs/development.md) を参照してください。
 
+### OBS bridge のローカル配布検証
+
+旧 OSN が既定です。`NAIR_OBS_BACKEND=bridge` の opt-in のみ、構築済み addon / backend / 修正版 runtime を
+hash 検証して asar 外へ配置します。取得・native build は自動実行しません。
+ライセンスと対応ソースの配布レビューは未受入のため、公開・自動更新を無効化したローカル検証用です。
+入力、main 接続 API、installer 不要の検証、未受入項目は [配布資産の手順](docs/obs-bridge-packaging.md) を参照してください。
+
 ## ライセンス
 
 N Air 本体は GPLv3 で公開しています。

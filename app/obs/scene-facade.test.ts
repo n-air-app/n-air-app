@@ -59,6 +59,26 @@ function expectCode(action: () => unknown, code: string) {
   }
 }
 
+test('findItem distinguishes source names from item IDs and wraps synchronous replies', () => {
+  const { scene, respond, calls } = setup();
+  const parent = scene();
+  respond.mockReturnValueOnce(itemDescriptor).mockReturnValueOnce(itemDescriptor);
+  expect(parent.findItem('Source')).toBeInstanceOf(SceneItem);
+  expect(parent.findItem(42.9)).toBeInstanceOf(SceneItem);
+  expect(calls().slice(-2)).toEqual([
+    ['scene.findItem', [sceneDescriptor.id, 'Source']],
+    ['scene.findItem', [sceneDescriptor.id, 42]],
+  ]);
+});
+
+test('malformed findItem replies close the session', () => {
+  const { scene, respond, close } = setup();
+  const parent = scene();
+  respond.mockReturnValueOnce({ id: '1', kind: 'input' });
+  expectCode(() => parent.findItem(1), 'invalid_reply');
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
 test('create/fromName/scenes use opaque descriptors and return distinct synchronous wrappers', () => {
   const { SceneFactory, scenes, respond, calls } = setup();
   respond.mockReturnValueOnce(sceneDescriptor).mockReturnValueOnce(sceneDescriptor)
@@ -470,7 +490,7 @@ test('unsupported APIs reject explicitly without partial mutation or guessed fal
   const count = request.mock.calls.length;
   for (const action of [
     () => SceneFactory.createPrivate('Private'), () => parent.duplicate('Copy', 0),
-    () => parent.findItem(1), () => parent.getItemAtIdx(0),
+    () => parent.getItemAtIdx(0),
     () => parent.properties, () => entry.deferUpdateBegin(), () => entry.deferUpdateEnd(),
   ]) expectCode(action, 'not_implemented');
   expect(request).toHaveBeenCalledTimes(count);

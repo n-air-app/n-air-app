@@ -1,0 +1,167 @@
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
+const { execFileSync } = require('node:child_process');
+const { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment } = require('./obs-bridge-package');
+const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const root = path.resolve(__dirname, '..');
+const inputs = require('../native/obs-bridge/patches/mux-sdk-inputs.json');
+let fixture;
+let build;
+let runtime;
+let source;
+let resources;
+
+function put(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, value);
+}
+function prepare() { return prepareBridgePackage({ build, runtime, source }); }
+function metadata(plan) {
+  return { nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 } };
+}
+
+beforeEach(() => {
+  fixture = fs.mkdtempSync(path.join(root, '.bridge-package-test-'));
+  build = path.join(fixture, 'build');
+  runtime = path.join(build, 'mux-runtime');
+  source = path.join(fixture, 'source');
+  resources = path.join(fixture, 'resources');
+  for (const file of ['obs_bridge.node', 'obs_backend.exe']) put(path.join(build, file), file);
+  for (const file of ['obs.dll', 'obs-ffmpeg-mux.exe', 'libobs-d3d11.dll', 'libobs-opengl.dll',
+    'w32-pthreads.dll', 'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll', 'swresample-5.dll',
+    'swscale-8.dll', 'zlib.dll', 'data/libobs/notice.txt', 'obs-plugins/64bit/plugin.dll', 'resources/roboto.png']) {
+    put(path.join(runtime, file), file);
+  }
+  for (const file of ['COPYING', 'AUTHORS', 'COMMITMENT', 'deps/test/LICENSE.txt']) put(path.join(source, file), file);
+  execFileSync.mockImplementation((_command, args) => {
+    if (args[2] === 'show') return fs.readFileSync(path.join(source, args[3].split(':').slice(1).join(':')));
+    return inputs.commit + '\n';
+  });
+  const patches = path.join(root, 'native', 'obs-bridge', 'patches');
+  put(path.join(runtime, 'mux-sdk-provenance.json'), '\uFEFF' + JSON.stringify({
+    tag: inputs.tag, commit: inputs.commit, baselineObsSha256: inputs.baselineObsSha256,
+    builtObsSha256: hash(fs.readFileSync(path.join(runtime, 'obs.dll'))),
+    muxHelperSha256: hash(fs.readFileSync(path.join(runtime, 'obs-ffmpeg-mux.exe'))),
+    patchSha256: hash(fs.readFileSync(path.join(patches, 'obs-30.2.4sl41-windows-mux-drain.patch'))),
+    wrapperSha256: hash(fs.readFileSync(path.join(patches, 'libobs-only.cmake'))),
+  }));
+});
+afterEach(() => fs.rmSync(fixture, { recursive: true, force: true }));
+
+test('copies complete assets outside asar and resolves relocated main environment', () => {
+  const plan = prepare();
+  const directory = copyBridgePackage(plan, resources);
+  expect(verifyPackagedBridge(directory, plan.manifestSha256).licenseReview.releaseReady).toBe(false);
+  expect(fs.readFileSync(path.join(directory, 'licenses', 'sdk', 'deps', 'test', 'LICENSE.txt'), 'utf8')).toBe('deps/test/LICENSE.txt');
+  expect(fs.readFileSync(path.join(directory, 'runtime', 'resources', 'roboto.png'), 'utf8')).toBe('resources/roboto.png');
+  const environment = { PATH: 'untouched', NAIR_OBS_BRIDGE_ADDON: 'override' };
+  expect(configurePackagedBridgeEnvironment(resources, metadata(plan), environment)).toBe(true);
+  expect(environment.NAIR_OBS_BACKEND).toBe('bridge');
+  expect(environment.NAIR_OBS_BRIDGE_ADDON).toBe(path.join(directory, 'obs_bridge.node'));
+  expect(environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(directory, 'runtime', 'obs_backend.exe'));
+  expect(fs.readFileSync(path.join(path.dirname(environment.NAIR_OBS_BRIDGE_BACKEND), 'obs-ffmpeg-mux.exe'), 'utf8')).toBe('obs-ffmpeg-mux.exe');
+  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime'));
+  expect(environment.PATH).toBe('untouched');
+  expect(() => copyBridgePackage(plan, resources)).toThrow(/already exists/);
+});
+
+test('legacy packages do not inspect files or mutate environment', () => {
+  const environment = { NAIR_OBS_BACKEND: 'osn' };
+  expect(configurePackagedBridgeEnvironment('missing', {}, environment)).toBe(false);
+  expect(environment).toEqual({ NAIR_OBS_BACKEND: 'osn' });
+});
+
+test.each(['tag', 'commit', 'baselineObsSha256', 'builtObsSha256', 'muxHelperSha256', 'patchSha256', 'wrapperSha256'])(
+  'rejects invalid provenance %s', key => {
+    const file = path.join(runtime, 'mux-sdk-provenance.json');
+    const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    provenance[key] = 'wrong';
+    put(file, JSON.stringify(provenance));
+    expect(prepare).toThrow(/provenance/);
+  },
+);
+
+test('rejects missing addon, missing runtime assets, and empty resources', () => {
+  fs.unlinkSync(path.join(build, 'obs_bridge.node'));
+  expect(prepare).toThrow();
+  put(path.join(build, 'obs_bridge.node'), 'addon');
+  fs.unlinkSync(path.join(runtime, 'avcodec-61.dll'));
+  expect(prepare).toThrow();
+  put(path.join(runtime, 'avcodec-61.dll'), 'codec');
+  fs.unlinkSync(path.join(runtime, 'resources', 'roboto.png'));
+  expect(prepare).toThrow(/empty runtime/);
+});
+
+test('rejects runtime directory junctions before following them', () => {
+  const linked = path.join(fixture, 'linked-runtime');
+  fs.symlinkSync(runtime, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  expect(() => prepareBridgePackage({ build, runtime: linked, source })).toThrow(/forbidden symlink/);
+});
+
+test('rejects wrong SDK source and changed license text', () => {
+  execFileSync.mockReturnValue('wrong');
+  expect(prepare).toThrow(/fixed SDK/);
+  execFileSync.mockImplementation((_command, args) => args[2] === 'show' ? Buffer.from('modified') : inputs.commit);
+  expect(prepare).toThrow(/modified SDK license/);
+});
+
+test('detects build products changed between validation and copying', () => {
+  const plan = prepare();
+  put(path.join(build, 'obs_backend.exe'), 'changed');
+  expect(() => copyBridgePackage(plan, resources)).toThrow(/input changed/);
+});
+
+test.each(['modified', 'missing', 'extra', 'manifest'])('fails closed for %s packaged asset', mode => {
+  const plan = prepare();
+  const directory = copyBridgePackage(plan, resources);
+  if (mode === 'modified') put(path.join(directory, 'obs_bridge.node'), 'changed');
+  if (mode === 'missing') fs.unlinkSync(path.join(directory, 'runtime', 'obs_backend.exe'));
+  if (mode === 'extra') put(path.join(directory, 'runtime', 'extra.dll'), 'extra');
+  if (mode === 'manifest') put(path.join(directory, 'package-manifest.json'), '{}');
+  const environment = {};
+  expect(() => configurePackagedBridgeEnvironment(resources, metadata(plan), environment)).toThrow();
+  expect(environment).toEqual({});
+});
+
+test('rejects escaping manifest paths even when its digest is supplied', () => {
+  const plan = prepare();
+  const directory = copyBridgePackage(plan, resources);
+  const file = path.join(directory, 'package-manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file));
+  manifest.files[0].path = '..\\outside';
+  const bytes = Buffer.from(JSON.stringify(manifest));
+  put(file, bytes);
+  expect(() => verifyPackagedBridge(directory, hash(bytes))).toThrow(/unsafe manifest path/);
+});
+
+test('config keeps OSN default and disables publishing only for bridge', () => {
+  const previous = process.env.NAIR_OBS_BACKEND;
+  try {
+    delete process.env.NAIR_OBS_BACKEND;
+    jest.resetModules();
+    const legacy = require('../electron-builder/stable.config');
+    expect(legacy.extraMetadata.nairObsBackend).toBeUndefined();
+    expect(legacy.publish.provider).toBe('generic');
+    process.env.NAIR_OBS_BACKEND = 'invalid';
+    jest.resetModules();
+    expect(() => require('../electron-builder/stable.config')).toThrow(/Unknown/);
+    process.env.NAIR_OBS_BACKEND = 'bridge';
+    jest.resetModules();
+    jest.doMock('./obs-bridge-package', () => ({ prepareBridgePackage: () => ({ manifestSha256: 'a'.repeat(64) }) }));
+    for (const name of ['stable', 'unstable', 'local', 'internal-stable', 'internal-unstable']) {
+      process.env.INTERNAL_PUBLISH_URL = 'https://example.invalid';
+      const config = require(`../electron-builder/${name}.config`);
+      expect(config.publish).toBeFalsy();
+      expect(config.extraMetadata.nairObsBackend).toBe('bridge');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.NAIR_OBS_BACKEND;
+    else process.env.NAIR_OBS_BACKEND = previous;
+    delete process.env.INTERNAL_PUBLISH_URL;
+    jest.dontMock('./obs-bridge-package');
+    jest.resetModules();
+  }
+});

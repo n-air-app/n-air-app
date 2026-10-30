@@ -167,6 +167,9 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
   if(EXISTS "${ELECTRON_EXECUTABLE}")
     add_test(NAME transport-electron COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/electron.test.cjs")
     if(TARGET obs_backend AND (EXISTS "${OBS_RUNTIME_DIR}/obs.dll" OR OBS_ENABLE_MUX_SDK))
+      add_test(NAME product-rpc-electron COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/product-rpc.test.cjs")
+      set_tests_properties(product-rpc-electron PROPERTIES ENVIRONMENT
+        "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR};OBS_BRIDGE_ELECTRON=${ELECTRON_EXECUTABLE}" TIMEOUT 90)
       add_test(NAME display-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/display.test.cjs")
       set_tests_properties(display-libobs PROPERTIES ENVIRONMENT
         "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR};OBS_BRIDGE_ELECTRON=${ELECTRON_EXECUTABLE}" TIMEOUT 60)

@@ -19,7 +19,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-facade', 'compatibility-host']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host', 'runtime-owner']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -310,6 +310,11 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(item.source.name, retained.name);
     assert.equal(item.scene.name, scene.name);
     assert.deepEqual(scene.getItems().map(value => value.id), [item.id, sibling.id]);
+    assert.equal(scene.findItem(item.id).id, item.id);
+    assert.equal(scene.findItem(sibling.id).id, sibling.id);
+    assert.equal(scene.findItem(retained.name).id, item.id);
+    assert.throws(() => scene.findItem(-1), { code: 'not_found' });
+    assert.throws(() => scene.findItem('missing scene source'), { code: 'not_found' });
     item.position = { x: 25, y: 50 };
     item.crop = { left: 1, top: 2, right: 3, bottom: 4 };
     assert.deepEqual(item.position, { x: 25, y: 50 });
@@ -584,6 +589,37 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(recovered.width, 48);
     recovered.release();
     host.IPC.disconnect();
+    const { createRuntimeOwner } = require(path.join(directory, 'runtime-owner.js'));
+    const previousPath = process.env.PATH;
+    process.env.PATH = previousPath.split(';').filter(entry => entry.toLowerCase() !== runtime.toLowerCase()).join(';');
+    const parentPath = process.env.PATH;
+    const runtimeOwner = createRuntimeOwner({
+      addon: process.env.OBS_BRIDGE_ADDON,
+      backend: process.env.OBS_BRIDGE_BACKEND,
+      runtime,
+    }, filename => require(filename), error => callbackErrors.push(error));
+    try {
+      assert.equal(runtimeOwner.IPC.host('validated-runtime'), EIPCError.NORMAL_EXIT);
+      assert.equal(process.env.PATH, parentPath);
+      const api = runtimeOwner.facade;
+      assert.equal(api.NodeObs.OBS_API_initAPI('ja-JP', directory, 'nair-bridge-test'), api.EVideoCodes.Success);
+      assert.equal(api.EDeinterlaceMode.Disable, 0);
+      const created = api.createSources([{ type: 'color_source_v3', name: 'helper-source', settings: { width: 96, height: 48 } }]);
+      assert.equal(created.length, 1);
+      assert.deepEqual(api.getSourcesSize(['helper-source', 'absent']), [{
+        name: 'helper-source', width: 96, height: 48, outputFlags: created[0].outputFlags,
+      }]);
+      const helperScene = api.SceneFactory.create('helper-scene');
+      const helperItems = api.addItems(helperScene, [{ ...initial, name: 'helper-source' }]);
+      assert.equal(helperItems.length, 1);
+      assert.equal(helperItems[0].source.name, 'helper-source');
+      helperItems[0].remove();
+      helperScene.release();
+      created[0].release();
+    } finally {
+      runtimeOwner.IPC.disconnect();
+      process.env.PATH = previousPath;
+    }
     assert.deepEqual(callbackErrors, []);
   } finally {
     activeSession?.close();

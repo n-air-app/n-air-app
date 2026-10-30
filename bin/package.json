@@ -6,6 +6,8 @@
   "license": "GPL-3.0",
   "version": "0.0.1",
   "scripts": {
+    "package:bridge:verify": "node obs-bridge-package-cli.js verify",
+    "package:bridge:stage": "node obs-bridge-package-cli.js stage",
     "release": "node release/mini-release.js",
     "patch-note": "node release/generatePatchNote.js",
     "webfont": "node generate-webfont.js"

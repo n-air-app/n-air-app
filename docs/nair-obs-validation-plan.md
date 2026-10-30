@@ -20,6 +20,20 @@
 - `createCompatibilityFacade(session)` を追加し、Source／Scene／Transition／Video／Global／Audio／Settings／Display／Outputsを同じsessionへ集約した。NodeObsのclassメソッドはreceiverを保持して公開し、factory別名と音声・出力callbackの独立性を維持する。型検査と14 suites／510 tests、集約入口経由の実libobs source-facade試験が成功。これは未実装の起動procedural API・enum・multi-window hostを補うものではなく、既定OSN入口は引き続き変更しない。
 - JS sessionは `event_queue_overflow`／`event_delivery_failed` を受けると通信を閉じ、全handleと予約callbackを失効する。通常のoperationエラーは従来どおり継続可能。故障後に同backendを使い続けないことを単体試験で確認した。fresh backend生成と利用側の復旧表示は残件。
 
+### 製品入口・保存・録画の追加受入（2026-10-30）
+
+- bridge opt-inの隔離profileで製品Studioまで起動し、1280×720／30FPSの表示、色ソース作成・シーン追加、保存→同一process再読込→正常終了→fresh process復元を確認。シーン3件と色ソースの復元が成功し、対象操作のconsole errorは0件。既定OSNとユーザーの既存profileは変更しない。
+- `Scene.findItem` を原典どおりsource名／OBS scene item IDで検索する同期APIとして実装。実libobsの名前・ID・missing検索試験が成功。
+- mutationのraw変換がVideoContext内部の通信callbackを露出させる製品エラーを修正。参照encode→raw変換→decodeでローカルidentityを保ち、IPC送信時のみ参照descriptorへ変換する。子windowからのcallback送信拒否は維持する。
+- 製品StreamingService経由で録画開始・停止、Replay開始・保存・停止を確認。録画21.10秒／Replay10.77秒、両ファイル1280×720 H.264＋44.1kHz AAC、ffprobe検査とffmpeg全体デコードが成功。外部配信は実行していない。画素同等性、capture対象、配布版の動作受入とは区別する。
+- `pnpm run test:unit:app -- --runInBand app/obs app/store/index.test.ts app/services/core/stateful-service.test.ts` はtypecheckと26 suites／638 tests成功。関連obs／Vuex／サービスRPCのESLint、`git diff --check`、`pnpm run compile:ci` 成功。
+- CMakeToolsの再configure/build成功。登録済み `product-rpc-electron`（21.64秒）と `source-facade-libobs`（6.58秒）が成功。実Electronの主・子別process参照RPCを継続的な試験対象とした。
+- `pnpm run compile:production` とローカル展開配布版の作成が成功。既存依存を使い、通常の `package:local` が行うbin依存installとdist削除を避けるため、`pnpm exec electron-builder build -w --x64 --dir --publish never --config electron-builder\local.config.js --config.directories.output=.local\nair-obs\product-package-fixed-evidence --config.electronDist=node_modules\electron\dist` を使用した。installer / UAC / upload は実行していない。
+- 実asar製品で環境変数のbridge指定なしにmetadataから同梱addonを選択し、保存済み3シーン・色ソース・30FPSを確認。backendをruntime外へ配置すると固定libobsが同階層のmux helperを見つけられず録画開始に失敗したため、`runtime\obs_backend.exe` へ配置を修正した。配置と改変拒否の関連19 tests／ESLintが成功。
+- 修正版展開配布版のUIで録画開始・停止とReplay開始・保存・停止が成功。録画19.30秒／Replay13.53秒、両ファイル1280×720 H.264＋44.1kHz AAC、ffprobe検査とffmpeg全体デコードが成功。両出力offline後に正常終了（exit 0）。ローカル構成の自動更新用 `app-update.yml` 欠落警告は既存の別件として記録する。
+- 配布版検証後の全21 CTestが成功（実Electron RPC、Outputs、SDK setup、mux停止試験を含む）。`pnpm run typecheck:bin` と配布処理／派生構成の対象ESLint、`git diff --check` も成功。
+- installer・署名・公開許諾・空SDKからの全構築は未完了。公開ゲート `releaseReady=false` は維持する。
+
 ### Source変更callbackの互換契約
 
 - OSN 0.25.56の `RegisterSourceCallback` は `true`、`RemoveSourceCallback` は `undefined` を返す。callbackは `{name,width,height,flags}[]` のbatchで、映像INPUTの寸法・output flagsを50ms間隔で比較する。Settings変更による寸法変化は通知するが、rename・mute・enabled・source flagsだけでは個別イベントを送らない。寸法変化時のnameは最新名となる。Filter／Scene／Transition／音声専用INPUTは対象外。
@@ -32,6 +46,13 @@
 - `OBS_service_resetVideoContext`／`OBS_service_resetAudioContext` を追加。`source-facade-libobs` で外部INIの640×360／25FPS／48kHz Monoの実反映と無効解像度のdefault fallback、故障した所有者からfresh processへの再生成を確認（成功）。`outputs-libobs` で録画中の両context reset拒否も確認（成功、80.17秒）。LowLatencyAudioBufferingの20ms実値、複数canvasでの原典同等性は未検証。
 - 固定source検証・mux patch適用・別runtime生成をCMakeの明示opt-inへ接続。`mux-sdk-setup` はclean apply、冪等性、未知変更／baseline上書き拒否、DLL/helper/provenance検証が成功（11.72秒）。baselineは変更しない。空SDKからの全構築、配布物への組込みは未完了。
 - 統合後の `pnpm run test:unit:app -- --runInBand app/obs/source-callbacks.test.ts app/obs/performance-facade.test.ts app/obs/compatibility-host.test.ts app/obs/lifecycle-facade.test.ts app/obs/bridge-session.test.ts app/obs/output-facade.test.ts` はtypecheckと6 suites／101 tests成功。
+
+### 製品接続準備の追加受入
+
+- `compatibilityValues` の公開25 enumと `addItems`／`createSources`／`getSourcesSize` を集約facadeへ接続した。factoryは同じsessionを利用し、旧OSNとの混在はしない。`pnpm run test:unit:app -- --runInBand app/obs` はtypecheckと21 suites／608 tests成功。対象TS／CJSのESLint成功。
+- `createRuntimeOwner` は絶対path・必須資源・固定SDK provenance・DLL/helper hashを起動前とfresh spawn前に検証する。同期spawnの間だけ子processへruntimeのPATHを継承させ、成功・失敗いずれでも親PATHを復元する。`source-facade-libobs` で親PATHからruntimeを除いた状態の実起動、補助APIでsource／scene作成・削除、正常終了を確認（成功、6.77秒）。最初の試行は既存initで10秒timeout、再試行で補助API fixtureのtransform不足を検出して完全なtransformに修正した。
+- 明示選択 `NAIR_OBS_BACKEND=bridge` 用 `loadProductObs` を追加。既定／`osn` は旧入口を維持し、未知選択・path不足はfallbackせず失敗する。主windowはlazy facade、子windowはRPCのみでownerを生成しない。`pnpm run test:unit:app -- --runInBand app/obs/product-loader.test.ts` はtypecheckと6 tests成功、対象ESLint成功。製品入口と `SetWorkingDirectory` へopt-in選択を接続した。所有者／選択／集約facadeのfocused回帰はtypecheckと3 suites／18 tests成功。子window状態同期と配布資産の統合・製品起動受入は未完了。
+- CMakeToolsの追加回帰 `source-facade-libobs`／`transport-electron`／`source-events-libobs`／`performance-libobs` はすべて成功。その後の全20CTestも成功（実録画／Replay／mux終了待ちを含む）。製品UI・子window参照RPC・packaged受入は別途未完了。
 
 ### 起動・終了と設定既定値の追加受入
 
