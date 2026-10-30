@@ -35,6 +35,96 @@ pipe patch と別 artifact として `licenses\build-inputs` に保存し、双�
 addon / backend を含む全コピー対象の SHA256 を manifest に記録し、コピー直前・コピー後・製品 main 起動時に検証します。
 ファイルの追加・欠落・改変、未知 backend、symlink を拒否します。失敗時 OSN へ fallback しません。
 
+## 分離した plugins / helper ソース構築（部分 SDK、配布対象外）
+
+`OBS_ENABLE_FULL_SDK` は既定 `OFF` です。既存 mux SDK / runtime / baseline へ書き込まず、
+固定原典をオフライン clone した専用 source と専用 build を使います。
+`Full` は現固定入力で構築できません。`Available` の成功は全 SDK / browser 再構築の成功ではありません。
+現 wrapper は `Available` だけを実装し、Full は粗い欠落マーカーが揃っても、全 graph / x86 の
+検証完了まで fail-closed に拒否します。自動 download / update / dependency copy は行いません。
+
+準備例（Node PATH は `C:\nvm\v24.22.1` を先頭にし、Windows PowerShell 5.1 で実行）:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\prepare-full-sdk.ps1 `
+  -SourceDir .local\nair-obs\mux-sdk-source -DepsDir C:\work\n-air-obs\build\video-deps `
+  -OutputSource .local\nair-obs\full-sdk-source -ReportPath .local\nair-obs\full-sdk-evidence\available-inputs.json `
+  -Scope Available
+```
+
+既存出力 / report は上書きしません。再実行には新しい分離 directory が必要です。
+`-Scope Audit` は入力監査だけ、`-Scope Full` は不足一覧を report に保存して失敗します。
+CMakeTools の専用 configure preset は `binaryDir=native\obs-bridge\build-full-sdk` とし、
+次の cache variables を設定します（既存 default preset は変更しません）:
+
+- `OBS_ENABLE_FULL_SDK=ON` / `OBS_ENABLE_MUX_SDK=OFF` / `OBS_FULL_SDK_SCOPE=Available`
+- `OBS_FULL_SDK_SOURCE_DIR` / `OBS_FULL_SDK_INPUT_REPORT`: 上記準備済み source / report の絶対パス
+- `OBS_MUX_DEPS_DIR=C:\work\n-air-obs\build\video-deps`
+- `OBS_FULL_WINDOWS_SDK_VERSION=10.0.26100.0`: 実在する installed Windows SDK の明示指定
+
+CMakeTools で `obs_full_sdk` target を構築します。各 build の前に `obs_full_sdk_verify` が
+固定 HEAD / tag、wrapper / patch / buildspec、source / 展開済み deps 全ファイルの SHA256 と
+inventory を照合します。`OBS_BUILD_NUMBER=1` を固定しますが、異なる toolchain の
+bit-for-bit binary 再現性は主張しません。成功後の証跡は次で新規 directory に記録します:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\record-full-sdk.ps1 `
+  -InputReport .local\nair-obs\full-sdk-evidence\available-inputs.json `
+  -BuildDir native\obs-bridge\build-full-sdk\full-sdk -OutputDir .local\nair-obs\available-sdk-final-artifacts
+```
+
+recorder は入力再照合、必須 core / graphics / plugins / x64 helpers、build cache の source / scope を
+検証し、DLL / EXE / LIB のコピー前後 hash、入力 report、許可した build 設定を保存します。
+`provenance.json` は `status=built-partial-sdk` / `complete=false` です。
+展開済み deps tree の hash は検証しますが、元 archive の同一性は別途未検証
+（`dependencyArchiveVerified=false`）。SHA256 は署名・出所証明の代わりではありません。
+これは **配布可能 runtime ではなく部分構築の証跡** です。resources / 外部依存 DLL / license の
+配布完備性、browser、x86、desktop UI、scripting は未受入であり、既存 package 接続に使いません。
+
+### 現固定入力の不足と実績
+
+Windows 対象の未初期化 gitlink は11件です。commit は準備 report に固定値で保存します:
+
+| source | 固定 commit |
+| --- | --- |
+| mediasoup-connector | `55a3aaeaeed4e8bc7849de0022ed304a4774ae0d` |
+| motion-effect | `5e83933a2454ed74b601c03575f5edc2e9938f10` |
+| obs-browser | `1e56b6b49ca0ea3fb6c539d03e925a063207cd58` |
+| obs-ndi | `cb4d3776f81f58a99fc327f56261e2813b2ee902` |
+| obs-openvr | `830a9f003db04eeb8d8459613ee748f15320691a` |
+| obs-outputs/ftl-sdk | `d0c8469f66806b5ea738d607f7d2b000af8b1129` |
+| obs-websocket | `56865bb928f92dc7c85dee9772b06e03f5e38bec` |
+| sl-vst | `87e337a70a7ee3e3fdc6f21fb740004a5f306577` |
+| slobs-virtual-cam | `705be3ee724f1a34f03d1c8527a5c7320603a569` |
+| win-dshow/libdshowcapture | `792892659bdc55eaca85aad1c87ef484d737e7af` |
+| win-spout | `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22` |
+
+固定 deps には Qt6Config.cmake / cef_version.h / libcef.lib / libvlc.lib / libfdk-aac.lib がありません。
+buildspec の Windows-x64 archive pins は prebuilt `2024-09-10v4`:
+`2c09490bffb8f896cf4ce8db4e50779455705d7566b3662c76a37d20866d2397`、
+qt6 同 version: `b91f0d0ea2ebbbd006a5a1a0bf82a0ffaec24282cfe75a095c3a4ba4b47f7714`、
+CEF `5060` revision `3`: `7480e9ed5688e09919db67237d130eef9a4c24df32ba2a7b8a5587de45ff8e69`。
+その他 buildspec pins も report に保存します。未取得 submodule の NDI / OpenVR / mediasoup 等の
+推移的依存は未確定で、この一覧を完全な不足依存一覧とは扱いません。
+`obs-qsv11` は実 compile で MSVC ATL `atlbase.h` 不足により失敗したため除外しました。
+DeckLink は IDL generation 未検証、x86 capture helper は専用 inputs / toolchain 未検証です。
+
+CMakeTools `obs_full_sdk` の実 source build 成功範囲:
+
+- libobs / w32-pthreads、D3D11 / OpenGL / WinRT graphics
+- 13 plugins: coreaudio-encoder, image-source, obs-ffmpeg, obs-filters, obs-outputs, obs-text,
+  obs-transitions, obs-webrtc, obs-x264, rtmp-services, text-freetype2, win-capture, win-wasapi
+- x64 graphics-hook / get-graphics-offsets / inject-helper、ffmpeg mux / encoder test helpers
+- 最終証跡は `.local\nair-obs\available-sdk-final-artifacts` の72 DLL / EXE / LIB。
+  rundir のコピーを含むため72独立 target ではありません。helper の capture 実行はしていません。
+
+CMakeTools `full-sdk-setup` CTest は6件成功（2.30秒）。追加した実入力 negative fixture を含む
+`node --test native\obs-bridge\tests\full-sdk-setup.test.cjs` は7件成功
+（`OBS_FULL_SDK_TEST_REPORT` と `OBS_MUX_SOURCE_DIR` を明示）。wrapper / source / deps hash 改変、
+missing outputs、既存準備 report の上書き拒否、Full 拒否を確認しました。
+最終 default `obs_mux_sdk` 再構築 / deploy は成功し、preset / settings は原 byte に復元しました。
+本部分 SDK 作業から baseline / default runtime を置換していません。
+
 ## asar 外の配置と main 接続
 
 `resources\obs-bridge` に addon、`runtime` 全体、`licenses`、`package-manifest.json` を配置します。

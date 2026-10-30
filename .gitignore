@@ -2,6 +2,7 @@
 .idea
 node_modules/
 build/
+/native/obs-bridge/build-full-sdk/
 npm-debug.log
 lib/
 rtmp-services/
