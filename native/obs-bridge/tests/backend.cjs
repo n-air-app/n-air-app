@@ -30,6 +30,13 @@ if (mode === 'stall') {
       else if (mode === 'events') {
         for (let i = 0; i < 10; i++) send(0, String(i));
         send(sequence, body);
+      } else if (mode === 'meter-snapshots') {
+        const event = (session, index) => JSON.stringify({ version: 1, session, event: 'volmeter', value: [index] });
+        for (let i = 0; i < 200; i++) send(0, event('a', i));
+        send(0, JSON.stringify({ version: 1, session: 'a', event: 'output', value: 'started' }));
+        send(0, event('b', 1));
+        send(0, event('a', 200));
+        send(sequence, body);
       } else if (mode === 'overflow') {
         for (let i = 0; i < 200; i++) send(0, String(i));
       } else if (mode === 'idle-overflow') {

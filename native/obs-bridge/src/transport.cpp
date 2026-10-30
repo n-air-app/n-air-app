@@ -1,9 +1,12 @@
 #include <node_api.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
 #include <windows.h>
 #include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -18,6 +21,7 @@ constexpr size_t MaxEvents = 128;
 struct Event {
   bool disconnected;
   std::string body;
+  std::string meterSession;
 };
 struct Events {
   std::mutex mutex;
@@ -84,12 +88,34 @@ struct Connection {
   std::shared_ptr<Events> events;
 
   bool Enqueue(Event event) {
+    if (!event.disconnected) {
+      const auto json = nlohmann::json::parse(event.body, nullptr, false);
+      if (json.is_object() && json.contains("version") && json["version"] == 1 &&
+          json.contains("event") && json["event"] == "volmeter" &&
+          json.contains("session") && json["session"].is_string() &&
+          json.contains("value") && json["value"].is_array())
+        event.meterSession = json["session"].get<std::string>();
+    }
     std::lock_guard<std::mutex> lock(events->mutex);
     if (events->suppressed) return true;
+    // Meters are snapshots; retain the newest at its arrival position, not stale history.
+    if (!event.meterSession.empty()) {
+      const auto previous = std::find_if(events->queue.begin(), events->queue.end(), [&](const Event& queued) {
+        return queued.meterSession == event.meterSession;
+      });
+      if (previous != events->queue.end()) {
+        events->bytes -= previous->body.size();
+        events->queue.erase(previous);
+      }
+    }
     if (event.disconnected) {
       events->queue.clear();
       events->bytes = 0;
-    } else if (events->queue.size() >= MaxEvents || events->bytes + event.body.size() > MaxPayload) return false;
+    } else if (events->queue.size() >= MaxEvents || events->bytes + event.body.size() > MaxPayload) {
+      std::fprintf(stderr, "[OBS bridge] Event delivery overflow: %zu events, %zu bytes\n",
+        events->queue.size(), events->bytes);
+      return false;
+    }
     events->bytes += event.body.size();
     events->queue.push_back(std::move(event));
     if (!events->scheduled) {
@@ -233,7 +259,18 @@ struct Connection {
           !CreatePipe(&output, &childOutput, &security, 0) ||
           !SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0) ||
           !SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0)) throw std::runtime_error("Cannot create backend pipes");
-      childError = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr);
+      const DWORD logSize = GetEnvironmentVariableW(L"NAIR_OBS_BRIDGE_STDERR_PATH", nullptr, 0);
+      std::wstring logPath;
+      if (logSize) {
+        logPath.resize(logSize);
+        const DWORD length = GetEnvironmentVariableW(L"NAIR_OBS_BRIDGE_STDERR_PATH", logPath.data(), logSize);
+        if (!length || length >= logSize) throw std::runtime_error("Cannot read backend stderr path");
+        logPath.resize(length);
+        if (logPath.size() < 3 || logPath[1] != L':' || logPath[2] != L'\\')
+          throw std::runtime_error("Backend stderr path must be an absolute drive path");
+      }
+      childError = CreateFileW(logPath.empty() ? L"NUL" : logPath.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &security, logPath.empty() ? OPEN_EXISTING : CREATE_NEW, 0, nullptr);
       if (childError == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open backend stderr");
       job = CreateJobObjectW(nullptr, nullptr);
       JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};

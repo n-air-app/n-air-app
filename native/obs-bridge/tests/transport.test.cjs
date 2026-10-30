@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Worker } = require('node:worker_threads');
 const addon = require(process.env.OBS_BRIDGE_ADDON);
@@ -25,6 +27,30 @@ test('synchronous roundtrip preserves Unicode, NUL, empty and large payloads', (
     }
     for (let i = 0; i < 100; i++) assert.equal(connection.request(String(i), 3000), String(i));
   } finally { connection.close(); }
+});
+
+test('opt-in stderr capture requires an absolute, new file and never overwrites one', () => {
+  const previous = process.env.NAIR_OBS_BRIDGE_STDERR_PATH;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'obs-bridge-stderr-'));
+  const filename = path.join(directory, '診断.log');
+  let connection;
+  try {
+    process.env.NAIR_OBS_BRIDGE_STDERR_PATH = 'relative.log';
+    assert.throws(() => create(), /absolute drive path/);
+    fs.writeFileSync(filename, 'preserved');
+    process.env.NAIR_OBS_BRIDGE_STDERR_PATH = filename;
+    assert.throws(() => create(), /Cannot open backend stderr/);
+    assert.equal(fs.readFileSync(filename, 'utf8'), 'preserved');
+    fs.unlinkSync(filename);
+    connection = create();
+    assert.equal(connection.request('ready', 3000), 'ready');
+    assert.ok(fs.existsSync(filename));
+  } finally {
+    connection?.close();
+    if (previous === undefined) delete process.env.NAIR_OBS_BRIDGE_STDERR_PATH;
+    else process.env.NAIR_OBS_BRIDGE_STDERR_PATH = previous;
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  }
 });
 
 test('connections have independent processes and lifetimes', () => {
@@ -74,6 +100,20 @@ for (const mode of ['die', 'silent', 'wrong', 'oversized', 'stall', 'overflow'])
     } finally { connection.close(); }
   });
 }
+
+test('meter snapshots coalesce without dropping ordered events or mixing sessions', async () => {
+  const events = [];
+  const connection = create('meter-snapshots', body => events.push(JSON.parse(body)));
+  try {
+    assert.equal(connection.request('ready', 3000), 'ready');
+    await waitFor(() => events.length === 3);
+    assert.deepEqual(events, [
+      { version: 1, session: 'a', event: 'output', value: 'started' },
+      { version: 1, session: 'b', event: 'volmeter', value: [1] },
+      { version: 1, session: 'a', event: 'volmeter', value: [200] },
+    ]);
+  } finally { connection.close(); }
+});
 
 test('event queue overflow while idle disconnects without another request', async () => {
   const events = [];

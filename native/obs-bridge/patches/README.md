@@ -23,6 +23,14 @@ active flag が立っている場合の `obs_source_remove_active_child` と loc
 元のローカル `video-sdk-source` にも同じ条件があり、既存の同様修正は見つからなかった。
 固定原典/修正版 hash、mux-only checkout からの移行、配布 provenance は MUX-SDK.md の手順に従う。
 
+## Slideshow private transition の所有参照修正
+
+`obs-30.2.4sl41-slideshow-transition-ownership.patch` は old `slideshow` の destroy における
+private transition の所有参照を無条件 release する。private source は public source/scene 列挙に
+含まれないため、presence 判定で release を省略すると transition と保持画像が shutdown まで残る。
+mk2 と設定変更時の既存 release と同じ所有規則に揃え、描画・transition 動作は変更しない。
+`image-source.dll` の限定再構築・停止後 deploy と build receipt の手順は MUX-SDK.md を参照。
+
 ## 適用・ビルド
 
 恒久的な明示 opt-in setup は [MUX-SDK.md](MUX-SDK.md) を使用する。
@@ -39,7 +47,8 @@ git apply C:\work\n-air-app\native\obs-bridge\patches\obs-30.2.4sl41-windows-mux
 
 ビルドは固定タグ OBS source project を CMake Tools で構成し、`ListBuildTargets_CMakeTools` で列挙した `libobs` target を `Build_CMakeTools` でビルドする。terminal の cmake build は使わない。SDK ABI/設定と同一の x64 Release を使う。
 
-従来モードの必要な変更 binary は **`obs.dll` (libobs target)** のみ。
+mux/transition patch の変更 binary は **`obs.dll` (libobs target)**、slideshow patch は
+**`image-source.dll` (image-source target)**。通常 opt-in 経路は両方を再構築・配置する。
 追加の `OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` は既存 pthread binary 依存を除くため
 固定 source の `w32-pthreads` も構築し、独立 `mux-core-sdk` / `mux-core-runtime` を使う。
 全 plugins/browser の再構築ではない。詳細は MUX-SDK.md を参照。`obs-ffmpeg.dll`、`obs-ffmpeg-mux.exe`、他の plugin、native bridge exe の再ビルドはこの patch のためには不要。opt-in install step は baseline を変更せず別 runtime へコピーし、構築した DLL だけを配置する。稼働中の生成 runtime は再構築しない。OBS source 全体の install/copy で他の固定 DLL を更新しない。

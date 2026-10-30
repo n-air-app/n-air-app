@@ -36,7 +36,7 @@ foreach ($file in ($untracked -split "`n")) {
 }
 $dirty = Invoke-Git @('status', '--porcelain', '--untracked-files=all')
 foreach ($line in ($dirty -split "`n")) {
-  if ($line -and $line -notin @(' M CMakeLists.txt', ' M libobs/util/pipe-windows.c', ' M libobs/obs-source-transition.c')) {
+  if ($line -and $line -notin @(' M CMakeLists.txt', ' M libobs/util/pipe-windows.c', ' M libobs/obs-source-transition.c', ' M plugins/image-source/obs-slideshow.c')) {
     throw "Unexpected SDK source change (old experimental patches are forbidden): $line"
   }
 }
@@ -51,12 +51,17 @@ $transitionHash = Get-TextHash ([IO.File]::ReadAllText($transition))
 if ($transitionHash -notin @($inputs.upstreamTransitionSha256, $inputs.patchedTransitionSha256)) {
   throw 'obs-source-transition.c does not match the pinned upstream or ownership patch'
 }
+$slideshow = Join-Path $SourceDir 'plugins\image-source\obs-slideshow.c'
+$slideshowHash = Get-TextHash ([IO.File]::ReadAllText($slideshow))
+if ($slideshowHash -notin @($inputs.upstreamSlideshowSha256, $inputs.patchedSlideshowSha256)) {
+  throw 'obs-slideshow.c does not match the pinned upstream or ownership patch'
+}
 $expectedWrapper = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'libobs-only.cmake'))
 $actualWrapper = [IO.File]::ReadAllText($wrapper)
 if ($actualWrapper.Replace("`r`n", "`n") -ne $expectedWrapper.Replace("`r`n", "`n")) {
   $upstreamWrapper = Invoke-Git @('show', 'HEAD:CMakeLists.txt')
   if ($actualWrapper.Replace("`r`n", "`n").TrimEnd("`n") -ne $upstreamWrapper.TrimEnd("`n") -and
-      (Get-TextHash $actualWrapper) -ne $inputs.previousWrapperSha256) {
+      (Get-TextHash $actualWrapper) -notin @($inputs.previousWrapperSha256, $inputs.previousCoreWrapperSha256)) {
     throw 'CMakeLists.txt is neither the pinned upstream nor an approved mux-only wrapper'
   }
 }
@@ -94,7 +99,8 @@ if ($runtimeHash -eq $inputs.referencePatchedObsSha256) {
 }
 $patches = @(
   @{ Path = (Join-Path $PSScriptRoot 'obs-30.2.4sl41-windows-mux-drain.patch'); Apply = ($pipeHash -eq $inputs.upstreamPipeSha256) },
-  @{ Path = (Join-Path $PSScriptRoot 'obs-30.2.4sl41-transition-clear-ownership.patch'); Apply = ($transitionHash -eq $inputs.upstreamTransitionSha256) }
+  @{ Path = (Join-Path $PSScriptRoot 'obs-30.2.4sl41-transition-clear-ownership.patch'); Apply = ($transitionHash -eq $inputs.upstreamTransitionSha256) },
+  @{ Path = (Join-Path $PSScriptRoot 'obs-30.2.4sl41-slideshow-transition-ownership.patch'); Apply = ($slideshowHash -eq $inputs.upstreamSlideshowSha256) }
 )
 # Validate every patch before changing any source, including migration from mux-only inputs.
 foreach ($patch in $patches) {
@@ -114,6 +120,9 @@ if (-not $CheckOnly) {
   }
   if ((Get-TextHash ([IO.File]::ReadAllText($transition))) -ne $inputs.patchedTransitionSha256) {
     throw 'Applied transition ownership patch hash mismatch'
+  }
+  if ((Get-TextHash ([IO.File]::ReadAllText($slideshow))) -ne $inputs.patchedSlideshowSha256) {
+    throw 'Applied slideshow ownership patch hash mismatch'
   }
 }
 Write-Output "Fixed mux SDK inputs verified: $($inputs.tag) / $($inputs.commit); runtime=$runtimeHash; checkOnly=$CheckOnly"

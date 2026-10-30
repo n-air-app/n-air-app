@@ -303,6 +303,19 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
     request('source.release', [sourceScene.id]);
     assert.throws(() => request('item.get', [sourceSceneItem.id, 'source']), { code: 'invalid_reference' });
     assert.deepEqual(request('scene.list'), []);
+    const shutdownScene = request('scene.create', ['shutdown-scene']);
+    const shutdownText = request('source.create', ['text_gdiplus', 'shutdown-text', {
+      text: '終了時のテキスト参照', font: { face: 'Arial', size: 36, flags: 0 },
+    }]);
+    request('scene.add', [shutdownScene.id, shutdownText.id]);
+    request('global.setOutputSource', [0, shutdownScene.id]);
+    request('global.setOutputSource', [63, shutdownText.id]);
+    const textDeadline = Date.now() + 5000;
+    while (request('source.get', [shutdownText.id, 'width']) === 0) {
+      assert.ok(Date.now() < textDeadline, 'Text source did not render before shutdown');
+      await delay(20);
+    }
+    request('source.properties', [shutdownText.id]);
     request('backend.destroy');
     assert.throws(() => request('source.get', [source.id, 'name']), { code: 'not_initialized' });
     assert.throws(() => request('backend.init', ['ja-JP', directory, runtime]), { code: 'restart_required' });

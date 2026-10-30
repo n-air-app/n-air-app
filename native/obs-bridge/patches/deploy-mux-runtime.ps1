@@ -4,7 +4,8 @@ param(
   [Parameter(Mandatory = $true)][string]$BuiltObs,
   [Parameter(Mandatory = $true)][string]$OutputDir,
   [switch]$BuildCoreFromSource,
-  [string]$BuiltPthreads
+  [string]$BuiltPthreads,
+  [string]$BuiltImageSource
 )
 $ErrorActionPreference = 'Stop'
 $inputs = Get-Content (Join-Path $PSScriptRoot 'mux-sdk-inputs.json') -Raw | ConvertFrom-Json
@@ -57,4 +58,7 @@ if ((Get-FileHash -LiteralPath (Join-Path $output 'obs.dll') -Algorithm SHA256).
   wrapperSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'libobs-only.cmake')).Hash.ToLowerInvariant()
   muxHelperSha256 = (Get-FileHash -LiteralPath (Join-Path $output 'obs-ffmpeg-mux.exe')).Hash.ToLowerInvariant()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'mux-sdk-provenance.json') -Encoding UTF8
+if ($BuiltImageSource) {
+  & (Join-Path $PSScriptRoot 'deploy-mux-image-source.ps1') -BuiltImageSource $BuiltImageSource -OutputDir $output
+}
 Write-Output "Mux runtime deployed without modifying the baseline: $output; obs.dll=$builtHash"

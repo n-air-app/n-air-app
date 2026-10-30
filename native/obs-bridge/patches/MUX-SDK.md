@@ -1,7 +1,7 @@
 # 固定 Windows mux SDK の明示 opt-in 構築
 
 通常ビルド・配布 SDK・OSN runtime は変更しない。`OBS_ENABLE_MUX_SDK` の既定値は `OFF`。
-`ON` の bridge 構築だけが、固定 source の検証・mux patch 適用・libobs ビルド・**別 directory** への runtime 生成を行う。
+`ON` の bridge 構築だけが、固定 source の検証・patch 適用・libobs/image-source ビルド・**別 directory** への runtime 生成を行う。
 手動の `obs.dll` 交換は不要。旧 `video-sdk-source` の実験 patch は使用しない。
 
 ## 固定入力
@@ -30,10 +30,12 @@ git -C .local\nair-obs\mux-sdk-source checkout --detach a14a0c90dd99ddc25d307936
 
 既存 directory は上書き/clean/reset しない。`prepare-mux-sdk.ps1` は HEAD/tag、変更一覧
 （ignored/untracked も対象）、pipe 内容、wrapper 内容、必要入力・baseline hash を確認する。
-許容変更は mux pipe patch、transition clear ownership patch と `libobs-only.cmake` の root wrapper のみ。
+許容変更は mux pipe patch、transition clear ownership patch、slideshow private transition ownership patch と
+`libobs-only.cmake` の root wrapper のみ。slideshow destroy は private transition の所有参照を
+public source/scene presence 判定によらず release し、保持画像も通常の所有連鎖で破棄する。
 `obs_transition_clear` は保持する child の型・登録有無によらず非 null の所有参照を release し、
 active child の解除だけを active flag で制御する。nested transition の参照漏れを防ぐ。
-両 source の原典/修正版 hash を固定し、全 patch の正逆適用検査を済ませてから書き込む。
+3 source の原典/修正版 hash を固定し、全 patch の正逆適用検査を済ませてから書き込む。
 従来 mux-only checkout もこの検査後に ownership patch を追加でき、`-CheckOnly` は変更しない。
 wrapper 更新時は固定入力に記録した前版 SHA256 の完全一致も受け入れて現版へ更新する。
 前版の部分編集や未知 wrapper は拒否する。
@@ -76,15 +78,43 @@ ignored `CMakeUserPresets.json` の選択 preset に次の `cacheVariables` を�
 configure 済み build に後から固定 patch が増えた場合も、compile 前に適用する。
 
 1. CMake Tools で configure。`ListBuildTargets_CMakeTools` で対象列挙。
-2. `Build_CMakeTools({buildTargets:["obs_mux_sdk"]})` で libobs + runtime のみ構築。
+2. `Build_CMakeTools({buildTargets:["obs_mux_sdk"]})` で libobs/image-source + runtime を構築。
    bridge 全体は `obs_backend` 構築にも依存関係があり、自動実行される。
 3. `Build_CMakeTools({buildTargets:["obs_backend","obs_bridge","mux-pipe-baseline","mux-pipe-patched"]})`。
 4. `ListTests_CMakeTools` 後、`RunCtest_CMakeTools` で `mux-sdk-setup` と4件の `mux-pipe-*`、
    次に `outputs-libobs` 等を実行。
 
 terminal の cmake build/CTest は使わない。bridge は既存の header/obs import library と ABI を維持する。
-従来モード（既定）は libobs のみ再構築し、install step は baseline 全体を生成先へコピーして
-`obs.dll` だけを置換する。baseline と他 plugin/helper のビルド/置換は行わない。
+従来モード（既定）は libobs/image-source を再構築し、install step は baseline 全体を生成先へコピーして
+`obs.dll` と `image-source.dll` を置換する。baseline と他 plugin/helper のビルド/置換は行わない。
+
+### Slideshow plugin の限定構築・deploy
+
+`ListBuildTargets_CMakeTools` 後に `Build_CMakeTools({buildTargets:["obs_mux_image_source_build"]})`
+で準備済み固定 source の `image-source` のみを構築する。この target は runtime を変更しない。
+ビルド直後、`record-mux-image-source.ps1` が commit、適用済み patch、source/wrapper hash を確認し、
+DLL 隣の `.provenance.json` に binary/patch/source/wrapper hash を記録する。
+他の plugin、browser、helper は再構築しない。
+
+生成 runtime を使うアプリ/backend を正常終了してから
+`Build_CMakeTools({buildTargets:["obs_mux_image_source_deploy"]})` で構成中の生成 runtime へ配置する。
+別生成 runtime への限定配置は次の script を使う（baseline へは配置しない）。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\deploy-mux-image-source.ps1 -BuiltImageSource $builtPlugin -OutputDir $generatedRuntime
+```
+
+deploy は mux runtime と build receipt の hash を検証し、既存 plugin が固定 baseline または記録済み
+修正版である場合だけ許容する。使用中 DLL は exclusive open で拒否する。
+`imageSourceSha256`、`baselineImageSourceSha256`、`slideshowPatchSha256`、`slideshowSourceSha256`、
+`imageSourceWrapperSha256` を runtime provenance に追加し、core の既存 `wrapperSha256` は維持する。
+通常 core deploy は baseline 全体を再コピーするため、`obs_mux_sdk` は install 前に plugin build/receipt、
+install 後に plugin deploy を自動実行する。手動 core deploy 時はその後に plugin deploy が必要。
+`deploy-mux-runtime.ps1 -BuiltImageSource $builtPlugin` でも同じ検証・限定配置を最後に実行できる。
+
+受入は old `slideshow` に合成赤/緑画像を設定し、短い録画の H264/320x180/audio・全 decode と
+両画像/中間 fade 画素を確認する。destroy 後の `Double destroy` / remaining sources warning が
+ないことも確認する。mk2 の所有規則・公開 API は変更しない。
 
 ### libobs + w32-pthreads の source 構築（追加 opt-in）
 
@@ -95,7 +125,7 @@ terminal の cmake build/CTest は使わない。bridge は既存の header/obs 
 生成先は `OBS_MUX_CORE_RUNTIME_DIR` で指定できる。既存 `mux-sdk` / `mux-runtime` を上書きしない。
 準備単体の同モード指定は `-BuildCoreFromSource`。既存 pthread import library/DLL は不要。
 bridge 用の固定 OBS headers/obs.lib と FFmpeg/Jansson/zlib などの既存 deps は引き続き必要。
-plugins、browser、graphics DLL、mux helper は baseline の既存品を保持し、全 SDK のsource再構築を意味しない。
+image-source 以外の plugins、browser、graphics DLL、mux helper は baseline の既存品を保持し、全 SDK のsource再構築を意味しない。
 実行中の **生成 runtime** を使う bridge/helper も停止してから再構築すること。
 コピー失敗時は build 失敗となる。生成先は検証専用 directory を使い、配布先やprofileと共用しない。
 

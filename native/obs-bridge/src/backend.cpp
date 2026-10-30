@@ -951,6 +951,9 @@ class Backend {
     events.reset();
     for (const auto& entry : faders) obs_fader_destroy(entry.second);
     faders.clear();
+    // Output views retain sources until after module unload in this SDK's obs_shutdown.
+    for (uint32_t channel = 0; channel < MAX_CHANNELS; ++channel)
+      obs_set_output_source(channel, nullptr);
     for (const auto& entry : items) obs_sceneitem_release(entry.second);
     items.clear();
     itemIds.clear();
@@ -1579,12 +1582,40 @@ public:
   }
 };
 }
+namespace {
+class RealtimeWorkQueue {
+  using Lifecycle = HRESULT (WINAPI*)();
+  HMODULE module = nullptr;
+  Lifecycle shutdown = nullptr;
+public:
+  RealtimeWorkQueue() {
+    module = LoadLibraryExW(L"RTWorkQ.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) throw std::runtime_error("Cannot load Windows realtime work queue");
+    const auto startup = reinterpret_cast<Lifecycle>(GetProcAddress(module, "RtwqStartup"));
+    shutdown = reinterpret_cast<Lifecycle>(GetProcAddress(module, "RtwqShutdown"));
+    if (!startup || !shutdown || FAILED(startup())) {
+      FreeLibrary(module);
+      module = nullptr;
+      throw std::runtime_error("Cannot initialize Windows realtime work queue");
+    }
+  }
+  ~RealtimeWorkQueue() {
+    if (FAILED(shutdown()))
+      std::fprintf(stderr, "Cannot shut down Windows realtime work queue\n");
+    FreeLibrary(module);
+  }
+  RealtimeWorkQueue(const RealtimeWorkQueue&) = delete;
+  RealtimeWorkQueue& operator=(const RealtimeWorkQueue&) = delete;
+};
+}
 int main() {
   base_set_log_handler([](int, const char* format, va_list args, void*) {
     std::vfprintf(stderr, format, args);
     std::fputc('\n', stderr);
   }, nullptr);
   try {
+    // WASAPI callbacks require the host lifecycle used by OBS's Windows executable.
+    RealtimeWorkQueue workQueue;
     Backend backend;
     const auto input = GetStdHandle(STD_INPUT_HANDLE);
     for (;;) {

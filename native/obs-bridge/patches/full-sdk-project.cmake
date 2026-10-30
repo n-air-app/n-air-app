@@ -1,3 +1,34 @@
+if(OBS_ENABLE_MUX_SDK)
+  ExternalProject_Add_Step(obs_mux_sdk image_source_build
+    COMMAND "${CMAKE_COMMAND}" --build "${mux_binary_dir}" --target image-source
+    COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+      -File "${CMAKE_CURRENT_LIST_DIR}/record-mux-image-source.ps1"
+      -SourceDir "${OBS_MUX_SOURCE_DIR}"
+      -BuiltImageSource "${mux_binary_dir}/plugins/image-source/image-source.dll"
+    DEPENDEES build DEPENDERS install ALWAYS 1)
+  ExternalProject_Add_Step(obs_mux_sdk image_source_deploy
+    COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+      -File "${CMAKE_CURRENT_LIST_DIR}/deploy-mux-image-source.ps1"
+      -BuiltImageSource "${mux_binary_dir}/plugins/image-source/image-source.dll"
+      -OutputDir "${OBS_RUNTIME_DIR}"
+    DEPENDEES install ALWAYS 1)
+  # No dependency on obs_mux_sdk: building this target must not deploy an in-use runtime.
+  add_custom_target(obs_mux_image_source_build
+    COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+      -File "${mux_prepare}" ${mux_inputs}
+    COMMAND "${CMAKE_COMMAND}" --build "${mux_binary_dir}" --target image-source
+    COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+      -File "${CMAKE_CURRENT_LIST_DIR}/record-mux-image-source.ps1"
+      -SourceDir "${OBS_MUX_SOURCE_DIR}"
+      -BuiltImageSource "${mux_binary_dir}/plugins/image-source/image-source.dll"
+    VERBATIM)
+  add_custom_target(obs_mux_image_source_deploy
+    COMMAND "${MUX_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+      -File "${CMAKE_CURRENT_LIST_DIR}/deploy-mux-image-source.ps1"
+      -BuiltImageSource "${mux_binary_dir}/plugins/image-source/image-source.dll"
+      -OutputDir "${OBS_RUNTIME_DIR}"
+    VERBATIM)
+endif()
 option(OBS_ENABLE_FULL_SDK "Opt in to isolated offline SDK plugin/helper source build" OFF)
 set(OBS_FULL_SDK_SCOPE "Full" CACHE STRING "Full fails closed on missing inputs; Available is explicitly partial")
 set_property(CACHE OBS_FULL_SDK_SCOPE PROPERTY STRINGS Full Available ProductPinned)
