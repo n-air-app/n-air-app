@@ -58,6 +58,8 @@
 
 ### 起動・終了と設定既定値の追加受入
 
+- 合成PNGのみを使うslideshowのeditable-list（type 10）を実libobsで検証。日本語パスを含む `{ value: path }` 配列の取得、値のコピー独立性、空リストへの更新と保存、再設定、旧property snapshot保持、source解放後のmodified拒否が `source-facade-libobs` で成功した。外部画像・captureは使っていない。
+
 - `source-facade-libobs` で合成AV／映像のみMP4のduration・非同期seek収束・pause保持・play clock前進・stop後restartの巻戻しとclock前進を確認（13.45秒）。最初は出力から外れたsourceでrestart状態だけがplayingになる固定ffmpeg_sourceの仕様を検出したため、製品の表示中source相当として出力slotへ接続し検証した。非表示sourceのrestartを再生成功と扱わず、既存libobs仕様は変更していない。seek応答は現在clockであり完了通知ではない。
 
 - backend EventQueueのoverflow／publisher false／publisher exceptionで、次requestを待たずbackend限定hard-failure終了を行う。`obs_backend`／`event_queue_test` buildと `event-queue`／`backend-event-failure`（6故障fixture）が成功し、addonへの単発null切断通知・以後request拒否を確認した。故障fixtureは実backendと共通のqueue／終了handlerを使用するが、実libobs callbackへの故障注入、製品UIの自動復元、故障時の録画保存保証は検証していない。

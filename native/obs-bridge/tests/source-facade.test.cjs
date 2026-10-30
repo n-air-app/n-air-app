@@ -251,6 +251,35 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.throws(() => localFileProperty.modified({ is_local_file: true }), { code: 'invalid_reference' });
     assert.throws(() => session.request('source.properties', [mediaUid]), { code: 'invalid_reference' });
 
+    const slideFile = path.join(directory, 'slide-日本語.png');
+    execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+      '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x32',
+      '-frames:v', '1', '-threads', '1', slideFile,
+    ], { timeout: 10000, windowsHide: true });
+    const slideFiles = [{ value: slideFile }];
+    const slideshow = InputFactory.create('slideshow', 'property slideshow', { files: slideFiles });
+    const slideshowProperties = slideshow.properties;
+    propertyEntries(slideshowProperties);
+    const filesProperty = slideshowProperties.get('files');
+    assert.equal(filesProperty.type, 10);
+    assert.deepEqual(filesProperty.value, slideFiles);
+    assert.equal(typeof filesProperty.details.type, 'number');
+    assert.equal(typeof filesProperty.details.filter, 'string');
+    assert.equal(typeof filesProperty.details.defaultPath, 'string');
+    const detachedFiles = filesProperty.value;
+    detachedFiles[0].value = 'changed snapshot';
+    assert.deepEqual(filesProperty.value, slideFiles);
+    assert.deepEqual(slideshow.settings.files, slideFiles);
+    slideshow.update({ files: [] });
+    slideshow.save();
+    assert.deepEqual(slideshow.properties.get('files').value, []);
+    assert.deepEqual(filesProperty.value, slideFiles);
+    slideshow.update({ files: slideFiles });
+    slideshow.save();
+    assert.deepEqual(slideshow.properties.get('files').value, slideFiles);
+    slideshow.release();
+    assert.throws(() => filesProperty.modified({ files: [] }), { code: 'invalid_reference' });
+
     const textType = InputFactory.types().find(type => /^text_gdiplus(?:_v\d+)?$/.test(type));
     assert.ok(textType, 'Windows runtime must expose a text_gdiplus source');
     const text = InputFactory.create(textType, 'property text', { text: 'N Air property test', read_from_file: false });
