@@ -37,7 +37,10 @@ pnpm run native:test # Run CTest against the built native bridge (no build/downl
 **OBS bridge:** Run `native:setup` → `native:compile` → `native:start`.
 Setup acquires/reuses verified inputs and generates local presets, without building.
 Compile configures/builds the native `obs-bridge-local` preset and runs `pnpm run compile`.
-Start only launches the app. After compiling, `native:test` runs all CTest tests serially
+Start only launches the app and uses normal N Air saved data by default (including writes).
+To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
+An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
+After compiling, `native:test` runs all CTest tests serially
 with failure output and fails if no tests are found, without downloading or building.
 Use `-TestRegex '^transport$'` to select tests and `-PresetName name` for a custom preset.
 For individual rebuilds/tests, VS Code CMake Tools is also available.

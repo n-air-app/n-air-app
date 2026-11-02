@@ -49,6 +49,15 @@ pnpm run native:start
 ```
 
 起動・CTest・bridge の opt-in packaging は同じ CMake 構成の runtime を選択します。
+`native:start` は既定で普段の N Air 保存データ（シーン・設定・ログイン情報）を使用し、
+設定変更も同じ保存先に書き込みます。引き継いだ `NAIR_CACHE_DIR` は既定起動では無効にします。
+検証用に隔離する場合は明示的に指定します（実際の保存先は指定先の `nair-client` 配下）。
+
+```powershell
+pnpm run native:start -ProfilePath .local\nair-obs\manual-profile
+```
+
+既存の隔離データを通常の保存先へ自動移行することはありません。
 通常の `pnpm start` は従来の OSN のままです。旧手動 build を起動する場合は
 `-BuildDirectory native\obs-bridge\build` を明示し、その構成も再configureしてください。
 別PCへのコピーには取得物や cache ではなく、clone とセットアップをやり直してください。

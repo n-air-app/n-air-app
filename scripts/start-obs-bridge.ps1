@@ -8,10 +8,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $ProfilePath) {
-  $ProfilePath = Join-Path $root '.local\nair-obs\manual-profile'
+if ($ProfilePath) {
+  $ProfilePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfilePath)
 }
-$ProfilePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfilePath)
 if (-not $BuildDirectory) {
   $BuildDirectory = Join-Path $root 'native\obs-bridge\build-portable'
 }
@@ -27,7 +26,7 @@ $variables = @{
   NAIR_OBS_BRIDGE_ADDON = Join-Path $BuildDirectory 'obs_bridge.node'
   NAIR_OBS_BRIDGE_BACKEND = Join-Path $BuildDirectory 'obs_backend.exe'
   NAIR_OBS_BRIDGE_RUNTIME = $runtime
-  NAIR_CACHE_DIR = $ProfilePath
+  NAIR_CACHE_DIR = if ($ProfilePath) { $ProfilePath } else { $null }
 }
 foreach ($name in @('NAIR_OBS_BRIDGE_ADDON', 'NAIR_OBS_BRIDGE_BACKEND', 'NAIR_OBS_BRIDGE_RUNTIME')) {
   if (-not (Test-Path -LiteralPath $variables[$name])) {
@@ -53,12 +52,16 @@ try {
   }
   Get-Command pnpm -ErrorAction Stop | Out-Null
   Write-Host "OBS backend: bridge"
-  Write-Host "Profile: $ProfilePath"
+  if ($ProfilePath) {
+    Write-Host "Profile: $(Join-Path $ProfilePath 'nair-client') (isolated)"
+  } else {
+    Write-Host 'Profile: normal N Air saved data (settings changes will be saved there)'
+  }
   if ($CheckOnly) {
     Write-Host 'Startup prerequisites checked. Application was not launched.'
     return
   }
-  if (-not (Test-Path -LiteralPath $ProfilePath)) {
+  if ($ProfilePath -and -not (Test-Path -LiteralPath $ProfilePath)) {
     New-Item -ItemType Directory -Path $ProfilePath -Force | Out-Null
   }
   foreach ($name in $variables.Keys) {

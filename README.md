@@ -87,6 +87,22 @@ Visual Studio Code を使用している場合は、組み込みのデバッガ�
 pnpm start
 ```
 
+### native版（OBS bridge）の実行
+
+依存パッケージのインストール後、次のコマンドで取得・ビルド・起動できます。
+Windows x64 と MSVC v143 14.44 などの必要環境は [詳細手順](docs/obs-bridge-packaging.md#別pcでの開発ビルド) を参照してください。
+
+```powershell
+pnpm run native:setup   # 初回の材料取得・設定（取得済みなら再利用）
+pnpm run native:compile # native bridge と画面側をビルド
+pnpm run native:start   # 起動
+pnpm run native:test    # ビルド済み native のテスト（任意）
+```
+
+起動は普段の保存データを使用し、設定変更も同じ保存先に書き込みます。
+隔離して試す場合は `pnpm run native:start -ProfilePath .local\nair-obs\manual-profile` を使ってください。
+通常の `pnpm start` は従来の OSN のままです。
+
 ### 開発者向け設定
 
 環境変数、dev環境接続（dev-hosts）、npmスクリプト、設定ファイル等の詳細は [docs/development.md](docs/development.md) を参照してください。

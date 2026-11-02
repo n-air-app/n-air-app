@@ -98,6 +98,45 @@ test('native commands repair inherited PowerShell module paths for CMake child p
   }
 }));
 
+for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
+  test(`native start uses the requested saved data and restores environment (${mode})`, windows, () => fixture(directory => {
+    const build = path.join(directory, 'build');
+    const profile = path.join(directory, 'profile');
+    fs.mkdirSync(build);
+    for (const file of ['obs_bridge.node', 'obs_backend.exe']) fs.writeFileSync(path.join(build, file), 'fixture');
+    fs.writeFileSync(path.join(build, 'bridge-runtime-path.txt'), build);
+    const extra = mode === 'isolated' || mode === 'check-only' ? `-ProfilePath ${quote(profile)}` : '';
+    passed(ps(directory, `
+      $env:NAIR_CACHE_DIR='inherited-profile';
+      $env:NAIR_OBS_BACKEND='previous-backend';
+      $originalPath=$env:PATH;
+      $originalCwd=(Get-Location).Path;
+      function node { '26.12.1'; $global:LASTEXITCODE=0 };
+      function pnpm {
+        Write-Json (Join-Path $fixture 'launch.json') @{cache=$env:NAIR_CACHE_DIR;backend=$env:NAIR_OBS_BACKEND;cwd=(Get-Location).Path};
+        $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
+      };
+      try {
+        & ${quote(path.join(root, 'scripts', 'start-obs-bridge.ps1'))} -BuildDirectory ${quote(build)} ${extra} ${mode === 'check-only' ? '-CheckOnly' : ''};
+        ${mode === 'failure' ? "throw 'Expected failure missing'" : ''}
+      } catch {
+        ${mode === 'failure' ? "if ($_ -notmatch 'N Air exited with code 7') { throw }" : 'throw'}
+      };
+      if ($env:NAIR_CACHE_DIR -ne 'inherited-profile' -or $env:NAIR_OBS_BACKEND -ne 'previous-backend' -or $env:PATH -ne $originalPath -or (Get-Location).Path -ne $originalCwd) { throw 'Environment was not restored' }`));
+    const launchFile = path.join(directory, 'launch.json');
+    if (mode === 'check-only') {
+      assert.ok(!fs.existsSync(launchFile));
+      assert.ok(!fs.existsSync(profile));
+    } else {
+      const launch = JSON.parse(fs.readFileSync(launchFile, 'utf8'));
+      assert.equal(launch.cache, mode === 'isolated' ? profile : null);
+      assert.equal(launch.backend, 'bridge');
+      assert.equal(launch.cwd.toLowerCase(), root.toLowerCase());
+      assert.equal(fs.existsSync(profile), mode === 'isolated');
+    }
+  }));
+}
+
 const compileScript = path.join(root, 'scripts', 'compile-obs-bridge.ps1');
 const testScript = path.join(root, 'scripts', 'test-obs-bridge.ps1');
 
