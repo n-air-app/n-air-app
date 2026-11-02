@@ -3,6 +3,7 @@
 node_modules/
 build/
 /native/obs-bridge/build-full-sdk/
+/native/obs-bridge/build-upstream/
 /native/obs-bridge/build-portable*/
 /native/obs-bridge/CMakeUserPresets.json
 npm-debug.log
