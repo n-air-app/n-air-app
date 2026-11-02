@@ -252,7 +252,7 @@ settingsは単なるJSON辞書ではない。OSNのgetSettings/saveSettingsはGe
 - MSVC dumpbinでinstalled OSNのobs.dllと生成runtimeのobs.dllを比較した。exportは双方1793、旧exportの欠落は0。さらに配布plugin DLLのうちobs.dllをimportする27本を照合し、生成obs.dllにないimport symbolは0。これは名前レベルの静的検査であり、struct layout・実行時処理・遅延loadまでのABI受入ではない。
 - 27本のうち生成runtimeにないのは `nair-loudness.dll`。残る26本はobs-text以外の25本がinstalled packageとbyte一致し、obs-textは既存font patchによる再生成。動的調査ではloudnessはsource/filterを登録しない独立メーターmoduleであり、先の「旧保存filterから参照され得る」という推測は訂正する。隔離runtimeへinstalled DLLを追加するとmodule loadは成功した。現runtime取得手順はRTVC/substreamを追加するがloudnessを追加しない。必要性とメーター連携を契約調査で区別し、必要なDLLを配布manifestから落とさない。DLLロードの成功を音量通知の互換受入とはしない。
 - RTVC/substream/browser/NDIの直接DLL依存では、runtime内とWindows System32で見つからない名前はUCRT API-set名のみだった。API-setはWindows loaderの契約であり、これを物理DLL欠落とは判定しない。VVFX/CEF/NDI等の実行時loadや機能成立はこの検査では未確認。
-- [SubStreamService](../app/services/substream/SubStreamService.ts) はOSN facadeを通らず、`NAirSubstream` named pipeへstart/stop/enumEncoderTypes/statusを送る。**2026-10-28のユーザー指定により、このサブ配信独自通信経路の互換実装・動的検証は今回の必須範囲から除外する。** 既存機能を削除する指示ではなく、今回の成立判定・完成条件にサブ配信互換を含めない。別のnative専用サブ配信サービスをN Airへ追加しない。
+- [SubStreamService](../app/services/substream/SubStreamService.ts) の旧経路は `NAirSubstream` named pipeへstart/stop/enumEncoderTypes/statusを送る。2026-10-28時点はユーザー指定により必須範囲から除外していたが、その後の明示指定により **既存nair-substream DLLをbackend内実装へ置換する方式を対象へ追加** した。サービス・設定形式は維持し、native選択時は互換facadeから `substream.*` を同期要求する。通常OSNのnamed pipe経路は維持する。
 - source whitelistはimage/color/browser/media/slideshow/text、各capture、DeckLink/NDI/LIV/OVR/VLC、process audio、RTVC/Spout。利用可能な型だけを表示する既存挙動を維持するが、「未登録なら隠せば互換」の意味にはしない。登録されるsource/filter/encoder一覧と保存fixtureの型IDをOSN側と比較する。
 
 #### plugin動的調査の一次結果（2026-10-28）
@@ -297,7 +297,7 @@ settingsのカテゴリdispatchではGeneral→globalのBasicWindow、Stream／S
 
 1. 契約棚卸しを全memberの受入表へ落とす。getter/setter、null/失敗、参照寿命、callbackのpayload/解除/順序、settings schemaとconfig保存の対応を固定する。実装件数ではなく各契約の受入条件を持つ。
 2. **通信方式の原理成立は限定実証済み**。本移行と分離したElectron 44.7.2 renderer試作で同期大小応答・setter/getter・通知callback内の同期要求・backend終了・送受信deadline・close／再接続を確認し、待機解除とlate response破棄が成立した。未完了要求中の再入は拒否する仕様とし、同JS threadでは同期待機中に通知を実行しない。製品の詳細ストレス・通知解除・cleanup競合は接続境界の受入へ引き継ぐ。
-3. 新しいアプリmodelを作らず、候補runtimeでsource/filter/encoder登録と対象pluginの動的依存を確認する。loudness欠落、RTVCの動的runtime、CEF・capture・NDIのprocess前提を調べる。サブ配信独自通信経路はユーザー指定で除外する。静的symbol照合だけで受入にしない。
+3. 新しいアプリmodelを作らず、候補runtimeでsource/filter/encoder登録と対象pluginの動的依存を確認する。loudness欠落、RTVCの動的runtime、CEF・capture・NDIのprocess前提を調べる。サブ配信は後続のユーザー指定によりbackend内へ統合し、旧DLLのロードを除外する。静的symbol照合だけで受入にしない。
 4. 必要なOSN固有settings/display/ownership処理の再実装範囲と再利用可能なlibobs部品を確定し、license・配布source対応を含めて実装開始可否を記録する。限定実証の成果物と未受入項目を本実装の完成扱いにしない。
 
 #### 基点からの変更箇所を集約する条件
@@ -682,7 +682,15 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 - 契約表: 282項目／734使用箇所。保存済み分類は静的契約87、payload形状34、export alias21、詳細ソース監査140、詳細反映待ち0。件数を完成率には換算しない。置換実装の受入試験は全項目未実施。
 - IPC・初期化・出力・display・callback・exportの42項目に続き、残る設定API4項目（カテゴリ取得・設定取得・映像デバイス取得・設定保存）の証拠・受入条件を契約表へ保存した。設定取得の動的schema、型変換、保存先、service／encoder／outputへの反映時期、出力稼働中の制限、既存N Air側の呼出順まで追跡した。
 - 配布物ごとの再配布条件・notice・対応ソース一覧は、製品配布前の別ゲートとして扱い、今回の技術的な成立判断・実装開始の完了条件には含めない。開発PCでDLLをロードできることと、製品に再配布できることは区別する。
-- ユーザー指定により、サブ配信の独自通信経路の互換性は対象外。既存のStreamSecond設定を無断で削除する意味ではない。
+- サブ配信は当初対象外だったが、後続のユーザー指定でbackend統合方式を対象へ追加した。既存のStreamSecond設定と通常OSN経路は維持する。
+
+### backend内サブ配信の限定受入
+
+- `native/obs-bridge/src/substream.*` が独立した `rtmp_output` / `rtmp_custom` と映像・音声encoderを所有する。`obs_get_video()` と音声mixer 0へ接続し、vertical用の既存output index 1を流用しない。backendのmodule loaderは `nair-substream.dll` を大文字小文字を区別せず除外する。
+- 同期要求は `substream.enumEncoderTypes` / `start` / `stop` / `status`。列挙はexact encoder ID、開始はexact ID優先で旧 `h264` / `aac` aliasも受理する。不正引数は `invalid_argument`、運用上の開始失敗は `{error: string}`、成功は `{result: 'OK'}`。既存output/service/video/audio設定objectを渡す。
+- signal状態はmutexで保護する。停止は最大45秒のforce-stop排水後にcallbackをdisconnectしてreleaseする。期限超過は所有権を保持して `output_shutdown_timeout` を返し、backend processの強制終了を要求する。`backend.destroy` はSubstreamと既存Outputsの排水に同じ45秒deadlineを渡し、45秒ずつの逐次加算を防ぐ（transportの60秒期限には残りの終了処理用marginを確保）。呼出側はstart（前回出力の排水を含む）/stopに60秒のtransport期限を必要とする。映像・音声resetやcanvas削除はpending中も拒否し、libobs終了より先にサブ配信を停止する。
+- CMakeToolsの `obs_backend` ビルドと `substream-libobs` CTestで、localhost接続拒否・RTMP handshake停滞・alias/exact ID・不正要求・再試行・主配信失敗からの独立・同時録画の映像/音声・pending時reset/削除拒否・終了と新process再起動を検証した。実サーバ・実キーは使用していない。RTMP成功配信・再接続・hardware encoder・実サービス互換は未受入。
+- この検証のactive buildは `native/obs-bridge/build`。配布前に `build-portable` をCMakeToolsで選択し直し、bridge/backendを再ビルド・同じCTestを再実行する必要がある。旧portable binaryには自動反映しない。
 
 ### 設定API・保存・runtime反映の調査結果
 

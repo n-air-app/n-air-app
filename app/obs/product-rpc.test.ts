@@ -66,6 +66,16 @@ test('for-in module import exports lazy factories, helpers and aliases without q
   expect(exports.getSourcesSize(['name'])).toEqual(['name']);
 });
 
+test('child substream calls reach the owner through the existing NodeObs reference RPC', () => {
+  const call = jest.fn(() => ({ status: 'stopped', active: false }));
+  const facade = { NodeObs: { OBS_substream_call: call } };
+  const owner = new MainBridgeReferenceRpc(() => facade);
+  sync.mockImplementation((_channel, request) => structuredClone(owner.execute(structuredClone(request))));
+  const child = createChildBridgeRpc();
+  expect(child.NodeObs.OBS_substream_call('status', {})).toEqual({ status: 'stopped', active: false });
+  expect(call).toHaveBeenCalledWith('status', {});
+});
+
 function relay(backend = 'bridge') {
   const listeners: Record<string, Function> = {};
   const ownerEvents: Record<string, Function> = {};

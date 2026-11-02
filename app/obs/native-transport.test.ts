@@ -39,6 +39,14 @@ test('orderly shutdown allows the bounded SDK mux drain before closing transport
   expect(connection.request).toHaveBeenLastCalledWith(expect.any(String), 100);
 });
 
+test.each(['substream.start', 'substream.stop'])('%s allows bounded output drain without extending status polls', operation => {
+  const { connection, session } = setup();
+  session.request(operation);
+  expect(connection.request).toHaveBeenLastCalledWith(expect.any(String), 60000);
+  session.request('substream.status');
+  expect(connection.request).toHaveBeenLastCalledWith(expect.any(String), 100);
+});
+
 test('events reach the session and can request from the callback', async () => {
   const { session, emit } = setup();
   const listener = jest.fn(() => session.request('get'));

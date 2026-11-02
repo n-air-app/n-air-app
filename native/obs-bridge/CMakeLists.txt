@@ -76,6 +76,7 @@ if(OBS_SDK_ROOT)
     src/settings.cpp
     src/displays.cpp
     src/outputs.cpp
+    src/substream.cpp
     src/performance.cpp
     src/source-cache.cpp
     src/source-events.cpp)
@@ -213,6 +214,9 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
     add_test(NAME video-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/video-facade.test.cjs")
     add_test(NAME audio-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio-facade.test.cjs")
     add_test(NAME settings-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings.test.cjs")
+    add_test(NAME substream-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/substream.test.cjs")
+    set_tests_properties(substream-libobs PROPERTIES ENVIRONMENT
+      "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 120)
     add_test(NAME outputs-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/outputs.test.cjs")
     add_test(NAME outputs-transition-libobs COMMAND "${NODE_EXECUTABLE}" --test --test-name-pattern "^Fade renders" "${CMAKE_CURRENT_SOURCE_DIR}/tests/outputs.test.cjs")
     add_test(NAME performance-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/performance.test.cjs")

@@ -10,6 +10,7 @@ import { createPerformanceFacade } from './performance-facade';
 import { createSceneFacade } from './scene-facade';
 import { createSettingsFacade } from './settings-facade';
 import { createSourceFacade, SourceCallbacksFacade } from './source-facade';
+import { createSubstreamFacade } from './substream-facade';
 import { createTransitionFacade } from './transition-facade';
 import { createVideoFacade } from './video-facade';
 
@@ -52,6 +53,7 @@ export function createCompatibilityFacade(session: BridgeSession, runtimeDirecto
       ...bindNodeObs(display.NodeObs),
       ...createOutputFacade(session),
       ...createPerformanceFacade(session),
+      ...createSubstreamFacade(session),
       RegisterSourceCallback: sourceCallbacks.RegisterSourceCallback.bind(sourceCallbacks),
       RemoveSourceCallback: sourceCallbacks.RemoveSourceCallback.bind(sourceCallbacks),
       RegisterVolmeterCallback: audio.NodeObs.RegisterVolmeterCallback.bind(audio.NodeObs),

@@ -4,6 +4,7 @@
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <functional>
@@ -57,7 +58,9 @@ public:
   // this does not bound a Publisher violating its nonblocking contract.
   // On output_shutdown_timeout, retains live callback/plugin ownership: caller
   // MUST terminate the isolated backend instead of continuing obs_shutdown.
-  void Stop();
+  // Backend teardown supplies a shared deadline with Substream::Shutdown.
+  void Stop(std::chrono::steady_clock::time_point deadline =
+    std::chrono::steady_clock::now() + std::chrono::seconds(45));
 
 private:
   struct Impl;

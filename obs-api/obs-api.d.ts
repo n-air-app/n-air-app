@@ -103,6 +103,11 @@ export interface IObsVolmeterCallbackInfo {
 }
 
 export const NodeObs: {
+  /** Native bridge extension. Absent on the legacy OSN backend. */
+  OBS_substream_call?(
+    command: 'start' | 'stop' | 'status' | 'enumEncoderTypes',
+    argument?: Record<string, unknown>,
+  ): Record<string, any>;
   // https://github.com/stream-labs/obs-studio-node/blob/0.23.59/obs-studio-client/source/nodeobs_api.hpp
   OBS_API_initAPI(
     locale: string,

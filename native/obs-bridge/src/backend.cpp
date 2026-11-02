@@ -10,6 +10,7 @@
 #include "source-cache.hpp"
 #include "displays.hpp"
 #include "outputs.hpp"
+#include "substream.hpp"
 #include "performance.hpp"
 #include "source-events.hpp"
 #include "event-queue.hpp"
@@ -58,6 +59,7 @@ class Backend {
   std::unique_ptr<Displays> displays;
   std::unique_ptr<EventQueue> events;
   std::unique_ptr<Outputs> outputs;
+  std::unique_ptr<Substream> substream;
   std::unique_ptr<PerformanceStatistics> performance;
   std::unique_ptr<SourceEvents> sourceEvents;
   std::unique_ptr<bridge_source_cache::SourceCache> sourceCache;
@@ -139,11 +141,12 @@ class Backend {
   }
 
   void ApplyAdvancedVideo() {
-    if (outputs->IsActive() || !AllOutputsInactive())
+    if (outputs->IsActive() || substream->IsActive() || !AllOutputsInactive())
       throw Error("output_active", "Cannot apply advanced video settings while an output is active");
     obs_video_info first{};
     if (!obs_get_video_info(&first))
       throw Error("not_initialized", "Video is not initialized");
+    substream->Shutdown();
     outputs->InvalidatePreparedOutputs();
     for (const auto& entry : videos) {
       entry.second->output_format = static_cast<video_format>(bridge_video::ConfigFormat(basicConfig.get(), "AdvVideo"));
@@ -181,6 +184,8 @@ class Backend {
     }
     auto* canvas = found->second;
     if (operation == "video.destroy") {
+      if (substream->IsActive()) throw Error("output_active", "Cannot remove video during substream output");
+      substream->Shutdown();
       outputs->ForgetVideo(canvas);
       std::vector<obs_sceneitem_t*> linkedItems;
       for (const auto& entry : items) {
@@ -207,6 +212,8 @@ class Backend {
         return property == "skippedFrames" ? video_output_get_skipped_frames(video) : video_output_get_total_frames(video);
       }
     } else if (operation == "video.set" && property == "video") {
+      if (substream->IsActive()) throw Error("output_active", "Cannot reset video during substream output");
+      substream->Shutdown();
       outputs->ForgetVideo(canvas);
       auto settings = args.at(2);
       if (settings.at("fpsNum").get<uint32_t>() == 0) settings["fpsNum"] = 1;
@@ -572,9 +579,12 @@ class Backend {
   }
   void Stop() {
     if (!initialized) return;
+    const auto shutdownDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     sourceEvents.reset();
     performance.reset();
-    if (outputs) outputs->Stop();
+    if (substream) substream->Shutdown(shutdownDeadline);
+    substream.reset();
+    if (outputs) outputs->Stop(shutdownDeadline);
     outputs.reset();
     if (displays) displays->Stop();
     displays.reset();
@@ -653,6 +663,7 @@ class Backend {
     if (std::filesystem::is_directory(binaries)) {
       for (const auto& entry : std::filesystem::directory_iterator(binaries)) {
         if (entry.path().extension() != ".dll") continue;
+        if (_wcsicmp(entry.path().filename().c_str(), L"nair-substream.dll") == 0) continue;
         obs_module_t* module = nullptr;
         const auto binary = Utf8(entry.path());
         const auto directory = Utf8(moduleData / entry.path().stem());
@@ -674,6 +685,7 @@ class Backend {
     performance = std::make_unique<PerformanceStatistics>();
     meters = std::make_unique<AudioMeters>(session, publish);
     outputs = std::make_unique<Outputs>(session, publish);
+    substream = std::make_unique<Substream>();
     outputs->SetConfigs(basicConfig.get(), globalConfig.get());
     config_set_default_bool(global, "General", "fileCaching", true);
     sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
@@ -795,8 +807,9 @@ class Backend {
         {"speakers", audio.speakers}}}};
     }
     if (operation == "backend.resetAudioContext" || operation == "backend.resetVideoContext") {
-      if (outputs->IsActive() || !AllOutputsInactive())
+      if (outputs->IsActive() || substream->IsActive() || !AllOutputsInactive())
         throw Error("output_active", "Cannot reset contexts while an output is active");
+      substream->Shutdown();
       outputs->InvalidatePreparedOutputs();
       ReloadContextConfigs();
       if (operation == "backend.resetAudioContext") {
@@ -832,8 +845,9 @@ class Backend {
       return nullptr;
     }
     if (operation == "backend.resetVideo") {
-      if (outputs->IsActive() || !AllOutputsInactive())
+      if (outputs->IsActive() || substream->IsActive() || !AllOutputsInactive())
         throw Error("output_active", "Cannot reset video while an output is active");
+      substream->Shutdown();
       const auto& settings = args.at(0);
       obs_video_info info{};
       const auto module = Text(settings.at("graphicsModule"));
@@ -858,8 +872,9 @@ class Backend {
       return obs_reset_video(&info);
     }
     if (operation == "backend.resetAudio") {
-      if (outputs->IsActive() || !AllOutputsInactive())
+      if (outputs->IsActive() || substream->IsActive() || !AllOutputsInactive())
         throw Error("output_active", "Cannot reset audio while an output is active");
+      substream->Shutdown();
       const auto rate = args.at(0).at("samplesPerSec").get<uint32_t>();
       const auto speakers = args.at(0).at("speakers").get<int>();
       if (rate < 8000 || rate > 192000 || speakers < SPEAKERS_MONO ||
@@ -870,6 +885,7 @@ class Backend {
       info.speakers = static_cast<speaker_layout>(speakers);
       return obs_reset_audio(&info);
     }
+    if (operation.rfind("substream.", 0) == 0) return substream->Operation(operation, args);
     if (operation.rfind("output.", 0) == 0) {
       try {
         auto* canvas = operation == "output.setVideo" ? Canvas(args.at(0)) : nullptr;
@@ -894,8 +910,8 @@ class Backend {
       bridge_settings::Context context;
       context.basic = basicConfig.get();
       context.global = globalConfig.get();
-      context.videoSettingsEnabled = [this]() { return !outputs->IsActive() && AllOutputsInactive(); };
-      context.streamsInactive = [this]() { return outputs->StreamsInactive(); };
+      context.videoSettingsEnabled = [this]() { return !outputs->IsActive() && !substream->IsActive() && AllOutputsInactive(); };
+      context.streamsInactive = [this]() { return outputs->StreamsInactive() && !substream->IsActive(); };
       context.outputsChanged = [this]() { outputs->InvalidatePreparedOutputs(); };
       context.updateSourceCache = [this]() {
         sourceCache->Reevaluate(config_get_bool(globalConfig.get(), "General", "fileCaching"));
@@ -1180,7 +1196,7 @@ public:
     try {
       if (!request.at("args").is_array()) throw Error("invalid_argument", "Arguments must be an array");
       const auto operation = Text(request.at("operation"));
-      const bool cleanup = operation == "backend.destroy" || operation == "output.stop" ||
+      const bool cleanup = operation == "backend.destroy" || operation == "output.stop" || operation == "substream.stop" ||
         operation == "source.remove" || operation == "source.release" || operation == "video.destroy" ||
         operation == "display.destroy" || operation == "fader.destroy" || operation == "volmeter.destroy";
       if (events && !cleanup) {

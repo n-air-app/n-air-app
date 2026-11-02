@@ -49,7 +49,8 @@ export class NativeBridgeTransport implements BridgeTransport {
   request(request: BridgeRequest): unknown {
     if (this.closed || !this.connection) throw new BridgeError('session_closed', 'Transport is not connected');
     try {
-      const deadline = request.operation === 'backend.destroy' ? 60000 : this.deadlineMs;
+      const drainsOutput = ['backend.destroy', 'substream.start', 'substream.stop'].includes(request.operation);
+      const deadline = drainsOutput ? 60000 : this.deadlineMs;
       return JSON.parse(this.connection.request(JSON.stringify(request), deadline));
     } catch (error) {
       this.close();

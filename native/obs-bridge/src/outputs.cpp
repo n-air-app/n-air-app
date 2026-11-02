@@ -218,7 +218,8 @@ struct Outputs::Impl {
     exited.store(true);
     wake.notify_all();
   }
-  void Stop() {
+  void Stop(std::chrono::steady_clock::time_point deadline =
+    std::chrono::steady_clock::now() + std::chrono::seconds(45)) {
     {
       std::lock_guard<std::mutex> lock(mutex);
       stopped = true; subscribed = false; events.clear();
@@ -235,7 +236,6 @@ struct Outputs::Impl {
     {
       std::unique_lock<std::mutex> lock(mutex);
       // SDK drain (30s) + child termination grace (5s), with scheduling margin.
-      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
       for (;;) {
         bool saving = false;
         for (const auto& entry : entries) if (entry && Saving(*entry)) saving = true;
@@ -727,7 +727,7 @@ void Outputs::ForgetVideo(const obs_video_info* canvas) {
   }
   for (auto& used : impl_->canvases) if (used == canvas) used = nullptr;
 }
-void Outputs::Stop() { impl_->Stop(); }
+void Outputs::Stop(std::chrono::steady_clock::time_point deadline) { impl_->Stop(deadline); }
 Outputs::Json Outputs::Operation(const std::string& operation, const Json& args, obs_video_info* resolvedVideo) {
   // Event transport failure must not prevent an explicit stop or reset interlock query.
   if (operation != "output.stop" && operation != "output.isActive") impl_->Check();
