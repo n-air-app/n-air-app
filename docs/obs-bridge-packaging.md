@@ -64,6 +64,84 @@ pnpm run native:start
 pnpm run native:start -ProfilePath .local\nair-obs\manual-profile
 ```
 
+### bridge のクラッシュ監視とローカルダンプ
+
+bridge 起動では旧 `crash-handler` をロード・起動せず、Electron main が main/child renderer の
+異常終了を監視して再起動・終了を案内します。同時に複数の画面が停止しても案内は一度だけです。
+renderer が所有する Windows Job Object により、renderer 終了時は backend とその子プロセスも終了します。
+backend との通信切断は既存の IPC 監視で検出します。再起動を選ぶと、切断済み libobs の保存・解放を
+待たずに終了するため、未保存の変更は失われる場合があります。旧 OSN 起動の監視経路は維持します。
+
+backend の未処理 Windows 例外と libobs fatal は、`userData/CrashDumps/obs-backend/` に
+`MiniDumpNormal` の `.mdmp` をローカル保存します。保存先は main が準備し、
+`NAIR_OBS_BRIDGE_CRASH_DIR` で backend に渡します。準備・保存に失敗した場合はログに記録し、
+ネットワーク保存先は拒否します。backend ダンプの自動送信は行いません。
+既存の Electron crashReporter / Sentry の設定は変更しません。
+ダンプには認証情報などの機密情報が含まれる可能性があります。共有せず、調査後は削除してください。
+OS による強制終了は例外処理を通らないため、ダンプは生成しません。
+
+検証では型検査、関連4スイート64テスト、対象 ESLint、開発ビルドを確認しました。
+CMake Tools で native をビルドし、`backend-crash-dump`（10ケース）、`transport`、
+`backend-event-failure`、`transport-electron` の CTest を確認しています。
+隔離した実アプリでは main renderer crash → 再起動、backend 強制終了 → 切断案内 → 再起動、
+child renderer crash → 終了、正常終了を確認し、いずれも旧所有プロセスの残留はありませんでした。
+backend ダンプの検証は専用 fixture で行い、実 backend への例外注入と配布版での crash 検証は未実施です。
+
+### Windows 機能の実験的な置き換え
+
+共通 native ビルドは、OBS 通信用 `obs_bridge.node` とは別に、libobs に依存しない
+`nair_windows.node` を構築します。Windows 標準 API によるキー押下・解放、カーソル座標、
+画面ピクセル取得を提供し、キー監視と登録 callback は main プロセスが所有します。
+明示指定時だけ新 addon を利用します。指定した addon のロード失敗はエラーにし、旧実装へ暗黙に戻しません。
+
+```powershell
+pnpm run native:start -WindowsNative -ProfilePath .local\nair-obs\windows-profile
+```
+
+Windows addon のソース・テスト・CMake 定義は `native/windows-addon/` に分離しています。
+OBS bridge はこのプロジェクトを `add_subdirectory` で組み込み、既存のビルド・起動コマンドと
+`build-portable/nair_windows.node` の出力先を維持します。Node/Electron SDK と MSVC を指定すれば、
+Windows addon の CMake プロジェクト単体でも構成でき、OBS SDK は不要です。
+両 addon の Node-API ロード補助は `native/common/delay_load.cpp` を共有します。
+
+このモードではホットキーを新 addon に、色のスポイト UI を Electron の EyeDropper に切り替えます。
+EyeDropper はユーザー操作から開始し、取消・画面破棄時には選択を中断します。
+`-WindowsNative` を省略した起動は従来のキー・色取得経路を維持します。
+起動スクリプト終了時には、変更した環境変数を元に戻します。
+
+キー・色・クラッシュ監視の既存 native 依存パッケージはまだ削除していません。
+フォント列挙・フォントファイル解析は通常起動も含めて新方式を使い、`-WindowsNative` の指定は不要です。
+インストール済みフォントは Windows の WPF API で列挙し、フォントファイルの情報は JS で解析します。
+フォント一覧の取得には Windows PowerShell と WPF が必要です。
+旧実装との比較では、このPCの449書体で family/style/weight/italic/oblique が一致し、
+240フォントファイルで family/subfamily/italic/bold が一致しました。
+型検査、フォント関連6スイート41テスト、開発ビルドを確認しています。
+隔離した実 N Air を `-WindowsNative` なしで起動し、449書体・262ファミリーの列挙、
+メイリオのボールド イタリック選択（flags=3）、サイズ36の保持、テキスト入力と
+プロパティー再表示後の設定保持を確認しました。main/renderer とも旧フォントモジュールは
+ロードされず、通常終了後に所有プロセスの残留はありませんでした。
+さらに `pnpm run compile:production` と、公開・署名なしの electron-builder ローカル設定による
+`--dir` パッケージ生成を確認しました。生成した実行ファイルを隔離プロファイルで起動し、
+262ファミリーの一覧、メイリオのボールド イタリック選択・プロパティー再表示を確認しています。
+Googleフォントは実サービスから Roboto Thin / Bold Italic をダウンロードし、
+保存データの face=Roboto、flags=3、size=36、custom_font のファイル参照と、
+アプリ再起動後の Roboto / Bold Italic / サイズ36の復元を確認しました。
+ASAR内に旧フォント2依存は含まれていません。2回の正常終了後とも所有プロセスの残留はなく、
+検証用プロファイルと一時パッケージは削除しました。
+ローカル設定は更新配信を無効にするため、起動時に app-update.yml 不在のログが出ましたが、
+フォント機能と通常終了は動作しています。
+NSISインストーラー経由のインストール、別PCでのWPF利用可否・初回取得時間は未検証です。
+クラッシュ監視の置き換えと配布パッケージへの Windows addon の組み込みは、この段階の対象外です。
+キー状態は約5ms間隔で監視するため、それより短い押下を必ず検出する保証はありません。
+隔離した実 N Air で、新 addon の F24 押下・解放通知、旧キー addon がロードされないこと、
+スポイトボタンからの実 EyeDropper 起動・選択結果の色入力反映・Esc 取消時の値保持を確認しました。
+ソース分離後も F24 押下・解放を2組、実 EyeDropper の選択色反映と Esc 取消時の値保持を再確認しました。
+通常終了時には Electron と OBS backend が終了し、分離後の再確認では所有プロセスの残留はありませんでした
+（初回検証では既存の crash-handler-process が残留）。
+main から remote IPC に送信済みの callback は native の登録解除だけでは取り消せません。
+送信済み通知の遅延到着と、解除後の新規入力が通知されないことを Electron 回帰テストで確認しています。
+実際のホットキー設定、既知色パッチとの一致、複数画面・DPI・HDR の差異は追加の手動確認が必要です。
+
 既存の隔離データを通常の保存先へ自動移行することはありません。
 通常の `pnpm start` は従来の OSN のままです。旧手動 build を起動する場合は
 `-BuildDirectory native\obs-bridge\build` を明示し、その構成も再configureしてください。

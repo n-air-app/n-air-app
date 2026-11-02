@@ -3,6 +3,7 @@ param(
   [string]$ProfilePath,
   [string]$NodeDirectory,
   [string]$BuildDirectory,
+  [switch]$WindowsNative,
   [switch]$CheckOnly
 )
 
@@ -26,12 +27,16 @@ $variables = @{
   NAIR_OBS_BRIDGE_ADDON = Join-Path $BuildDirectory 'obs_bridge.node'
   NAIR_OBS_BRIDGE_BACKEND = Join-Path $BuildDirectory 'obs_backend.exe'
   NAIR_OBS_BRIDGE_RUNTIME = $runtime
+  NAIR_WINDOWS_ADDON = if ($WindowsNative) { Join-Path $BuildDirectory 'nair_windows.node' } else { $null }
   NAIR_CACHE_DIR = if ($ProfilePath) { $ProfilePath } else { $null }
 }
 foreach ($name in @('NAIR_OBS_BRIDGE_ADDON', 'NAIR_OBS_BRIDGE_BACKEND', 'NAIR_OBS_BRIDGE_RUNTIME')) {
   if (-not (Test-Path -LiteralPath $variables[$name])) {
     throw "Required bridge resource is missing: $($variables[$name])"
   }
+}
+if ($WindowsNative -and -not (Test-Path -LiteralPath $variables.NAIR_WINDOWS_ADDON -PathType Leaf)) {
+  throw "Windows addon is missing: $($variables.NAIR_WINDOWS_ADDON). Rebuild the native targets first."
 }
 
 $previous = @{}
@@ -52,6 +57,7 @@ try {
   }
   Get-Command pnpm -ErrorAction Stop | Out-Null
   Write-Host "OBS backend: bridge"
+  Write-Host "Windows functions: $(if ($WindowsNative) { 'nair_windows.node (experimental)' } else { 'existing native packages' })"
   if ($ProfilePath) {
     Write-Host "Profile: $(Join-Path $ProfilePath 'nair-client') (isolated)"
   } else {

@@ -109,11 +109,12 @@ for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
     passed(ps(directory, `
       $env:NAIR_CACHE_DIR='inherited-profile';
       $env:NAIR_OBS_BACKEND='previous-backend';
+      $env:NAIR_WINDOWS_ADDON='previous-windows-addon';
       $originalPath=$env:PATH;
       $originalCwd=(Get-Location).Path;
       function node { '26.12.1'; $global:LASTEXITCODE=0 };
       function pnpm {
-        Write-Json (Join-Path $fixture 'launch.json') @{cache=$env:NAIR_CACHE_DIR;backend=$env:NAIR_OBS_BACKEND;cwd=(Get-Location).Path};
+        Write-Json (Join-Path $fixture 'launch.json') @{cache=$env:NAIR_CACHE_DIR;backend=$env:NAIR_OBS_BACKEND;windowsAddon=$env:NAIR_WINDOWS_ADDON;cwd=(Get-Location).Path};
         $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
       };
       try {
@@ -122,7 +123,7 @@ for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
       } catch {
         ${mode === 'failure' ? "if ($_ -notmatch 'N Air exited with code 7') { throw }" : 'throw'}
       };
-      if ($env:NAIR_CACHE_DIR -ne 'inherited-profile' -or $env:NAIR_OBS_BACKEND -ne 'previous-backend' -or $env:PATH -ne $originalPath -or (Get-Location).Path -ne $originalCwd) { throw 'Environment was not restored' }`));
+      if ($env:NAIR_CACHE_DIR -ne 'inherited-profile' -or $env:NAIR_OBS_BACKEND -ne 'previous-backend' -or $env:NAIR_WINDOWS_ADDON -ne 'previous-windows-addon' -or $env:PATH -ne $originalPath -or (Get-Location).Path -ne $originalCwd) { throw 'Environment was not restored' }`));
     const launchFile = path.join(directory, 'launch.json');
     if (mode === 'check-only') {
       assert.ok(!fs.existsSync(launchFile));
@@ -131,9 +132,39 @@ for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
       const launch = JSON.parse(fs.readFileSync(launchFile, 'utf8'));
       assert.equal(launch.cache, mode === 'isolated' ? profile : null);
       assert.equal(launch.backend, 'bridge');
+      assert.equal(launch.windowsAddon, null);
       assert.equal(launch.cwd.toLowerCase(), root.toLowerCase());
       assert.equal(fs.existsSync(profile), mode === 'isolated');
     }
+  }));
+}
+
+for (const mode of ['enabled', 'missing', 'failure', 'check-only']) {
+  test(`native start explicitly selects the Windows addon (${mode})`, windows, () => fixture(directory => {
+    const build = path.join(directory, 'build');
+    fs.mkdirSync(build);
+    for (const file of ['obs_bridge.node', 'obs_backend.exe']) fs.writeFileSync(path.join(build, file), 'fixture');
+    fs.writeFileSync(path.join(build, 'bridge-runtime-path.txt'), build);
+    const addon = path.join(build, 'nair_windows.node');
+    if (mode !== 'missing') fs.writeFileSync(addon, 'fixture');
+    passed(ps(directory, `
+      $env:NAIR_WINDOWS_ADDON='previous-windows-addon';
+      function node { '24.22.1'; $global:LASTEXITCODE=0 };
+      function pnpm {
+        Write-Json (Join-Path $fixture 'launch.json') @{addon=$env:NAIR_WINDOWS_ADDON};
+        $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
+      };
+      try {
+        & ${quote(path.join(root, 'scripts', 'start-obs-bridge.ps1'))} -BuildDirectory ${quote(build)} -WindowsNative ${mode === 'check-only' ? '-CheckOnly' : ''};
+        ${['missing', 'failure'].includes(mode) ? "throw 'Expected failure missing'" : ''}
+      } catch {
+        ${mode === 'missing' ? "if ($_ -notmatch 'Windows addon is missing') { throw }" : mode === 'failure' ? "if ($_ -notmatch 'N Air exited with code 7') { throw }" : 'throw'}
+      };
+      if ($env:NAIR_WINDOWS_ADDON -ne 'previous-windows-addon') { throw 'Addon environment was not restored' };
+      exit 0`));
+    const launchFile = path.join(directory, 'launch.json');
+    if (mode === 'missing' || mode === 'check-only') assert.ok(!fs.existsSync(launchFile));
+    else assert.equal(JSON.parse(fs.readFileSync(launchFile, 'utf8')).addon, addon);
   }));
 }
 

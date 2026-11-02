@@ -356,8 +356,9 @@ if (gotTheLock) {
   }
 }
 
+const bridgeCrash = require('./main-process/bridge-crash');
 try {
-  const crashHandler = require('crash-handler');
+  const crashHandler = bridgeCrash.loadCrashHandler(process.env);
   initialize(crashHandler);
 } catch (e) {
   console.error('require crash-handler failed: ', e);
@@ -756,7 +757,11 @@ function initialize(crashHandler) {
       crashHandlerLogPath = app.getPath('userData');
     }
 
-    if (!process.env.DEV_SERVER) {
+    if (process.env.NAIR_OBS_BACKEND === 'bridge') {
+      bridgeCrash.configureBackendCrashDirectory(app.getPath('userData'));
+    }
+
+    if (!process.env.DEV_SERVER && crashHandler) {
       crashHandler.startCrashHandler(
         app.getAppPath(),
         process.env.NAIR_VERSION,
@@ -856,6 +861,22 @@ function initialize(crashHandler) {
     mainWindow.webContents.on('render-process-gone', (event, details) => {
       console.error('[RENDERER] render-process-gone:', JSON.stringify(details));
     });
+    const rendererCrashState = { handling: false };
+    function watchBridgeRenderer(window, windowId) {
+      if (process.env.NAIR_OBS_BACKEND !== 'bridge') return;
+      bridgeCrash.watchRenderer(window, {
+        app, dialog,
+        state: rendererCrashState,
+        isClosing: () => allowMainWindowClose,
+        report: (details) => SentryElectron.captureEvent({
+          message: 'Renderer process exited unexpectedly',
+          level: 'fatal',
+          tags: { diagnostic: 'renderer-process-gone', reason: details.reason, windowId },
+          extra: { exitCode: details.exitCode },
+        }),
+      });
+    }
+    watchBridgeRenderer(mainWindow, 'main');
 
     mainWindow.webContents.on('console-message', ({ level, message, lineNumber, sourceId }) => {
       if (level === 'warning' || level === 'error') {
@@ -914,13 +935,21 @@ function initialize(crashHandler) {
       }, 0);
     });
 
-    // Initialize the keylistener
+    // Initialize the keylistener (the opt-in addon is owned by the main process).
+    const windowsNative = require('./main-process/windows-native');
+    let keyHook;
     try {
-      require('node-libuiohook').startHook();
+      keyHook = windowsNative.getKeyHook();
+      keyHook.startHook();
     } catch (e) {
-      console.error('Exception while loading node-libuiohook', e);
-      await showRequiredSystemComponentInstallGuideDialog();
+      console.error('Exception while loading the key listener', e);
+      if (windowsNative.isEnabled()) {
+        dialog.showErrorBox('Windows addon の初期化に失敗しました', String(e));
+      } else {
+        await showRequiredSystemComponentInstallGuideDialog();
+      }
       exitWithCrashHandlerCleanup();
+      return;
     }
 
     mainWindow.on('closed', () => {
@@ -929,10 +958,9 @@ function initialize(crashHandler) {
       // Ensure splash window is closed
       closeSplashWindow();
 
-      const libuiohook = require('node-libuiohook');
-      libuiohook.unregisterAllCallbacks();
-      libuiohook.stopHook();
-      console.log('[EXIT] Stopped libuiohook');
+      keyHook.unregisterAllCallbacks();
+      keyHook.stopHook();
+      console.log('[EXIT] Stopped key listener');
 
       getAppSession().flushStorageData();
       console.log('[EXIT] Storage data flushed');
@@ -963,6 +991,7 @@ function initialize(crashHandler) {
     });
 
     remote.enable(childWindow.webContents);
+    watchBridgeRenderer(childWindow, 'child');
 
     childWindow.removeMenu();
 

@@ -240,8 +240,9 @@ document.addEventListener('DOMContentLoaded', () => {
           ),
       );
 
-      // Initialize crash handler
-      ipcRenderer.send('register-in-crash-handler', { pid: process.pid, critical: false });
+      if (process.env.NAIR_OBS_BACKEND !== 'bridge') {
+        ipcRenderer.send('register-in-crash-handler', { pid: process.pid, critical: false });
+      }
 
       // await this.obsUserPluginsService.initialize();
 
@@ -263,7 +264,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const message = apiInitErrorResultToMessage(apiResult);
         showDialog(message);
 
-        ipcRenderer.send('unregister-in-crash-handler', { pid: process.pid });
+        if (process.env.NAIR_OBS_BACKEND !== 'bridge') {
+          ipcRenderer.send('unregister-in-crash-handler', { pid: process.pid });
+        }
 
         obs.NodeObs.InitShutdownSequence();
         obs.IPC.disconnect();

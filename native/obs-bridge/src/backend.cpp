@@ -15,6 +15,7 @@
 #include "source-events.hpp"
 #include "event-queue.hpp"
 #include "backend-event-failure.hpp"
+#include "crash-handler.hpp"
 #include <util/base.h>
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
@@ -1256,6 +1257,9 @@ public:
 };
 }
 int main() {
+  bridge_crash::Install();
+  // libobs's default bcrash handler exits with code 0; never hide a backend fatal error.
+  base_set_crash_handler(bridge_crash::LibobsFatal, nullptr);
   base_set_log_handler([](int, const char* format, va_list args, void*) {
     std::vfprintf(stderr, format, args);
     std::fputc('\n', stderr);

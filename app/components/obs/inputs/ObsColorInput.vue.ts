@@ -1,5 +1,7 @@
+import { dialog } from '@electron/remote';
 import isEqual from 'lodash/isEqual';
 import Utils from 'services/utils';
+import { getEyeDropper, isWindowsNativeEnabled } from 'util/windows-native';
 import { defineComponent, PropType } from 'vue';
 
 import ColorPicker from './ColorPicker.vue';
@@ -26,11 +28,16 @@ interface IColorPicker {
 }
 
 let colorPicker: IColorPicker | undefined;
-try {
-  colorPicker = require('color-picker');
-} catch (e) {
-  // color-picker not available
+const windowsNativeEnabled = isWindowsNativeEnabled();
+if (!windowsNativeEnabled) {
+  try {
+    colorPicker = require('color-picker');
+  } catch (e) {
+    // color-picker not available
+  }
 }
+
+const eyedroppers = new WeakMap<object, AbortController>();
 
 interface IColor {
   r: number;
@@ -87,6 +94,8 @@ const ObsColorInput = defineComponent({
     this.setValue(this.obsColor);
   },
   beforeUnmount() {
+    eyedroppers.get(this)?.abort();
+    eyedroppers.delete(this);
     document.removeEventListener('mousedown', this.onDocumentMouseDown);
   },
   methods: {
@@ -124,7 +133,36 @@ const ObsColorInput = defineComponent({
     handleColorChange(color: IColor) {
       this.setValueImpl(color);
     },
-    startEyedropper() {
+    async startEyedropper() {
+      if (windowsNativeEnabled) {
+        if (eyedroppers.has(this)) return;
+        const controller = new AbortController();
+        eyedroppers.set(this, controller);
+        try {
+          const EyeDropper = getEyeDropper();
+          if (!EyeDropper) {
+            dialog.showErrorBox(
+              '画面の色を取得できません',
+              'この環境では画面からの色取得に対応していません。カラーパレットで色を選択してください。',
+            );
+            throw new Error('Chromium EyeDropper is unavailable with NAIR_WINDOWS_ADDON enabled');
+          }
+          // Open directly in the click handler to retain Chromium's user activation.
+          const result = await new EyeDropper().open({ signal: controller.signal });
+          if (!controller.signal.aborted) {
+            const rgb = this.hexToRGB(result.sRGBHex);
+            this.setValue({ ...rgb, a: 1 });
+            this.closePicker();
+          }
+        } catch (error) {
+          if ((error as { name?: string })?.name !== 'AbortError') {
+            console.error('Failed to open the screen color picker', error);
+          }
+        } finally {
+          if (eyedroppers.get(this) === controller) eyedroppers.delete(this);
+        }
+        return;
+      }
       if (!colorPicker) return;
       colorPicker.startColorPicker(
         (data) => {

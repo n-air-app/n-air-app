@@ -35,9 +35,6 @@ importers:
       electron-window-state:
         specifier: 5.0.3
         version: 5.0.3
-      font-manager:
-        specifier: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/font-manager-1.2.10-win64.tar.gz
-        version: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/font-manager-1.2.10-win64.tar.gz
       fuse.js:
         specifier: ~7.5.0
         version: 7.5.0
@@ -53,9 +50,6 @@ importers:
       luxon:
         specifier: ^3.5.0
         version: 3.7.2
-      node-fontinfo:
-        specifier: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-fontinfo-1.1.12-win64.tar.gz
-        version: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-fontinfo-1.1.12-win64.tar.gz
       node-libuiohook:
         specifier: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-libuiohook-1.1.17-win64.tar.gz
         version: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-libuiohook-1.1.17-win64.tar.gz
@@ -3163,10 +3157,6 @@ packages:
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
 
-  font-manager@https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/font-manager-1.2.10-win64.tar.gz:
-    resolution: {tarball: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/font-manager-1.2.10-win64.tar.gz}
-    version: 1.0.8
-
   for-each@0.3.5:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
     engines: {node: '>= 0.4'}
@@ -4402,10 +4392,6 @@ packages:
     peerDependenciesMeta:
       encoding:
         optional: true
-
-  node-fontinfo@https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-fontinfo-1.1.12-win64.tar.gz:
-    resolution: {tarball: https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-fontinfo-1.1.12-win64.tar.gz}
-    version: 1.1.12
 
   node-gyp@12.4.0:
     resolution: {integrity: sha512-OMcPNvqTCFUnNaBlmdgq+lfNqY7gTiSmNRDjY3uAXRyudeKZEZxu3CLtjMQrx4zZxCX2b/mpNqTtwuCJgXhHkw==}
@@ -9599,10 +9585,6 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  font-manager@https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/font-manager-1.2.10-win64.tar.gz:
-    dependencies:
-      node-addon-api: 7.1.1
-
   for-each@0.3.5:
     dependencies:
       is-callable: 1.2.7
@@ -10992,10 +10974,6 @@ snapshots:
       whatwg-url: 5.0.0
     optionalDependencies:
       encoding: 0.1.13
-
-  node-fontinfo@https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/node-fontinfo-1.1.12-win64.tar.gz:
-    dependencies:
-      node-addon-api: 7.1.1
 
   node-gyp@12.4.0:
     dependencies:

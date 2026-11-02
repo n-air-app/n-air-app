@@ -9,7 +9,7 @@ import { getLastObsOp } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
 
 /**
- * obs-studio-node の独自ネイティブ IPC（obs64.exe との通信）が切断されたことを
+ * OBS backend（旧obs64.exeまたはobs_backend.exe）との通信切断を
  * アプリ全体で1度だけ検知・通知するサービス。
  *
  * 切断は obs64.exe(libobs) 側のクラッシュに起因し、obs-studio-node に再接続APIが
@@ -76,7 +76,13 @@ export class ObsIpcHealthService extends Service {
       defaultId: 0,
     });
     if (choice.response === 0) {
-      this.appService.relaunch();
+      if (process.env.NAIR_OBS_BACKEND === 'bridge') {
+        // 切断後のlibobs保存・解放は実行できないため、通常のshutdownを待たない。
+        remote.app.relaunch();
+        remote.app.exit(1);
+      } else {
+        this.appService.relaunch();
+      }
     }
     // 「いいえ」の場合も lost は解除しない: 再接続手段が無いため
     // ポーリング再開も再通知もしない（n-air-app#1380）

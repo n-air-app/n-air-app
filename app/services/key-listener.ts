@@ -7,6 +7,7 @@
 import path from 'path';
 
 import * as remote from '@electron/remote';
+import { getWindowsNative, isWindowsNativeEnabled } from 'util/windows-native';
 
 import { Service } from './core/service';
 
@@ -35,12 +36,16 @@ interface INodeLibuiohook {
 
 export class KeyListenerService extends Service {
   private libuiohook: INodeLibuiohook;
+  private windowsNativeEnabled = false;
 
   // key -> namepsace -> function
   bindings: Dictionary<Dictionary<IKeyBinding>> = {};
 
   init() {
-    this.libuiohook = remote.require(path.join(remote.app.getAppPath(), 'node_modules', 'node-libuiohook'));
+    this.windowsNativeEnabled = isWindowsNativeEnabled();
+    this.libuiohook = this.windowsNativeEnabled
+      ? getWindowsNative()
+      : remote.require(path.join(remote.app.getAppPath(), 'node_modules', 'node-libuiohook'));
   }
 
   unregisterAll(namespace = 'global') {
@@ -59,18 +64,19 @@ export class KeyListenerService extends Service {
     // If no other namespaces have bound this key, create a new key object
     // and binding it with libuiohook.
     if (!this.bindings[keystr]) {
+      const namespaceBindings: Dictionary<IKeyBinding> = {};
       const success = this.libuiohook.registerCallback({
         ...binding,
         callback: () => {
-          Object.keys(this.bindings[keystr]).forEach((namespace) => {
-            this.bindings[keystr][namespace].callback?.();
+          Object.keys(namespaceBindings).forEach((namespace) => {
+            namespaceBindings[namespace]?.callback?.();
           });
         },
       });
 
       if (!success) return;
 
-      this.bindings[keystr] = {};
+      this.bindings[keystr] = namespaceBindings;
     }
 
     this.bindings[keystr][namespace] = binding;
@@ -80,7 +86,13 @@ export class KeyListenerService extends Service {
 
   unregister(binding: IKeyBinding, namespace = 'global') {
     const keystr = this.getKeyString(binding);
+    if (!this.bindings[keystr]) return;
     delete this.bindings[keystr][namespace];
+
+    if (this.windowsNativeEnabled && Object.keys(this.bindings[keystr]).length === 0) {
+      this.libuiohook.unregisterCallback(binding);
+      delete this.bindings[keystr];
+    }
 
     // TODO: Node-libuiohook unbinding of individual keys does not work.
     // When that is fixed, this can be uncommented for efficiency.

@@ -1,24 +1,12 @@
 import Dropdown from 'components/shared/Dropdown.vue';
-import fontManager from 'font-manager';
 import groupBy from 'lodash/groupBy';
 import sortBy from 'lodash/sortBy';
 import { EFontStyle } from 'obs-studio-node';
+import { getAvailableFontsSync, IFontDescriptor } from 'util/system-fonts';
 import { defineComponent, PropType } from 'vue';
 
 import ObsFontSizeSelector from './ObsFontSizeSelector.vue';
 import { IObsFont, IObsInput } from './ObsInput';
-
-interface IFontDescriptor {
-  path: string;
-  postscriptName: string;
-  family: string;
-  style: string;
-  weight: number;
-  width: number;
-  italic: boolean;
-  oblique: boolean;
-  monospace: boolean;
-}
 
 interface IFontSelect extends HTMLElement {
   value: IFontDescriptor;
@@ -36,7 +24,7 @@ export default defineComponent({
   data() {
     return {
       testingAnchor: `Form/SystemFont/${this.value.name}`,
-      fonts: fontManager.getAvailableFontsSync() as IFontDescriptor[],
+      fonts: getAvailableFontsSync(),
     };
   },
   computed: {

@@ -40,6 +40,15 @@ Compile configures/builds the native `obs-bridge-local` preset and runs `pnpm ru
 Start only launches the app and uses normal N Air saved data by default (including writes).
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
+Pass `-WindowsNative` to explicitly try the separate `nair_windows.node` hotkey addon
+and Electron EyeDropper; existing key/color native packages remain the default.
+Font enumeration and file metadata use Windows WPF and JS in all startup modes,
+without font-manager/node-fontinfo native binaries. Windows PowerShell/WPF is required
+for the installed font selector.
+Bridge startup replaces the old crash-handler with main-process renderer monitoring
+and local-only backend minidumps under userData/CrashDumps/obs-backend.
+Legacy OSN startup retains the old handler. Backend dumps may contain credentials:
+never upload/share them and delete them after investigation. Forced termination does not generate a dump.
 After compiling, `native:test` runs all CTest tests serially
 with failure output and fails if no tests are found, without downloading or building.
 Use `-TestRegex '^transport$'` to select tests and `-PresetName name` for a custom preset.
