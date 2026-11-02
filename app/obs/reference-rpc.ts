@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { toRaw } from 'vue';
+import { markRaw, toRaw } from 'vue';
 
 import { Fader, Volmeter } from './audio-facade';
 import { BridgeError, BridgeSession } from './bridge-session';
@@ -228,7 +228,8 @@ export class ChildBridgeReferenceRpc implements ReferenceCodec {
           if (!proxy.deref() || !id.startsWith(`${item.epoch}:`)) this.proxies.delete(id);
         }
       }
-      const target: any = {};
+      // RPC getters must only run on explicit API access, not Vue's deep traversal.
+      const target: any = markRaw({});
       const request = (operation: ReferenceRequest['operation'], member: string, args?: unknown[]) =>
         this.request({ operation, member, args: this.encode(args), epoch: item.epoch, id: item.id });
       for (const name of item.methods) {

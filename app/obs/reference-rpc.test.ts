@@ -1,3 +1,5 @@
+import { isReactive, reactive, watch } from 'vue';
+
 import { Fader } from './audio-facade';
 import { BridgeSession, BridgeTransport } from './bridge-session';
 import { createCompatibilityFacade } from './compatibility-facade';
@@ -52,6 +54,39 @@ test('service-returned inputs survive structured clone and synchronously execute
   expect(decoded.array[0].session).toBeUndefined();
   expect(decoded.array[0].handle).toBeUndefined();
   expect(decoded.array[0].uid).toBeUndefined();
+});
+
+test('deep Vue watchers skip child RPC references after the owner disconnects', () => {
+  const { owner, session, calls } = setup();
+  let connected = true;
+  const send = jest.fn(request => connected
+    ? owner.execute(request)
+    : { ok: false as const, error: { code: 'session_closed', message: 'Backend owner is not connected' } });
+  const child = new ChildBridgeReferenceRpc(send);
+  const input = new InputSource(session, session.createHandle('input', 'source-1'));
+  const reference = child.decode(owner.encode(input));
+  const state = reactive({ sources: [reference], revision: 0 });
+  const changed = jest.fn();
+  connected = false;
+  const stop = watch(state, changed, { deep: true, flush: 'sync' });
+  try {
+    expect(isReactive(state.sources[0])).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+    expect(state.sources[0]).toBe(reference);
+    connected = true;
+    expect(reference.name).toBe('source-name');
+    send.mockClear();
+    connected = false;
+    expect(() => { state.revision++; }).not.toThrow();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(() => reference.name).toThrow('Backend owner is not connected');
+    expect(child.decode(owner.encode(input))).toBe(reference);
+    expect(owner.decode(child.encode(reference))).toBe(input);
+  } finally {
+    stop();
+  }
 });
 
 test('released RPC wrappers free registry capacity and cannot be encoded again', () => {
