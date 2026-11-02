@@ -35,7 +35,25 @@ pnpm run native:start
 取得物や生成した絶対パスは Git 管理しません。既存の手作業 SDK や個人の会話セッション資産は不要です。
 
 取得済みの入力はハッシュ等を検証して再利用し、毎回ダウンロードしません。
-`native:compile` は生成した `obs-bridge-local` preset で CMake Configure → Build を行い、
+メインの Streamlabs 版は従来どおり `native:setup` / `obs-bridge-local` / `build-portable` を使います。
+入力は `.local\obs-bridge-inputs`、ビルド先は `native\obs-bridge\build-portable` です。
+本家の検証用入口は `native:setup:upstream` とし、入力を `.local\obs-upstream-inputs`、
+ビルド先を `native\obs-bridge\build-upstream` に分離します。
+setup の成功後だけ `.local\obs-bridge-selection.json` に選択を保存します。失敗時は以前の選択を維持します。
+共通の compile/start/test はこの preset / ビルド先を参照し、供給元別の処理分岐は持ちません。
+選択ファイルがない場合のみ従来の portable 設定を使い、選択済み構成が未ビルドでも別構成にフォールバックしません。
+本家 33.0.1 は原典無改造での実験構成です。機能互換・配信・パッケージの受入検証は未完了です。
+本家 setup の manifest 照合は LF/CRLF のみを正規化し、以前の CRLF ハッシュも受け入れます。
+内容変更、取得バイナリやソースの改変は引き続き拒否します。
+
+最新 bridge の取り込み後、本家構成の CMake ビルド、runtime-layout / preview-resources /
+upstream-adapter / transport / backend-crash-dump と Windows addon 関連4件の CTest を確認済みです。
+Windows addon は multi-config generator でも起動スクリプトが参照するビルド直下へ出力します。
+アプリの開発コンパイル、型検査、スポイト・起動改善・クラッシュ監視等の関連7スイート88件、
+`-WindowsNative -CheckOnly` による本家構成の起動前検査も成功しています。
+これは取り込み後の実画面操作・録画・配信・配布版の受入確認を代替しません。
+
+`native:compile` は選択した preset で CMake Configure → Build を行い、
 続いて `pnpm run compile` で画面側を構築します。取得処理は行いません。
 入力やツールの場所が変わった場合は setup を再実行してください。
 通常の `compile` / `package:*` は native bridge を構築しません。

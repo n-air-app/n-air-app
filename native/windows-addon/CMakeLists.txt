@@ -17,8 +17,8 @@ function(add_windows_addon target)
   target_link_libraries(${target} PRIVATE "${NODE_LIBRARY}" delayimp user32 gdi32 dwmapi)
   target_link_options(${target} PRIVATE /DELAYLOAD:node.exe)
   set_target_properties(${target} PROPERTIES PREFIX "" SUFFIX ".node"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    LIBRARY_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}>"
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}>")
 endfunction()
 add_windows_addon(nair_windows)
 include(CTest)

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 
 import { BridgeError, BridgeSession } from './bridge-session';
@@ -32,6 +32,33 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
   requirePath(paths.addon, false);
   requirePath(paths.backend, false);
   requirePath(paths.runtime, true);
+  const upstreamManifest = path.join(paths.runtime, 'upstream-runtime-provenance.json');
+  if (existsSync(upstreamManifest)) {
+    const root = path.resolve(paths.runtime, '..', '..');
+    requirePath(path.join(root, 'data', 'libobs', 'default.effect'), false);
+    for (const plugin of ['image-source', 'obs-browser', 'obs-ffmpeg', 'obs-filters',
+      'obs-outputs', 'obs-x264', 'obs-text', 'obs-transitions', 'win-capture',
+      'win-dshow', 'win-wasapi', 'rtmp-services']) {
+      requirePath(path.join(root, 'core', plugin, `${plugin}.dll`), false);
+    }
+    requirePath(path.join(root, 'core', 'obs-browser', 'obs-browser-page.exe'), false);
+    requirePath(path.join(root, 'core', 'obs-browser', 'libcef.dll'), false);
+    const dll = path.join(paths.runtime, 'obs.dll');
+    const mux = path.join(paths.runtime, 'obs-ffmpeg-mux.exe');
+    requirePath(dll, false);
+    requirePath(mux, false);
+    try {
+      const provenance = JSON.parse(readFileSync(upstreamManifest, 'utf8').replace(/^\uFEFF/, ''));
+      if (provenance.version !== '33.0.1'
+        || provenance.commit !== '65c320b46e1af5c7a555161aea6182cdf7a8c524'
+        || provenance.obsSha256 !== digest(dll) || provenance.muxHelperSha256 !== digest(mux)) {
+        throw new Error('Runtime provenance mismatch');
+      }
+    } catch {
+      throw new BridgeError('invalid_runtime', 'Bridge runtime provenance is missing or does not match its binaries');
+    }
+    return;
+  }
   requirePath(path.join(paths.runtime, 'data', 'libobs'), true);
   requirePath(path.join(paths.runtime, 'obs-plugins', '64bit'), true);
   requirePath(path.join(paths.runtime, 'resources', 'roboto.png'), false);

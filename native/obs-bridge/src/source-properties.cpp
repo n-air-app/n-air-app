@@ -111,7 +111,10 @@ void Properties(obs_properties_t* properties, obs_data_t* settings, Json& result
     }
     case OBS_PROPERTY_INVALID:
     case OBS_PROPERTY_BUTTON:
-    case OBS_PROPERTY_CAPTURE: break;
+#if !NAIR_OBS_UPSTREAM
+    case OBS_PROPERTY_CAPTURE:
+#endif
+      break;
     default: throw Error("invalid_property", "Unsupported property type");
     }
     entry["details"] = std::move(detail);

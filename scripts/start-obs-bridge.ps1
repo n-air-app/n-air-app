@@ -12,8 +12,11 @@ $root = Split-Path -Parent $PSScriptRoot
 if ($ProfilePath) {
   $ProfilePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfilePath)
 }
+. (Join-Path $PSScriptRoot 'obs-bridge-selection.ps1')
 if (-not $BuildDirectory) {
-  $BuildDirectory = Join-Path $root 'native\obs-bridge\build-portable'
+  $selection = Get-ObsBridgeSelection $root
+  $BuildDirectory = $selection.binaryDirectory
+  Write-Host "OBS configuration: $($selection.supplier) $($selection.version) ($($selection.presetName))"
 }
 $BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 $runtimeFile = Join-Path $BuildDirectory 'bridge-runtime-path.txt'

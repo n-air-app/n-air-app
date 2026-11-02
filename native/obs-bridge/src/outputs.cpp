@@ -1,3 +1,4 @@
+#include "obs-adapter.hpp"
 #include "outputs.hpp"
 #include <util/platform.h>
 #include <util/bmem.h>
@@ -64,7 +65,7 @@ struct Outputs::Impl {
     uint64_t startedAt = 0;
     obs_service_t* service = nullptr;
     obs_encoder_t* video = nullptr;
-    obs_video_info* canvas = nullptr;
+    bridge_obs::VideoInfo* canvas = nullptr;
     bool usesStreamEncoder = false;
     std::string filePath;
     std::vector<obs_encoder_t*> audio;
@@ -95,7 +96,7 @@ struct Outputs::Impl {
   std::array<obs_service_t*, 2> serviceObjects{};
   Json streamSettings = Json::object(), recordSettings = Json::object();
   bool encoderSettingsSupplied = false;
-  std::array<obs_video_info*, 2> canvases{};
+  std::array<bridge_obs::VideoInfo*, 2> canvases{};
   std::array<std::unique_ptr<Entry>, 4> entries;
   uint64_t nextGeneration = 0;
   std::mutex mutex;
@@ -274,17 +275,17 @@ struct Outputs::Impl {
     entry.video = obs_video_encoder_create(EncoderId(id).c_str(), (entry.type + "_video_" + std::to_string(entry.index)).c_str(), settings.get(), nullptr);
     if (!entry.video) throw Failure("encoder_create_failed", "Video encoder is unavailable");
     auto* canvas = canvases[entry.index];
-    if (!canvas) canvas = obs_get_video_rendering_canvas();
+    if (!canvas) canvas = bridge_obs::RenderingCanvas();
     if (!canvas) throw Failure("video_not_initialized", "Output needs an initialized video canvas");
     entry.canvas = canvas;
     const bool streamingMix = entry.type == "streaming" || (entry.type == "replay-buffer"
-      && obs_get_replay_buffer_rendering_mode() == OBS_STREAMING_REPLAY_BUFFER_RENDERING);
-    const auto mode = obs_get_multiple_rendering()
-      ? (streamingMix ? OBS_STREAMING_VIDEO_RENDERING : OBS_RECORDING_VIDEO_RENDERING)
-      : OBS_MAIN_VIDEO_RENDERING;
-    auto* mix = obs_video_mix_get(canvas, mode);
+      && bridge_obs::GetReplayMode() == bridge_obs::OBS_STREAMING_REPLAY_BUFFER_RENDERING);
+    const auto mode = bridge_obs::MultipleRendering()
+      ? (streamingMix ? bridge_obs::OBS_STREAMING_VIDEO_RENDERING : bridge_obs::OBS_RECORDING_VIDEO_RENDERING)
+      : bridge_obs::OBS_MAIN_VIDEO_RENDERING;
+    auto* mix = bridge_obs::VideoMix(canvas, mode);
     if (!mix) throw Failure("video_not_initialized", "Output video mix is unavailable");
-    obs_encoder_set_video_mix(entry.video, mix);
+    bridge_obs::EncoderVideo(entry.video, mix);
     if (String("Output", "Mode", "Simple") == "Simple" && id.find("qsv") != std::string::npos && entry.type != "streaming") {
       auto* properties = obs_encoder_properties(entry.video);
       auto* control = properties ? obs_properties_get(properties, "rate_control") : nullptr;
@@ -306,10 +307,10 @@ struct Outputs::Impl {
     if (!encoder) throw Failure("encoder_create_failed", "Audio encoder is unavailable");
     entry.audio.push_back(encoder);
     obs_encoder_set_audio(encoder, obs_get_audio());
-    auto* canvas = canvases[entry.index] ? canvases[entry.index] : obs_get_video_rendering_canvas();
-    const bool stream = entry.type == "streaming" || (entry.type == "replay-buffer" && obs_get_replay_buffer_rendering_mode() == OBS_STREAMING_REPLAY_BUFFER_RENDERING);
-    auto* mix = canvas ? obs_video_mix_get(canvas, obs_get_multiple_rendering() ? (stream ? OBS_STREAMING_VIDEO_RENDERING : OBS_RECORDING_VIDEO_RENDERING) : OBS_MAIN_VIDEO_RENDERING) : nullptr;
-    if (mix) obs_encoder_set_video_mix(encoder, mix);
+    auto* canvas = canvases[entry.index] ? canvases[entry.index] : bridge_obs::RenderingCanvas();
+    const bool stream = entry.type == "streaming" || (entry.type == "replay-buffer" && bridge_obs::GetReplayMode() == bridge_obs::OBS_STREAMING_REPLAY_BUFFER_RENDERING);
+    auto* mix = canvas ? bridge_obs::VideoMix(canvas, bridge_obs::MultipleRendering() ? (stream ? bridge_obs::OBS_STREAMING_VIDEO_RENDERING : bridge_obs::OBS_RECORDING_VIDEO_RENDERING) : bridge_obs::OBS_MAIN_VIDEO_RENDERING) : nullptr;
+    if (mix) bridge_obs::EncoderVideo(encoder, mix);
     obs_output_set_audio_encoder(entry.output, encoder, slot);
   }
   void LocalSettings(Entry& entry, bool simple, bool streamEncoder, const char* forcedFormat = nullptr) {
@@ -332,9 +333,9 @@ struct Outputs::Impl {
       if (!prefix.empty()) naming = prefix + (prefix.back() == ' ' ? "" : " ") + naming;
       if (!suffix.empty()) naming += (suffix.front() == ' ' ? "" : " ") + suffix;
     }
-    auto* canvas = entry.canvas ? entry.canvas : obs_get_video_rendering_canvas();
+    auto* canvas = entry.canvas ? entry.canvas : bridge_obs::RenderingCanvas();
     if (!canvas) throw Failure("video_not_initialized", "Recording needs an initialized video canvas");
-    std::unique_ptr<char, decltype(&bfree)> generated(os_generate_formatted_filename(format.c_str(), spaces, naming.c_str(), canvas), bfree);
+    std::unique_ptr<char, decltype(&bfree)> generated(bridge_obs::Filename(format.c_str(), spaces, naming.c_str(), canvas), bfree);
     if (!generated) throw Failure("bad_path", "Cannot generate recording filename");
     auto filename = std::filesystem::u8path(generated.get());
     if (filename.is_absolute() || filename.has_parent_path()) throw Failure("bad_path", "Filename template must not contain a directory");
@@ -387,9 +388,9 @@ struct Outputs::Impl {
     entry->owner = this; entry->type = "recording"; entry->index = 0;
     entry->output = obs_output_create("ffmpeg_output", "raw_recording_output", nullptr, nullptr);
     if (!entry->output) throw Failure("output_create_failed", "FFmpeg recording plugin is unavailable");
-    auto* canvas = canvases[0] ? canvases[0] : obs_get_video_rendering_canvas();
+    auto* canvas = canvases[0] ? canvases[0] : bridge_obs::RenderingCanvas();
     entry->canvas = canvas;
-    auto* mix = canvas ? obs_video_mix_get(canvas, obs_get_multiple_rendering() ? OBS_RECORDING_VIDEO_RENDERING : OBS_MAIN_VIDEO_RENDERING) : nullptr;
+    auto* mix = canvas ? bridge_obs::VideoMix(canvas, bridge_obs::MultipleRendering() ? bridge_obs::OBS_RECORDING_VIDEO_RENDERING : bridge_obs::OBS_MAIN_VIDEO_RENDERING) : nullptr;
     if (!mix || !obs_get_audio()) throw Failure("video_not_initialized", "Recording media is not initialized");
     auto settings = Settings(Json::object());
     if (lossless) {
@@ -407,7 +408,7 @@ struct Outputs::Impl {
       const auto directory = String("AdvOut", "FFFilePath");
       if (!std::filesystem::is_directory(std::filesystem::u8path(directory))) throw Failure("bad_path", "FFmpeg recording directory does not exist");
       const auto extension = String("AdvOut", "FFExtension", "mkv");
-      std::unique_ptr<char, decltype(&bfree)> file(os_generate_formatted_filename(extension.c_str(), !Bool("AdvOut", "FFFileNameWithoutSpace"), String("Output", "FilenameFormatting", "%CCYY-%MM-%DD %hh-%mm-%ss").c_str(), canvas), bfree);
+      std::unique_ptr<char, decltype(&bfree)> file(bridge_obs::Filename(extension.c_str(), !Bool("AdvOut", "FFFileNameWithoutSpace"), String("Output", "FilenameFormatting", "%CCYY-%MM-%DD %hh-%mm-%ss").c_str(), canvas), bfree);
       if (!file) throw Failure("bad_path", "Cannot generate FFmpeg filename");
       auto name = std::filesystem::u8path(file.get());
       if (name.has_parent_path()) throw Failure("bad_path", "FFmpeg filename contains directory");
@@ -437,11 +438,15 @@ struct Outputs::Impl {
       obs_output_set_mixer(entry->output, track - 1);
     }
     entry->filePath = lossless || Bool("AdvOut", "FFOutputToFile") ? obs_data_get_string(settings.get(), "url") : "";
-    obs_output_set_media(entry->output, obs_video_mix_get_video(mix), obs_get_audio());
+    obs_output_set_media(entry->output, bridge_obs::MixVideo(mix), obs_get_audio());
     obs_output_update(entry->output, settings.get());
     StartOutput(std::move(entry), 2);
   }
   void Start(const std::string& type, int index) {
+#if NAIR_OBS_UPSTREAM
+    if (type == "replay-buffer")
+      throw Failure("unsupported_feature", "Experimental OBS 33 adapter does not implement stock replay-buffer save/shutdown lifecycle");
+#endif
     Check();
     const auto slot = Slot(type, index);
     if (entries[slot] && Active(*entries[slot])) return;
@@ -483,8 +488,8 @@ struct Outputs::Impl {
     if (!entry->output) throw Failure("output_create_failed", "Output plugin is unavailable");
     const bool streaming = type == "streaming";
     const auto quality = String("SimpleOutput", "RecQuality", "Stream");
-    const bool streamEncoder = streaming || (type == "replay-buffer" && obs_get_multiple_rendering()
-      && obs_get_replay_buffer_rendering_mode() == OBS_STREAMING_REPLAY_BUFFER_RENDERING)
+    const bool streamEncoder = streaming || (type == "replay-buffer" && bridge_obs::MultipleRendering()
+      && bridge_obs::GetReplayMode() == bridge_obs::OBS_STREAMING_REPLAY_BUFFER_RENDERING)
       || (simple ? quality == "Stream" : String("AdvOut", "RecEncoder", "none") == "none");
     if (!streaming && simple && quality == "Lossless") throw Failure("unsupported_config", "Lossless recording cannot provide a replay buffer");
     if (!streaming && simple && quality != "Stream" && quality != "Small" && quality != "HQ")
@@ -546,20 +551,20 @@ struct Outputs::Impl {
       obs_output_set_service(entry->output, entry->service);
     }
     Entry* shared = nullptr;
-    if (!obs_get_multiple_rendering()) {
+    if (!bridge_obs::MultipleRendering()) {
       if (index == 0 && streamEncoder && entries[0] && Active(*entries[0])) shared = entries[0].get();
       if (streaming && index == 0 && streamEncoder && entries[2] && Active(*entries[2])
         && (simple ? quality == "Stream" : String("AdvOut", "RecEncoder", "none") == "none")) shared = entries[2].get();
     }
     // Fixed OSN retains the recording encoder pair across recording/replay starts.
     // Reuse both members, including an idle pair, so replay never pairs a retained video with new audio.
-    if (!streaming && (!obs_get_multiple_rendering()
-      || obs_get_replay_buffer_rendering_mode() == OBS_RECORDING_REPLAY_BUFFER_RENDERING)) {
+    if (!streaming && (!bridge_obs::MultipleRendering()
+      || bridge_obs::GetReplayMode() == bridge_obs::OBS_RECORDING_REPLAY_BUFFER_RENDERING)) {
       auto& local = entries[type == "recording" ? 3 : 2];
       if (local && local->video && !local->audio.empty()) shared = local.get();
     }
     entry->usesStreamEncoder = streamEncoder;
-    entry->canvas = canvases[index] ? canvases[index] : obs_get_video_rendering_canvas();
+    entry->canvas = canvases[index] ? canvases[index] : bridge_obs::RenderingCanvas();
     if (shared && (shared->canvas != entry->canvas || shared->usesStreamEncoder != streamEncoder)) shared = nullptr;
     if (shared && shared->video) {
       entry->video = obs_encoder_get_ref(shared->video);
@@ -709,7 +714,7 @@ void Outputs::InvalidatePreparedOutputs() {
   if (IsActive()) throw Failure("output_active", "Cannot invalidate prepared outputs while outputs are active");
   for (auto& entry : impl_->entries) entry.reset();
 }
-bool Outputs::UsesVideo(const obs_video_info* canvas) const {
+bool Outputs::UsesVideo(const bridge_obs::VideoInfo* canvas) const {
   for (size_t slot = 0; slot < impl_->entries.size(); ++slot) {
     const auto& entry = impl_->entries[slot];
     if (entry && impl_->Active(*entry)) {
@@ -718,7 +723,7 @@ bool Outputs::UsesVideo(const obs_video_info* canvas) const {
   }
   return false;
 }
-void Outputs::ForgetVideo(const obs_video_info* canvas) {
+void Outputs::ForgetVideo(const bridge_obs::VideoInfo* canvas) {
   if (UsesVideo(canvas)) throw Failure("output_active", "Cannot remove an active output canvas");
   // Inactive encoders still hold mix references. Release them before a canvas reset/removal.
   for (auto& entry : impl_->entries) {
@@ -728,7 +733,7 @@ void Outputs::ForgetVideo(const obs_video_info* canvas) {
   for (auto& used : impl_->canvases) if (used == canvas) used = nullptr;
 }
 void Outputs::Stop(std::chrono::steady_clock::time_point deadline) { impl_->Stop(deadline); }
-Outputs::Json Outputs::Operation(const std::string& operation, const Json& args, obs_video_info* resolvedVideo) {
+Outputs::Json Outputs::Operation(const std::string& operation, const Json& args, bridge_obs::VideoInfo* resolvedVideo) {
   // Event transport failure must not prevent an explicit stop or reset interlock query.
   if (operation != "output.stop" && operation != "output.isActive") impl_->Check();
   static const std::map<std::string, size_t> arity{{"output.subscribe", 0}, {"output.unsubscribe", 0},
@@ -765,6 +770,10 @@ Outputs::Json Outputs::Operation(const std::string& operation, const Json& args,
     if (type == "streaming") throw Failure("invalid_argument", "Streaming has no local file");
     return impl_->LastFile(type);
   }
+#if NAIR_OBS_UPSTREAM
+  if (operation == "output.saveReplay")
+    throw Failure("unsupported_feature", "Experimental OBS 33 adapter does not implement stock replay-buffer save/shutdown lifecycle");
+#endif
   if (operation == "output.saveReplay" || operation == "output.splitFile") {
     auto& entry = impl_->entries[operation == "output.saveReplay" ? 3 : 2];
     if (!entry || !impl_->Active(*entry)) throw Failure("output_inactive", "Output is not active");

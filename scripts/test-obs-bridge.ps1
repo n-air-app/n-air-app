@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$PresetName = 'obs-bridge-local',
+  [string]$PresetName,
   [string]$TestRegex = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -13,6 +13,7 @@ function Test-ObsBridge([string]$Root, [string]$Ctest, [string]$Preset, [string]
 function Invoke-ObsBridgeTest {
   $root = Split-Path $PSScriptRoot -Parent
   Assert-BridgeCompileNode
+  if (-not $PresetName) { $script:PresetName = (Get-ObsBridgeSelection $root).presetName }
   $toolchain = Get-BridgeCompileToolchain $root $PresetName
   $ctest = Join-Path (Split-Path $toolchain.cmake -Parent) 'ctest.exe'
   Require-File $ctest

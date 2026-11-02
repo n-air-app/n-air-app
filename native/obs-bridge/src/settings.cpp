@@ -1,3 +1,4 @@
+#include "obs-adapter.hpp"
 #include "settings.hpp"
 #include <windows.h>
 #include <dshow.h>
@@ -363,6 +364,9 @@ void ValidateAgainst(const Json& groups, const Json& schema) {
 void WriteConfig(config_t* config, const char* section, const Json& parameters) {
   for (const auto& p : parameters) {
     auto name = Text(p.at("name")); const auto& value = p.at("currentValue");
+#if NAIR_OBS_UPSTREAM
+    if (name == "fileCaching") continue; // Preserve the fork preference while this capability is unavailable.
+#endif
     if (value.is_boolean()) config_set_bool(config, section, name.c_str(), value.get<bool>());
     else if (value.is_number_integer()) config_set_int(config, section, name.c_str(), value.get<int64_t>());
     else if (value.is_number()) config_set_double(config, section, name.c_str(), value.get<double>());
@@ -386,7 +390,11 @@ obs_service_t* Service(const Context& context, int index) {
 }
 Json Stream(const Context& context, int index) {
   auto* service = Service(context, index);
+#if NAIR_OBS_UPSTREAM
+  const bool enabled = context.videoSettingsEnabled && context.videoSettingsEnabled();
+#else
   const bool enabled = obs_service_is_ready_to_update(service);
+#endif
   auto types = Json::array(); const char* type;
   for (size_t i = 0; obs_enum_service_types(i, &type); ++i) {
     const auto* label = obs_service_get_display_name(type);
@@ -416,8 +424,10 @@ void SaveStream(const Context& context, int index, const Json& groups) {
     throw Failure("settings_dependency_unavailable", "Service setter and config directory are required");
   RequireIdle(context);
   auto* current = Service(context, index);
+#if !NAIR_OBS_UPSTREAM
   if (!obs_service_is_ready_to_update(current))
     throw Failure("output_active", "Service is not ready to update");
+#endif
   ValidateAgainst(groups, Stream(context, index));
   const auto type = Text(groups.at(0).at("parameters").at(0).at("currentValue"));
   if (type.empty()) throw Failure("invalid_argument", "Service type must not be empty");
@@ -502,13 +512,24 @@ Json Advanced(const Context& context) {
   }
   add("Network", basic, "Output", Json::array({{"BindIP", List, "Bind to IP", ips}, {"DynamicBitrate", Bool, "Dynamically change bitrate when dropping frames while streaming"}, {"NewSocketLoopEnable", Bool, "Enable new networking code"}, {"LowLatencyEnable", Bool, "Low latency mode"}}));
   add("Sources", global, "General", Json::array({{"BrowserHWAccel", Bool, "Enable Browser Source Hardware Acceleration (requires a restart)"}}));
+#if NAIR_OBS_UPSTREAM
+  add("Media Files", global, "General", Json::array({{"fileCaching", Bool, "Media file caching (unsupported by stock OBS 33)"}}));
+  groups.back()["parameters"][0]["currentValue"] = false;
+  groups.back()["parameters"][0]["enabled"] = false;
+#else
   add("Media Files", global, "General", Json::array({{"fileCaching", Bool, "Enable media file caching"}}));
+#endif
   return groups;
 }
 void SaveAdvanced(const Context& context, const Json& groups) {
   if (!context.updateSourceCache || !context.advancedVideoChanged)
     throw Failure("settings_dependency_unavailable", "Advanced settings require video and cache hooks");
   auto schema = Advanced(context); ValidateAgainst(groups, schema);
+#if NAIR_OBS_UPSTREAM
+  for (const auto& group : groups) for (const auto& parameter : group.at("parameters"))
+    if (Text(parameter.at("name")) == "fileCaching" && parameter.at("currentValue").get<bool>())
+      throw Failure("unsupported_feature", "Stock OBS 33 does not support media file caching");
+#endif
   const auto priority = Text(groups.at(0).at("parameters").at(0).at("currentValue"));
   DWORD priorityClass = 0;
   if (priority == "High") priorityClass = HIGH_PRIORITY_CLASS;
@@ -749,7 +770,7 @@ Json Output(const Context& context) {
   }
   auto replay = Json::array(); add(replay, "RecRB", Bool, "Enable Replay Buffer");
   if (config_get_bool(config, section, "RecRB")) add(replay, "RecRBTime", "OBS_PROPERTY_INT", "Maximum Replay Time (Seconds)", Json::array(), 0, 21599);
-  if (obs_get_multiple_rendering()) add(replay, "replayBufferUseStreamOutput", Bool, "Use stream output");
+  if (bridge_obs::MultipleRendering()) add(replay, "replayBufferUseStreamOutput", Bool, "Use stream output");
   groups.push_back(Group("Replay Buffer", replay)); return groups;
 }
 void SaveOutput(const Context& context, const Json& groups) {
@@ -814,8 +835,8 @@ void SaveOutput(const Context& context, const Json& groups) {
     context.setEncoderSettings(stream, record);
     PersistDocument(context, "streamEncoder.json", stream); PersistDocument(context, "recordEncoder.json", record);
   }
-  if (config_get_bool(config, section, "replayBufferUseStreamOutput")) obs_set_replay_buffer_rendering_mode(OBS_STREAMING_REPLAY_BUFFER_RENDERING);
-  else obs_set_replay_buffer_rendering_mode(OBS_RECORDING_REPLAY_BUFFER_RENDERING);
+  if (config_get_bool(config, section, "replayBufferUseStreamOutput")) bridge_obs::SetReplayMode(bridge_obs::OBS_STREAMING_REPLAY_BUFFER_RENDERING);
+  else bridge_obs::SetReplayMode(bridge_obs::OBS_RECORDING_REPLAY_BUFFER_RENDERING);
   Flush(config); context.outputsChanged();
 }
 std::string Utf8(const wchar_t* text) {

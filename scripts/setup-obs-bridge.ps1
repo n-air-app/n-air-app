@@ -2,8 +2,10 @@
 param(
   [string]$InputsDirectory,
   [string]$RtvcBaselinePackage,
-  [string]$PresetName = 'obs-bridge-local',
-  [string]$BinaryDirectory
+  [string]$PresetName,
+  [string]$BinaryDirectory,
+  [ValidateSet('current', 'streamlabs', 'upstream')]
+  [string]$Supplier = 'current'
 )
 $ErrorActionPreference = 'Stop'
 # pnpm/PowerShell 7 can pass its module path into Windows PowerShell 5.1, including child processes.
@@ -464,4 +466,22 @@ function Invoke-ObsBridgeSetup {
   Write-Output 'Inputs ready. Run pnpm run native:compile, then pnpm run native:start.'
   Write-Output 'No build, application install, authentication change, or runtime plugin deployment was performed.'
 }
-if ($MyInvocation.InvocationName -ne '.') { Invoke-ObsBridgeSetup }
+. (Join-Path $PSScriptRoot 'obs-bridge-selection.ps1')
+function Invoke-SelectedObsBridgeSetup {
+  $root = Split-Path $PSScriptRoot -Parent
+  if (-not $PresetName) { $script:PresetName = if ($Supplier -eq 'current') { 'obs-bridge-local' } else { "obs-bridge-$Supplier" } }
+  if (-not $BinaryDirectory) {
+    $script:BinaryDirectory = Join-Path $root $(if ($Supplier -eq 'current') { 'native\obs-bridge\build-portable' } else { "native\obs-bridge\build-$Supplier" })
+  }
+  if ($Supplier -eq 'upstream') {
+    . (Join-Path $PSScriptRoot 'setup-obs-upstream.ps1')
+    $ready = Invoke-ObsUpstreamSetup -InputsDirectory $InputsDirectory -PresetName $PresetName -BinaryDirectory $BinaryDirectory
+    Write-ObsBridgeSelection $root $ready.presetName $ready.binaryDirectory $ready.supplier $ready.version
+  } else {
+    if (-not $InputsDirectory -and $Supplier -eq 'streamlabs') { $script:InputsDirectory = Join-Path $root '.local\obs-streamlabs-inputs' }
+    Invoke-ObsBridgeSetup
+    Write-ObsBridgeSelection $root $PresetName $BinaryDirectory $Supplier '30.2.4sl41'
+  }
+  Write-Output "Selected OBS configuration: $Supplier ($PresetName)"
+}
+if ($MyInvocation.InvocationName -ne '.') { Invoke-SelectedObsBridgeSetup }

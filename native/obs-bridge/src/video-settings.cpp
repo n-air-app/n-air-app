@@ -1,3 +1,4 @@
+#include "obs-adapter.hpp"
 #include "video-settings.hpp"
 #include "backend-error.hpp"
 
@@ -23,14 +24,14 @@ std::vector<std::pair<uint32_t, uint32_t>> DisplayResolutions() {
   return result;
 }
 
-Json VideoInfo(const obs_video_info& info) {
+Json VideoInfo(const bridge_obs::VideoInfo& info) {
   return {{"fpsNum", info.fps_num}, {"fpsDen", info.fps_den}, {"fpsType", info.fps_type},
     {"baseWidth", info.base_width}, {"baseHeight", info.base_height},
     {"outputWidth", info.output_width}, {"outputHeight", info.output_height},
     {"outputFormat", info.output_format}, {"colorspace", info.colorspace},
     {"range", info.range}, {"scaleType", info.scale_type}};
 }
-obs_video_info UpdatedVideo(obs_video_info info, const Json& settings) {
+bridge_obs::VideoInfo UpdatedVideo(bridge_obs::VideoInfo info, const Json& settings) {
   info.fps_num = settings.at("fpsNum").get<uint32_t>();
   info.fps_den = settings.at("fpsDen").get<uint32_t>();
   info.fps_type = settings.at("fpsType").get<uint32_t>();
@@ -54,7 +55,7 @@ obs_video_info UpdatedVideo(obs_video_info info, const Json& settings) {
   return info;
 }
 
-void DefaultVideoResolution(obs_video_info* canvas) {
+void DefaultVideoResolution(bridge_obs::VideoInfo* canvas) {
   std::pair<uint32_t, uint32_t> dimensions{};
   EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
     MONITORINFO info{sizeof(MONITORINFO)};
@@ -161,7 +162,8 @@ void SetLegacyVideo(config_t* config, const Json& value) {
   config_set_string(config, "Video", "ColorSpace", ColorspaceName(value.at("colorspace").get<uint32_t>()));
   config_set_string(config, "Video", "ColorRange", value.at("range").get<uint32_t>() == VIDEO_RANGE_FULL ? "Full" : "Partial");
   config_set_string(config, "Video", "ScaleType", ScaleName(value.at("scaleType").get<uint32_t>()));
-  config_save_safe(config, "tmp", nullptr);
+  if (config_save_safe(config, "tmp", nullptr) != CONFIG_SUCCESS)
+    throw Error("settings_save_failed", "Cannot persist OBS video settings config");
 }
 
 }

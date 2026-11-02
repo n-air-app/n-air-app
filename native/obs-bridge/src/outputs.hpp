@@ -1,5 +1,7 @@
 #pragma once
 
+#include "obs-adapter.hpp"
+
 #include <obs.h>
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
@@ -34,7 +36,7 @@ public:
   Json GetServiceDocument(int index) const;
   Json GetEncoderSettings(bool recording) const;
   void SetEncoderSettings(const Json& streaming, const Json& recording);
-  Json Operation(const std::string& operation, const Json& args, obs_video_info* resolvedVideo = nullptr);
+  Json Operation(const std::string& operation, const Json& args, bridge_obs::VideoInfo* resolvedVideo = nullptr);
   struct PerformanceCounter {
     bool active = false;
     uint64_t generation = 0;
@@ -49,9 +51,9 @@ public:
   bool StreamsInactive() const;
   // Requires all outputs idle; keeps canvas assignments, configs, and service documents.
   void InvalidatePreparedOutputs();
-  bool UsesVideo(const obs_video_info* canvas) const;
+  bool UsesVideo(const bridge_obs::VideoInfo* canvas) const;
   // Call BEFORE resetting/removing the canvas, including an unchanged canvas identity.
-  void ForgetVideo(const obs_video_info* canvas);
+  void ForgetVideo(const bridge_obs::VideoInfo* canvas);
   // Completes a replay mux already signaled as writing before releasing outputs.
   // Invoke before backend teardown; transport hard-close cannot guarantee saved files.
   // Waits at most 45s for mux completion (SDK drain/kill budget is 35s);

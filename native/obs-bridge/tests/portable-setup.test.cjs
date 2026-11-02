@@ -206,6 +206,49 @@ test('native test entry point checks setup and propagates failures', windows, ()
     Test-ObsBridge $fixture 'fixture-ctest.exe' 'custom-preset' ''`), /Native tests.*failed with exit code 7/);
 }));
 
+test('selection preserves legacy defaults and round-trips either supplier without building', windows, () => fixture(directory => {
+  passed(ps(directory, `
+    $legacy=Get-ObsBridgeSelection $fixture;
+    if ($legacy.presetName -ne 'obs-bridge-local' -or $legacy.binaryDirectory -ne (Join-Path $fixture 'native\\obs-bridge\\build-portable')) { throw 'Legacy defaults changed' };
+    foreach ($supplier in @('streamlabs','upstream')) {
+      $binary=Join-Path $fixture "build-$supplier";
+      Write-ObsBridgeSelection $fixture "obs-bridge-$supplier" $binary $supplier 'test-version';
+      $selected=Get-ObsBridgeSelection $fixture;
+      if ($selected.presetName -ne "obs-bridge-$supplier" -or $selected.binaryDirectory -ne $binary) { throw 'Selection mismatch' };
+      if (Test-Path -LiteralPath $binary) { throw 'Selection must not build' }
+    }`));
+}));
+
+test('invalid selection fails closed without replacing the prior selection', windows, () => fixture(directory => {
+  const local = path.join(directory, '.local');
+  fs.mkdirSync(local);
+  const selection = path.join(local, 'obs-bridge-selection.json');
+  const content = JSON.stringify({ schemaVersion: 1, owner: 'user-owned', presetName: 'legacy', binaryDirectory: directory, supplier: 'current', version: 'test' });
+  fs.writeFileSync(selection, content);
+  failed(ps(directory, `Get-ObsBridgeSelection $fixture`), /Invalid bridge selection/);
+  failed(ps(directory, `Write-ObsBridgeSelection $fixture 'next' $fixture 'upstream' '33.0.1'`), /Invalid bridge selection/);
+  assert.equal(fs.readFileSync(selection, 'utf8'), content);
+}));
+
+test('compile and test resolve selection without supplier-specific execution', windows, () => fixture(directory => {
+  for (const entry of ['compile', 'test']) {
+    passed(ps(directory, `
+      . ${quote(path.join(root, 'scripts', `${entry}-obs-bridge.ps1`))};
+      function Assert-BridgeCompileNode {};
+      function Get-ObsBridgeSelection { @{presetName='fixture-selected'} };
+      function Get-BridgeCompileToolchain($root,$preset) {
+        if ($preset -ne 'fixture-selected') { throw 'Selected preset ignored' };
+        @{cmake=(Join-Path $PSHOME 'powershell.exe')}
+      };
+      function Build-ObsBridge($root,$cmake,$preset) { if ($preset -ne 'fixture-selected') { throw 'Wrong build' } };
+      function Require-File {};
+      function Test-ObsBridge($root,$ctest,$preset,$regex) { if ($preset -ne 'fixture-selected') { throw 'Wrong test' } };
+      ${entry === 'compile' ? 'Invoke-ObsBridgeCompile' : 'Invoke-ObsBridgeTest'}`));
+    const content = fs.readFileSync(path.join(root, 'scripts', `${entry}-obs-bridge.ps1`), 'utf8');
+    assert.doesNotMatch(content, /Supplier|streamlabs|upstream/);
+  }
+}));
+
 test('compile preserves custom preset and refuses missing setup without acquisition', windows, () => fixture(directory => {
   passed(ps(directory, `
     . ${quote(compileScript)} -PresetName 'custom-preset';

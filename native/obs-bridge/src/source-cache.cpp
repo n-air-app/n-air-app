@@ -1,4 +1,5 @@
 #include "source-cache.hpp"
+#include "obs-adapter.hpp"
 
 #include <util/platform.h>
 #include <algorithm>
@@ -34,6 +35,9 @@ struct Call {
   ~Call() { calldata_free(&value); }
 };
 bool IsMedia(obs_source_t* source) {
+#if NAIR_OBS_UPSTREAM
+  return false; // The stock plugin has no cache procedures; ordinary playback remains available.
+#endif
   const char* id = source ? obs_source_get_unversioned_id(source) : nullptr;
   return id && std::strcmp(id, "ffmpeg_source") == 0;
 }
@@ -175,6 +179,10 @@ struct SourceCache::Impl {
   bool enabled = true, stopping = false, busy = false;
 
   explicit Impl(Reporter value) : reporter(std::move(value)) {
+#if NAIR_OBS_UPSTREAM
+    enabled = false;
+    return;
+#endif
     const uint64_t ram = os_get_sys_total_size();
     if (!ram) throw Failure("source_cache_memory_failed", "Cannot determine physical RAM cache budget");
     budget = std::min<uint64_t>(2004800000ULL, ram / 2);
@@ -401,6 +409,9 @@ void SourceCache::NotifyVisibilityChanged(obs_source_t* source) {
   impl_->wake.notify_all();
 }
 void SourceCache::Reevaluate(bool enabled) {
+#if NAIR_OBS_UPSTREAM
+  if (enabled) throw Failure("unsupported_feature", "OBS 33 ffmpeg_source does not implement media file caching");
+#endif
   CheckFailure();
   std::lock_guard<std::mutex> lock(impl_->mutex);
   if (impl_->stopping) throw Failure("source_cache_shutdown", "Source cache is shut down");

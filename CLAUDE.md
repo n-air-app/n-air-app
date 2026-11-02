@@ -28,7 +28,8 @@ pnpm run compile    # Build development assets
 pnpm start          # Run application
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
-pnpm run native:setup # Acquire/reuse pinned inputs and generate local presets (Windows x64)
+pnpm run native:setup # Prepare/select the primary Streamlabs portable configuration (Windows x64)
+pnpm run native:setup:upstream # Prepare/select unmodified OBS 33.0.1 (experimental)
 pnpm run native:compile # Build native bridge, then compile app assets
 pnpm run native:start # Opt-in bridge using the CMake-selected runtime
 pnpm run native:test # Run CTest against the built native bridge (no build/download)
@@ -36,7 +37,12 @@ pnpm run native:test # Run CTest against the built native bridge (no build/downl
 
 **OBS bridge:** Run `native:setup` → `native:compile` → `native:start`.
 Setup acquires/reuses verified inputs and generates local presets, without building.
-Compile configures/builds the native `obs-bridge-local` preset and runs `pnpm run compile`.
+Setup selects a preset and binary directory in `.local/obs-bridge-selection.json` only after succeeding.
+Streamlabs remains the primary `native:setup` / `obs-bridge-local` / `build-portable` configuration;
+experimental upstream uses separate input and build directories. A failed setup leaves the previous selection unchanged.
+Compile configures/builds the selected preset and runs `pnpm run compile`.
+Compile/start/test do not branch on the supplier; without a selection file they retain the original portable defaults.
+Upstream parity and runtime acceptance are not yet verified; do not use it as a release replacement.
 Start only launches the app and uses normal N Air saved data by default (including writes).
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.

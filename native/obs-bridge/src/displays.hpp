@@ -1,5 +1,7 @@
 #pragma once
 
+#include "obs-adapter.hpp"
+
 #include <obs.h>
 #include <nlohmann/json.hpp>
 #include <memory>
@@ -23,11 +25,11 @@ public:
 
   // For create/createSourcePreview, backend resolves args[4] to its live canvas.
   // A null argument selects libobs' default canvas; a non-null unresolved ID must fail.
-  Json Operation(const std::string& operation, const Json& args, obs_video_info* canvas = nullptr);
-  // Must precede obs_remove_video_info, including shutdown; waits for draw callbacks.
-  void DetachCanvas(obs_video_info* canvas);
-  // Only after obs_remove_video_info fails, while the original canvas is still live.
-  void RestoreCanvas(obs_video_info* canvas);
+  Json Operation(const std::string& operation, const Json& args, bridge_obs::VideoInfo* canvas = nullptr);
+  // Must precede bridge_obs::RemoveVideo, including shutdown; waits for draw callbacks.
+  void DetachCanvas(bridge_obs::VideoInfo* canvas);
+  // Only after bridge_obs::RemoveVideo fails, while the original canvas is still live.
+  void RestoreCanvas(bridge_obs::VideoInfo* canvas);
   void Stop();
 
 private:

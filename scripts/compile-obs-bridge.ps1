@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$PresetName = 'obs-bridge-local'
+  [string]$PresetName
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'setup-obs-bridge.ps1') -PresetName $PresetName
@@ -45,6 +45,7 @@ function Assert-BridgeCompileNode {
 function Invoke-ObsBridgeCompile {
   $root = Split-Path $PSScriptRoot -Parent
   Assert-BridgeCompileNode
+  if (-not $PresetName) { $script:PresetName = (Get-ObsBridgeSelection $root).presetName }
   $toolchain = Get-BridgeCompileToolchain $root $PresetName
   Get-Command pnpm.cmd -ErrorAction Stop | Out-Null
   Build-ObsBridge $root $toolchain.cmake $PresetName

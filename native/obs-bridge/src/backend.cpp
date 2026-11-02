@@ -1,3 +1,5 @@
+#include "obs-adapter.hpp"
+#include "runtime-layout.hpp"
 #include <windows.h>
 #include <obs.h>
 #include "audio-meters.hpp"
@@ -54,7 +56,7 @@ class Backend {
   std::map<obs_sceneitem_t*, std::string> itemIds;
   uint64_t nextItemId = 0;
   uint64_t nextVideoId = 0;
-  std::map<std::string, obs_video_info*> videos;
+  std::map<std::string, bridge_obs::VideoInfo*> videos;
   bridge_audio::Faders faders;
   std::unique_ptr<AudioMeters> meters;
   std::unique_ptr<Displays> displays;
@@ -68,10 +70,16 @@ class Backend {
   std::unique_ptr<config_t, decltype(&config_close)> basicConfig{nullptr, config_close};
   std::unique_ptr<config_t, decltype(&config_close)> globalConfig{nullptr, config_close};
   std::string configDirectory;
+#if NAIR_OBS_UPSTREAM
+  struct RuntimeDllDirectory {
+    DLL_DIRECTORY_COOKIE cookie = nullptr;
+    ~RuntimeDllDirectory() { if (cookie) RemoveDllDirectory(cookie); }
+  } runtimeDllDirectory;
+#endif
 
   void InitializeContextDefaults(config_t* basic, config_t* global) {
     bridge_settings::InitializeDefaults(basic);
-    obs_video_info defaults{};
+    bridge_obs::VideoInfo defaults{};
     bridge_video::DefaultVideoResolution(&defaults);
     config_set_default_uint(basic, "Video", "BaseCX", defaults.base_width);
     config_set_default_uint(basic, "Video", "BaseCY", defaults.base_height);
@@ -144,8 +152,8 @@ class Backend {
   void ApplyAdvancedVideo() {
     if (outputs->IsActive() || substream->IsActive() || !AllOutputsInactive())
       throw Error("output_active", "Cannot apply advanced video settings while an output is active");
-    obs_video_info first{};
-    if (!obs_get_video_info(&first))
+    bridge_obs::VideoInfo first{};
+    if (!bridge_obs::GetVideoInfo(&first))
       throw Error("not_initialized", "Video is not initialized");
     substream->Shutdown();
     outputs->InvalidatePreparedOutputs();
@@ -157,7 +165,7 @@ class Backend {
     first.output_format = static_cast<video_format>(bridge_video::ConfigFormat(basicConfig.get(), "AdvVideo"));
     first.colorspace = static_cast<video_colorspace>(bridge_video::ConfigColorspace(basicConfig.get(), "AdvVideo"));
     first.range = static_cast<video_range_type>(bridge_video::ConfigRange(basicConfig.get(), "AdvVideo"));
-    if (obs_reset_video(&first) != OBS_VIDEO_SUCCESS)
+    if (bridge_obs::ResetVideo(&first) != OBS_VIDEO_SUCCESS)
       throw Error("settings_apply_failed", "Cannot reset advanced video settings");
     obs_set_video_levels(static_cast<float>(config_get_uint(basicConfig.get(), "Video", "SdrWhiteLevel")),
       static_cast<float>(config_get_uint(basicConfig.get(), "Video", "HdrNominalPeakLevel")));
@@ -166,7 +174,7 @@ class Backend {
   }
   Json VideoOperation(const std::string& operation, const Json& args) {
     if (operation == "video.create") {
-      auto* canvas = obs_create_video_info();
+      auto* canvas = bridge_obs::CreateVideo();
       if (!canvas) throw Error("video_create_failed", "Cannot create video canvas");
       bridge_video::DefaultVideoResolution(canvas);
       const auto id = std::to_string(++nextVideoId);
@@ -190,16 +198,16 @@ class Backend {
       outputs->ForgetVideo(canvas);
       std::vector<obs_sceneitem_t*> linkedItems;
       for (const auto& entry : items) {
-        if (obs_sceneitem_get_canvas(entry.second) == canvas) {
+        if (bridge_obs::ItemCanvas(entry.second) == canvas) {
           linkedItems.push_back(entry.second);
-          obs_sceneitem_set_canvas(entry.second, nullptr);
+          bridge_obs::SetItemCanvas(entry.second, nullptr);
         }
       }
       displays->DetachCanvas(canvas);
-      if (obs_remove_video_info(canvas) == OBS_VIDEO_SUCCESS) videos.erase(found);
+      if (bridge_obs::RemoveVideo(canvas) == OBS_VIDEO_SUCCESS) videos.erase(found);
       else {
         displays->RestoreCanvas(canvas);
-        for (auto item : linkedItems) obs_sceneitem_set_canvas(item, canvas);
+        for (auto item : linkedItems) bridge_obs::SetItemCanvas(item, canvas);
       }
       return nullptr;
     }
@@ -207,8 +215,8 @@ class Backend {
     if (operation == "video.get") {
       if (property == "video") return bridge_video::VideoInfo(*canvas);
       if (property == "skippedFrames" || property == "encodedFrames") {
-        auto* mix = obs_video_mix_get(canvas, obs_get_video_rendering_mode());
-        auto* video = mix ? obs_video_mix_get_video(mix) : nullptr;
+        auto* mix = bridge_obs::VideoMix(canvas, bridge_obs::GetRenderingMode());
+        auto* video = mix ? bridge_obs::MixVideo(mix) : nullptr;
         if (!video) throw Error("not_initialized", "Video output is not initialized");
         return property == "skippedFrames" ? video_output_get_skipped_frames(video) : video_output_get_total_frames(video);
       }
@@ -229,7 +237,7 @@ class Backend {
         updated.graphics_module = "libobs-d3d11.dll";
         updated.adapter = 0;
         updated.gpu_conversion = true;
-        if (obs_set_video_info(canvas, &updated) == OBS_VIDEO_SUCCESS)
+        if (bridge_obs::SetVideo(canvas, &updated) == OBS_VIDEO_SUCCESS)
           obs_set_video_levels(static_cast<float>(config_get_uint(basicConfig.get(), "Video", "SdrWhiteLevel")),
             static_cast<float>(config_get_uint(basicConfig.get(), "Video", "HdrNominalPeakLevel")));
       } catch (const Error& error) {
@@ -304,6 +312,8 @@ class Backend {
         blendingMode = transform.at("blendingMode").get<uint32_t>();
         blendingMethod = transform.at("blendingMethod").get<uint32_t>();
       }
+      bridge_obs::ValidateVisibility(streamVisible, recordingVisible);
+      bridge_obs::ValidateSceneCanvas(scene, canvas);
       auto* item = obs_scene_add(scene, input.get());
       if (!item) return nullptr;
       if (args.size() > 2) {
@@ -312,13 +322,13 @@ class Backend {
         obs_sceneitem_set_rot(item, rotation);
         obs_sceneitem_set_crop(item, &crop);
         obs_sceneitem_set_visible(item, visible);
-        obs_sceneitem_set_stream_visible(item, streamVisible);
-        obs_sceneitem_set_recording_visible(item, recordingVisible);
+        bridge_obs::SetStreamVisible(item, streamVisible);
+        bridge_obs::SetRecordingVisible(item, recordingVisible);
         obs_sceneitem_set_scale_filter(item, static_cast<obs_scale_type>(scaleFilter));
         obs_sceneitem_set_blending_mode(item, static_cast<obs_blending_type>(blendingMode));
         obs_sceneitem_set_blending_method(item, static_cast<obs_blending_method>(blendingMethod));
       }
-      if (canvas) obs_sceneitem_set_canvas(item, canvas);
+      if (canvas) bridge_obs::SetItemCanvas(item, canvas);
       return ItemDescriptor(item);
     }
     if (operation == "scene.release") {
@@ -366,7 +376,7 @@ class Backend {
       }, &current);
       if (order.size() != current.size() || std::set<int64_t>(order.begin(), order.end()) != current)
         throw Error("invalid_argument", "Order must contain every scene item ID exactly once");
-      obs_scene_set_items_order(scene, order.data(), static_cast<int>(order.size()));
+      bridge_obs::OrderItems(scene, order.data(), static_cast<int>(order.size()));
       return nullptr;
     }
     if (operation == "scene.findItem") {
@@ -392,7 +402,7 @@ class Backend {
   }
   void SetTransform(obs_sceneitem_t* item, const Json& value) {
     obs_transform_info info{};
-    obs_sceneitem_get_info(item, &info);
+    bridge_obs::GetItemInfo(item, &info);
     vec2_set(&info.pos, value.at("pos").at("x").get<float>(), value.at("pos").at("y").get<float>());
     info.rot = value.at("rot").get<float>();
     vec2_set(&info.scale, value.at("scale").at("x").get<float>(), value.at("scale").at("y").get<float>());
@@ -400,15 +410,15 @@ class Backend {
     info.bounds_type = static_cast<obs_bounds_type>(value.at("boundsType").get<int>());
     info.bounds_alignment = value.at("boundsAlignment").get<uint32_t>();
     vec2_set(&info.bounds, value.at("bounds").at("x").get<float>(), value.at("bounds").at("y").get<float>());
-    obs_sceneitem_set_info(item, &info);
+    bridge_obs::SetItemInfo(item, &info);
   }
-  obs_video_info* Canvas(const Json& value) {
+  bridge_obs::VideoInfo* Canvas(const Json& value) {
     if (value.is_null()) throw Error("invalid_argument", "Video canvas must be a reference");
     const auto found = videos.find(Text(value));
     if (found == videos.end()) throw Error("invalid_reference", "Video canvas no longer exists");
     return found->second;
   }
-  Json CanvasDescriptor(obs_video_info* canvas) {
+  Json CanvasDescriptor(bridge_obs::VideoInfo* canvas) {
     if (!canvas) throw Error("invalid_reference", "Scene item has no video canvas");
     for (const auto& entry : videos)
       if (entry.second == canvas) return {{"kind", "video"}, {"id", entry.first}};
@@ -448,15 +458,15 @@ class Backend {
       if (property == "blendingMode") return obs_sceneitem_get_blending_mode(item);
       if (property == "transformInfo") {
         obs_transform_info info{};
-        obs_sceneitem_get_info(item, &info);
+        bridge_obs::GetItemInfo(item, &info);
         return {{"pos", {{"x", info.pos.x}, {"y", info.pos.y}}}, {"rot", info.rot},
           {"scale", {{"x", info.scale.x}, {"y", info.scale.y}}}, {"alignment", info.alignment},
           {"boundsType", info.bounds_type}, {"boundsAlignment", info.bounds_alignment},
           {"bounds", {{"x", info.bounds.x}, {"y", info.bounds.y}}}};
       }
-      if (property == "video") return CanvasDescriptor(obs_sceneitem_get_canvas(item));
-      if (property == "streamVisible") return obs_sceneitem_stream_visible(item);
-      if (property == "recordingVisible") return obs_sceneitem_recording_visible(item);
+      if (property == "video") return CanvasDescriptor(bridge_obs::ItemCanvas(item));
+      if (property == "streamVisible") return bridge_obs::StreamVisible(item);
+      if (property == "recordingVisible") return bridge_obs::RecordingVisible(item);
       if (property == "visible") return obs_sceneitem_visible(item);
       if (property == "selected") return obs_sceneitem_selected(item);
       if (property == "locked") return obs_sceneitem_locked(item);
@@ -484,9 +494,9 @@ class Backend {
     }
     if (operation == "item.set") {
       const auto& value = args.at(2);
-      if (property == "video") obs_sceneitem_set_canvas(item, Canvas(value));
-      else if (property == "streamVisible") obs_sceneitem_set_stream_visible(item, value.get<bool>());
-      else if (property == "recordingVisible") obs_sceneitem_set_recording_visible(item, value.get<bool>());
+      if (property == "video") bridge_obs::SetItemCanvas(item, Canvas(value));
+      else if (property == "streamVisible") bridge_obs::SetStreamVisible(item, value.get<bool>());
+      else if (property == "recordingVisible") bridge_obs::SetRecordingVisible(item, value.get<bool>());
       else if (property == "visible") obs_sceneitem_set_visible(item, value.get<bool>());
       else if (property == "selected") obs_sceneitem_select(item, value.get<bool>());
       else if (property == "locked") obs_sceneitem_set_locked(item, value.get<bool>());
@@ -551,6 +561,7 @@ class Backend {
     obs_data_t* value;
     explicit Data(const Json& json) : value(nullptr) {
       if (!json.is_object()) throw Error("invalid_argument", "Settings must be an object");
+      bridge_obs::ValidateSourceSettings(json);
       value = obs_data_create_from_json(json.dump().c_str());
       if (!value) throw Error("invalid_argument", "Invalid settings");
     }
@@ -563,6 +574,10 @@ class Backend {
       std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(obs_source_get_settings(source), obs_data_release);
       Json result = Json::array();
       bridge_source_properties::Properties(properties.get(), settings.get(), result);
+#if NAIR_OBS_UPSTREAM
+      const char* serialized = obs_data_get_json(settings.get());
+      if (serialized) bridge_obs::ValidateSourceSettings(Json::parse(serialized));
+#endif
       obs_source_update(source, settings.get());
       sourceCache->NotifyChanged(source);
       return result;
@@ -573,6 +588,7 @@ class Backend {
     std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(nullptr, obs_data_release);
     if (!args.at(2).is_null()) {
       if (!args.at(2).is_object()) throw Error("invalid_argument", "Settings must be an object or null");
+      bridge_obs::ValidateSourceSettings(args.at(2));
       settings.reset(obs_data_create_from_json(args.at(2).dump().c_str()));
       if (!settings) throw Error("invalid_argument", "Invalid property settings");
     }
@@ -605,6 +621,7 @@ class Backend {
     }
     sources.clear();
     ids.clear();
+    bridge_obs::ReleaseVideos();
     videos.clear();
     if (basicConfig && config_get_bool(basicConfig.get(), "Audio", "DisableAudioDucking") &&
         !bridge_settings::ApplyAudioDucking(false))
@@ -628,8 +645,16 @@ class Backend {
       if (!std::filesystem::equivalent(std::filesystem::u8path(moduleDirectory), runtime, error))
         throw Error("invalid_runtime", "Module directory does not match the verified runtime");
     }
-    if (!std::filesystem::is_directory(runtime / "data" / "libobs"))
+    const auto layout = bridge_obs::LocateRuntime(runtime);
+    if (!std::filesystem::is_directory(layout.data))
       throw Error("invalid_runtime", "Runtime does not contain libobs data");
+#if NAIR_OBS_UPSTREAM
+    // OBS 33's safe module loader ignores PATH. Core module dependencies live in bin/64bit.
+    if (!runtimeDllDirectory.cookie)
+      runtimeDllDirectory.cookie = AddDllDirectory(std::filesystem::absolute(runtime).c_str());
+    if (!runtimeDllDirectory.cookie)
+      throw Error("invalid_runtime", "Cannot register OBS runtime DLL dependency directory");
+#endif
     if (!obs_startup(locale.c_str(), config.c_str(), nullptr)) throw Error("init_failed", "Cannot initialize OBS");
     initialized = true;
     displays = std::make_unique<Displays>(Utf8(runtime / "resources"));
@@ -656,18 +681,21 @@ class Backend {
     InitializeContextDefaults(basic, global);
     if (config_get_uint(basic, "Audio", "SampleRate") == 0)
       config_set_uint(basic, "Audio", "SampleRate", 44100);
-    const auto data = Utf8(runtime / "data" / "libobs") + '/';
+    const auto data = Utf8(layout.data) + '/';
     obs_add_data_path(data.c_str());
-    const auto binaries = runtime / "obs-plugins" / "64bit";
-    const auto moduleData = runtime / "data" / "obs-plugins";
     // Load only the selected runtime, not libobs's built-in search paths.
-    if (std::filesystem::is_directory(binaries)) {
-      for (const auto& entry : std::filesystem::directory_iterator(binaries)) {
-        if (entry.path().extension() != ".dll") continue;
-        if (_wcsicmp(entry.path().filename().c_str(), L"nair-substream.dll") == 0) continue;
+    if (std::filesystem::is_directory(layout.modules)) {
+      for (const auto& entry : std::filesystem::directory_iterator(layout.modules)) {
+        const auto modulePath = bridge_obs::ModuleBinary(entry.path());
+        if (modulePath.extension() != ".dll" || !std::filesystem::is_regular_file(modulePath)) continue;
+        if (_wcsicmp(modulePath.filename().c_str(), L"nair-substream.dll") == 0) continue;
+        if (!bridge_obs::HeadlessModule(modulePath)) {
+          blog(LOG_INFO, "Skipping OBS frontend-only module: %s", Utf8(modulePath).c_str());
+          continue;
+        }
         obs_module_t* module = nullptr;
-        const auto binary = Utf8(entry.path());
-        const auto directory = Utf8(moduleData / entry.path().stem());
+        const auto binary = Utf8(modulePath);
+        const auto directory = Utf8(bridge_obs::ModuleData(layout, modulePath));
         if (obs_open_module(&module, binary.c_str(), directory.c_str()) == MODULE_SUCCESS)
           obs_init_module(module);
       }
@@ -690,7 +718,13 @@ class Backend {
     outputs->SetConfigs(basicConfig.get(), globalConfig.get());
     config_set_default_bool(global, "General", "fileCaching", true);
     sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
+#if NAIR_OBS_UPSTREAM
+    sourceCache->Reevaluate(false);
+    blog(LOG_WARNING, "OBS 33 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview, replay buffer, custom_font files and media caching are unsupported");
+    blog(LOG_WARNING, "OBS 33 media playback uses the stock uncached plugin (saved cache preference unchanged)");
+#else
     sourceCache->Reevaluate(config_get_bool(global, "General", "fileCaching"));
+#endif
     const auto loadDocument = [&config](const char* name) {
       const auto file = Utf8(std::filesystem::u8path(config) / name);
       std::unique_ptr<obs_data_t, decltype(&obs_data_release)> data(
@@ -800,9 +834,9 @@ class Backend {
       return nullptr;
     }
     if (operation == "backend.contextInfo") {
-      obs_video_info video{};
+      bridge_obs::VideoInfo video{};
       obs_audio_info audio{};
-      if (!obs_get_video_info(&video) || !obs_get_audio_info(&audio))
+      if (!bridge_obs::GetVideoInfo(&video) || !obs_get_audio_info(&audio))
         throw Error("not_initialized", "Video or audio context is not initialized");
       return {{"video", bridge_video::VideoInfo(video)}, {"audio", {{"samplesPerSec", audio.samples_per_sec},
         {"speakers", audio.speakers}}}};
@@ -817,13 +851,13 @@ class Backend {
         auto audio = ConfigAudio();
         if (!obs_reset_audio2(&audio)) throw Error("audio_init_failed", "Cannot reset audio context");
       } else {
-        obs_video_info info{};
+        bridge_obs::VideoInfo info{};
         info.graphics_module = "libobs-d3d11.dll";
         info.gpu_conversion = true;
         int result = OBS_VIDEO_INVALID_PARAM;
         try {
           info = bridge_video::UpdatedVideo(info, bridge_video::LegacyVideo(basicConfig.get()));
-          result = obs_reset_video(&info);
+          result = bridge_obs::ResetVideo(&info);
         } catch (const Error& error) {
           if (error.code != "invalid_argument") throw;
         }
@@ -836,7 +870,7 @@ class Backend {
           info.colorspace = VIDEO_CS_709;
           info.range = VIDEO_RANGE_PARTIAL;
           info.scale_type = OBS_SCALE_BICUBIC;
-          result = obs_reset_video(&info);
+          result = bridge_obs::ResetVideo(&info);
           if (result == OBS_VIDEO_SUCCESS) bridge_video::SetLegacyVideo(basicConfig.get(), bridge_video::VideoInfo(info));
         }
         if (result != OBS_VIDEO_SUCCESS) throw Error("video_init_failed", "Cannot reset video context");
@@ -850,7 +884,7 @@ class Backend {
         throw Error("output_active", "Cannot reset video while an output is active");
       substream->Shutdown();
       const auto& settings = args.at(0);
-      obs_video_info info{};
+      bridge_obs::VideoInfo info{};
       const auto module = Text(settings.at("graphicsModule"));
       if (module != "libobs-d3d11" && module != "libobs-opengl")
         throw Error("invalid_argument", "Unsupported graphics module");
@@ -870,7 +904,7 @@ class Backend {
       info.colorspace = VIDEO_CS_709;
       info.range = VIDEO_RANGE_PARTIAL;
       info.scale_type = OBS_SCALE_BICUBIC;
-      return obs_reset_video(&info);
+      return bridge_obs::ResetVideo(&info);
     }
     if (operation == "backend.resetAudio") {
       if (outputs->IsActive() || substream->IsActive() || !AllOutputsInactive())
@@ -897,7 +931,7 @@ class Backend {
     }
     if (operation.rfind("display.", 0) == 0) {
       try {
-        obs_video_info* canvas = nullptr;
+        bridge_obs::VideoInfo* canvas = nullptr;
         if (operation == "display.create" || operation == "display.createSourcePreview") {
           if (args.size() != 5) throw Error("invalid_argument", "Expected five display arguments");
           if (!args.at(4).is_null()) canvas = Canvas(args.at(4));
@@ -915,7 +949,11 @@ class Backend {
       context.streamsInactive = [this]() { return outputs->StreamsInactive() && !substream->IsActive(); };
       context.outputsChanged = [this]() { outputs->InvalidatePreparedOutputs(); };
       context.updateSourceCache = [this]() {
+#if NAIR_OBS_UPSTREAM
+        sourceCache->Reevaluate(false);
+#else
         sourceCache->Reevaluate(config_get_bool(globalConfig.get(), "General", "fileCaching"));
+#endif
       };
       context.displayResolutions = []() { return bridge_video::DisplayResolutions(); };
       context.advancedVideoChanged = [this]() { ApplyAdvancedVideo(); };
@@ -949,8 +987,8 @@ class Backend {
       const auto property = Text(args.at(0));
       if (property == "locale") return String(obs_get_locale());
       if (property == "laggedFrames" || property == "totalFrames") {
-        obs_video_info info{};
-        if (!obs_get_video_info(&info)) throw Error("not_initialized", "Video is not initialized");
+        bridge_obs::VideoInfo info{};
+        if (!bridge_obs::GetVideoInfo(&info)) throw Error("not_initialized", "Video is not initialized");
         return property == "laggedFrames" ? obs_get_lagged_frames() : obs_get_total_frames();
       }
       throw Error("unsupported_property", "Global property is not implemented");
@@ -989,8 +1027,8 @@ class Backend {
         if (type == registered) { found = true; break; }
       }
       if (!found) throw Error("invalid_source_type", "Transition type is not registered");
-      obs_video_info video{};
-      if (!obs_get_video_info(&video)) throw Error("not_initialized", "Initialize video before creating a transition");
+      bridge_obs::VideoInfo video{};
+      if (!bridge_obs::GetVideoInfo(&video)) throw Error("not_initialized", "Initialize video before creating a transition");
       Data settings(args.at(2));
       if (operation == "transition.createPrivate")
         return Register(obs_source_create_private(type.c_str(), name.c_str(), settings.value));
@@ -1041,8 +1079,8 @@ class Backend {
         obs_audio_info audio{};
         if ((flags & OBS_SOURCE_AUDIO) && !obs_get_audio_info(&audio))
           throw Error("not_initialized", "Initialize audio before creating an audio filter");
-        obs_video_info video{};
-        if ((flags & OBS_SOURCE_VIDEO) && !obs_get_video_info(&video))
+        bridge_obs::VideoInfo video{};
+        if ((flags & OBS_SOURCE_VIDEO) && !bridge_obs::GetVideoInfo(&video))
           throw Error("not_initialized", "Initialize video before creating a video filter");
       }
       Data settings(args.at(2));

@@ -664,6 +664,14 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 3. 別の検証構成で本家の無改造ビルドからruntime・SDKを用意し、backendと必要なプラグインを対応SDKでビルドする。ABI差があるため、既存DLLへの単純な差し替えを移行と扱わない。
 4. 同等化時と同じ機能別ゲートで比較し、プラグインのロード・依存DLL・補助exe・データ・配布物も確認する。未実施・残存差を明記し、機能退行があれば既定構成を切り替えない。
 
+### 本家33.0.1の並列検証構成（実装中）
+
+- Streamlabs版をメインとし、従来の`native:setup`とportable構成を保持する。本家検証用の`native:setup:upstream`は別の入力・ビルド先を準備する。成功したsetupだけが選択情報を保存し、`native:compile` / `native:start` / `native:test` はその選択を共通に利用する。
+- 本家の取得・入力検証とbackendのAPI適合は実装中。2026-11-02、本家のconfigure・native全ビルド・公式runtimeのinstallとファイル検証が成功。libobs data配置、safe loaderのDLL検索、frontend専用の`frontend-tools`による初期化クラッシュを修正済み。32bit helperの共有build先への並列書込みも依存順で直列化した。CMake Tools経由の`runtime-layout` / `upstream-adapter` / `transport` / `audio-facade-libobs`が成功。`settings-libobs`は4件中3件成功し、残りと`video-facade-libobs`は追加canvas未対応で失敗。`source-libobs`は試験素材生成用の`ffmpeg.exe`欠落で失敗し、合格とは扱わない。
+- rendererのruntime検証に本家配置・固定identityとDLL/helper hashの検証を追加し、従来forkの検証を保持。`pnpm run test:unit:app --runInBand app\obs\runtime-owner.test.ts`（typecheck含む）は8件成功、対象ESLintとWebpack compileも成功。分離プロファイルで実アプリのmain／onboardingと本家backend起動まで進んだ。最初の起動で不足したプレビュー用font/overflow PNGは固定OSN sourceから資産だけを検証取得し、ライセンスとともにinstallへ組み込んだ。再ビルドと`preview-resources`回帰は成功し、再起動ではDisplay生成時のエラーが消え、N Airウィンドウと本家backendの応答を確認した。実際の素材を使ったプレビュー表示・録画／配信・終了・配布版の受入は未完了で、移行完了ではない。
+- 本家adapterでは追加canvas、配信／録画別の表示、silent scene preview、キャッシュ、カスタムフォント、replay開始／保存に未対応のガードがある。必須動作は独自adapter／pluginで補う必要があり、機能削減の承認や受入済みとは扱わない。
+- 現変更のStreamlabs portable構成でCMake Tools全ビルドと`video-facade-libobs` / `settings-libobs` / `substream-libobs` / `outputs-transition-libobs` が成功した。FPS保存試験は最初に失敗し、その後の再実行では成功したが、最初の原因は未確定。保存失敗時に成功を返さない修正を追加した。一時的な保存失敗そのものの解消とは扱わない。
+
 ## 修正時の試験の積み上げ
 
 1. 4件の最小再現を先に確立し、OSNの正しいUI／出力を期待値にした失敗する回帰試験を追加する。

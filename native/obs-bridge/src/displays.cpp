@@ -1,7 +1,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "obs-adapter.hpp"
 #include "displays.hpp"
+#include "preview-resources.hpp"
 
 #include <windows.h>
 #include <graphics/matrix4.h>
@@ -189,11 +191,13 @@ struct Assets {
   std::atomic<bool> dayTheme{false};
 
   explicit Assets(std::string directory) : directory(std::move(directory)) {
-    if (this->directory.empty()) {
+    if (!bridge_preview::CompleteResources(std::filesystem::u8path(this->directory))) {
       wchar_t executable[32768]{};
       const auto length = GetModuleFileNameW(nullptr, executable, 32768);
       if (!length || length >= 32768) throw Failure("display_resource_failed", "Cannot locate preview resources");
-      this->directory = (std::filesystem::path(executable).parent_path() / L"resources").u8string();
+      const auto bridgeResources = std::filesystem::path(executable).parent_path() / L"resources";
+      this->directory = bridge_preview::ResourceDirectory(
+        std::filesystem::u8path(this->directory), bridgeResources).u8string();
     }
   }
   void Clear() {
@@ -213,7 +217,8 @@ struct Assets {
     obs_leave_graphics();
     if (!font || !night || !day) {
       Clear();
-      throw Failure("display_resource_failed", "Missing OSN preview font/overflow PNG resources");
+      throw Failure("display_resource_failed", "Cannot load bridge preview PNG resources from " + directory +
+        " (roboto.png, overflow-night-mode.png, overflow-day-mode.png)");
     }
   }
 };
@@ -225,14 +230,14 @@ struct Entry {
   HWND window = nullptr;
   obs_display_t* display = nullptr;
   obs_source_t* source = nullptr;
-  obs_video_info* canvas = nullptr;
-  obs_video_info* detachedCanvas = nullptr;
+  bridge_obs::VideoInfo* canvas = nullptr;
+  bridge_obs::VideoInfo* detachedCanvas = nullptr;
   bool sourceShowing = false;
   bool backstage = false;
   bool bottom = false;
   bool drawUI = true;
   bool guides = true;
-  obs_video_rendering_mode mode = OBS_MAIN_VIDEO_RENDERING;
+  bridge_obs::RenderingMode mode = bridge_obs::OBS_MAIN_VIDEO_RENDERING;
   uint32_t width = 0, height = 0, padding = 10;
   int32_t x = 0, y = 0;
   vec4 paddingColor = Color(34, 34, 34, 255);
@@ -254,7 +259,7 @@ struct Entry {
       display = nullptr;
     }
     if (source) {
-      if (backstage) obs_deactivate_scene_on_backstage(source);
+      if (backstage) bridge_obs::DeactivateBackstage(source);
       if (sourceShowing) obs_source_dec_showing(source);
       obs_source_release(source);
       source = nullptr;
@@ -289,10 +294,10 @@ struct Entry {
   Region Preview(uint32_t cx, uint32_t cy) const {
     uint32_t sw = source ? obs_source_get_width(source) : 0;
     uint32_t sh = source ? obs_source_get_height(source) : 0;
-    obs_video_info info{};
+    bridge_obs::VideoInfo info{};
     if (sw <= 1 || sh <= 1) {
       if (canvas) { sw = canvas->base_width; sh = canvas->base_height; }
-      else if (obs_get_video_info(&info)) { sw = info.base_width; sh = info.base_height; }
+      else if (bridge_obs::GetVideoInfo(&info)) { sw = info.base_width; sh = info.base_height; }
     }
     sw = std::max(1U, sw); sh = std::max(1U, sh);
     const auto ratio = static_cast<double>(sw) / sh;
@@ -370,7 +375,7 @@ struct Entry {
   static bool Selected(obs_scene_t*, obs_sceneitem_t* item, void* context) {
     auto& overlay = *static_cast<Overlay*>(context);
     if (obs_sceneitem_locked(item) ||
-        (overlay.depth == 0 && obs_sceneitem_get_canvas(item) != overlay.entry->canvas)) return true;
+        (overlay.depth == 0 && bridge_obs::ItemCanvas(item) != overlay.entry->canvas)) return true;
     if (obs_sceneitem_is_group(item) && overlay.depth < 64) {
       auto child = overlay;
       matrix4 group;
@@ -500,9 +505,9 @@ struct Entry {
     if (!cx || !cy || entry.detachedCanvas) return;
     const auto region = entry.Preview(cx, cy);
     gs_viewport_push(); gs_projection_push(); gs_matrix_push(); gs_blend_state_push();
-    const auto oldCanvas = obs_get_video_rendering_canvas();
-    const auto oldMode = obs_get_video_rendering_mode();
-    if (entry.canvas) obs_set_video_rendering_canvas(entry.canvas);
+    const auto oldCanvas = bridge_obs::RenderingCanvas();
+    const auto oldMode = bridge_obs::GetRenderingMode();
+    if (entry.canvas) bridge_obs::SetRenderingCanvas(entry.canvas);
     gs_matrix_identity();
     gs_reset_blend_state();
     gs_clear(GS_CLEAR_COLOR, &entry.paddingColor, 1, 0);
@@ -532,11 +537,11 @@ struct Entry {
         {{0, 0}, {static_cast<float>(region.sourceW), 0}, {0, static_cast<float>(region.sourceH)},
         {static_cast<float>(region.sourceW), static_cast<float>(region.sourceH)}});
       if (entry.source) {
-        if (obs_get_multiple_rendering() && obs_source_get_type(entry.source) == OBS_SOURCE_TYPE_TRANSITION)
-          obs_set_video_rendering_mode(entry.mode);
+        if (bridge_obs::MultipleRendering() && obs_source_get_type(entry.source) == OBS_SOURCE_TYPE_TRANSITION)
+          bridge_obs::SetRenderingMode(entry.mode);
         obs_source_video_render(entry.source);
       } else {
-        obs_render_texture(entry.canvas, entry.mode);
+        bridge_obs::RenderTexture(entry.canvas, entry.mode);
       }
       if (scene) {
         gs_set_viewport(0, 0, cx, cy);
@@ -545,8 +550,8 @@ struct Entry {
       }
       obs_source_release(ui);
     }
-    obs_set_video_rendering_mode(oldMode);
-    obs_set_video_rendering_canvas(oldCanvas);
+    bridge_obs::SetRenderingMode(oldMode);
+    bridge_obs::SetRenderingCanvas(oldCanvas);
     gs_blend_state_pop(); gs_matrix_pop(); gs_projection_pop(); gs_viewport_pop();
   }
 };
@@ -566,7 +571,7 @@ Displays::~Displays() {
   catch (...) { /* Member destructors perform the final best-effort cleanup. */ }
 }
 
-Displays::Json Displays::Operation(const std::string& operation, const Json& args, obs_video_info* canvas) {
+Displays::Json Displays::Operation(const std::string& operation, const Json& args, bridge_obs::VideoInfo* canvas) {
   if (impl_->stopped) throw Failure("session_closed", "Displays are stopped");
   if (operation == "display.setDayTheme") {
     if (!args.at(0).is_boolean()) throw Failure("invalid_argument", "Expected boolean theme");
@@ -587,13 +592,14 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
     if (preview) {
       entry->source = obs_get_source_by_name(Text(args.at(1)).c_str());
       if (!entry->source) throw Failure("invalid_reference", "Preview source does not exist");
+      bridge_obs::ValidateSourcePreview(entry->source);
       obs_source_inc_showing(entry->source); entry->sourceShowing = true;
       if (obs_source_get_type(entry->source) == OBS_SOURCE_TYPE_SCENE) {
-        obs_activate_scene_on_backstage(entry->source); entry->backstage = true;
+        bridge_obs::ActivateBackstage(entry->source); entry->backstage = true;
       }
     } else {
       const auto mode = args.at(2).get<int32_t>();
-      entry->mode = mode >= 0 && mode <= 2 ? static_cast<obs_video_rendering_mode>(mode) : OBS_MAIN_VIDEO_RENDERING;
+      entry->mode = mode >= 0 && mode <= 2 ? static_cast<bridge_obs::RenderingMode>(mode) : bridge_obs::OBS_MAIN_VIDEO_RENDERING;
     }
     RegisterWindowClass();
     impl_->windows.Invoke([&] {
@@ -688,7 +694,7 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
   throw Failure("not_implemented", "Display operation is not implemented");
 }
 
-void Displays::DetachCanvas(obs_video_info* canvas) {
+void Displays::DetachCanvas(bridge_obs::VideoInfo* canvas) {
   if (!canvas) return;
   for (auto& pair : impl_->entries) {
     auto& entry = *pair.second;
@@ -701,7 +707,7 @@ void Displays::DetachCanvas(obs_video_info* canvas) {
   }
 }
 
-void Displays::RestoreCanvas(obs_video_info* canvas) {
+void Displays::RestoreCanvas(bridge_obs::VideoInfo* canvas) {
   if (!canvas) return;
   for (auto& pair : impl_->entries) {
     auto& entry = *pair.second;
