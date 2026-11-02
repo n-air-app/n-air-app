@@ -2,6 +2,15 @@
 
 更新: 2026-10-28（メディア受入とP3の同値モデル更新抑制・回帰結果を追記）。元の同等化調査のコード基準は2026-10-16時点の app `21550156b` / native `06e91b2`。10月19日の構築方針追記は受入状態を変更しない。10月27日の検証範囲と残件は下記に区別して記載する。
 
+## 反復安定性の追加確認（2026-11-02）
+
+- ニコニコへの実配信成功はユーザー報告（2026-10-30）。今回の自動検証では外部配信を開始していない。配信停止・再開始や通信断からの再接続は、この報告だけでは受入済みとしない。
+- `outputs.test.cjs` に、fresh backend 3回 × 同一backend内の録画開始・停止3回、計9録画の回帰を追加した。合成色映像と660Hz音声のみを使い、各ファイルのH.264／音声／duration、全体デコード、PCM非無音、ファイル非上書き、開始・停止通知各1回、停止後idle、session終了後のrequest拒否を確認する。実機器や外部配信に依存しない。CTestの出力試験全体の予算は180秒へ拡張した。
+- CMakeTools `RunCtest_CMakeTools` の `outputs-libobs`／`audio-facade-libobs`／`source-events-libobs` は成功。反復回帰追加後の `outputs-libobs` も114.24秒で成功した。これは設定済み `.local/nair-obs/fixed-sdk-runtime` の結果で、RTVC用runtimeの結果とは区別する。
+- `OBS_BRIDGE_RUNTIME=native\obs-bridge\build\mux-core-runtime` と実マイクopt-inで、`node --test --test-concurrency=1 native\obs-bridge\tests\rtvc-runtime.test.cjs native\obs-bridge\tests\rtvc-recording.test.cjs` を初回＋追加3回実行し、各4件、計16件成功。fresh backend計12回で、設定編集・別process復元・非stale meter・正常破棄と、5秒AAC録音4本のデコード／非無音を確認した（RMS 0.00213～0.00229）。以前の無音／device一覧欠落は今回は再現しなかったが、原因解消や長時間安定性・主観的音質を証明するものではない。録音は試験終了時に削除した。
+- 既存の全ソース隔離profileを一時コピーし、実Electron＋`mux-core-runtime` でfresh起動→22シーン項目復元→通常終了を3回反復、すべてexit 0。backend残存と参照残存／double destroy警告なし。一時profileと診断ログは削除済み。最初の試行は2回目の検証用デバッグポート再利用がWindowsのbindエラーで失敗したため、起動ごとに別ポートを割り当てて再実行した。アプリ障害とは分類しない。
+- 対象 `pnpm exec eslint native\obs-bridge\tests\outputs.test.cjs` と `git diff --check` は成功。通常ユーザーprofileや既定OSN経路は変更していない。長時間運用、実UIでの録画反復、配信再接続、実機器の切断・復帰は引き続き未受入。
+
 ## 互換ブリッジの最新受入（2026-10-29）
 
 `feature/nair-obs-bridge` では、同期JS facade → Node-API通信 → 別プロセスlibobsの境界で再実装を進めている。既定のOSN転送はまだ切り替えない。

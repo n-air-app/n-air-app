@@ -192,7 +192,7 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
     set_tests_properties(performance-libobs PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60)
     set_tests_properties(outputs-libobs PROPERTIES ENVIRONMENT
-      "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 120)
+      "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 180)
     set_tests_properties(source-libobs source-facade-libobs source-events-libobs video-facade-libobs audio-facade-libobs settings-libobs PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60)
   endif()

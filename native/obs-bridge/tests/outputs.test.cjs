@@ -299,6 +299,87 @@ for (const { recordFirst, lifecycle } of [
   });
 }
 
+test('Repeated recording retains audio across three fresh backends and three starts per backend', { timeout: 120000 }, async () => {
+  const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
+  mkdirSync(fixtureRoot, { recursive: true });
+  const directory = mkdtempSync(path.join(fixtureRoot, 'repeat-'));
+  const tone = path.join(directory, 'tone.wav');
+  const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
+  try {
+    execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+      '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=2',
+      '-ac', '2', tone,
+    ], { timeout: 15000, stdio: 'pipe' });
+    for (let run = 0; run < 3; run++) {
+      const profile = path.join(directory, `backend-${run}`);
+      mkdirSync(profile);
+      writeFileSync(path.join(profile, 'basic.ini'), `[Output]\nMode=Simple\nOverwriteIfExists=false\n\n[SimpleOutput]\nFilePath=${profile.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nPreset=ultrafast\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+      const callbackErrors = [];
+      const session = new BridgeSession(randomUUID(),
+        new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+        error => callbackErrors.push(error));
+      try {
+        session.request('backend.init', ['ja-JP', profile, runtime]);
+        const canvas = createVideoFacade(session).VideoFactory.create();
+        canvas.video = {
+          fpsNum: 30, fpsDen: 1, fpsType: 2, baseWidth: 320, baseHeight: 180,
+          outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
+        };
+        const color = session.request('source.create', ['color_source_v3', 'repeat-color', {
+          width: 320, height: 180, color: 0xff00ff00,
+        }]);
+        const audio = session.request('source.create', ['ffmpeg_source', 'repeat-tone', {
+          is_local_file: true, local_file: tone, looping: true, restart_on_activate: false,
+          close_when_inactive: false,
+        }]);
+        session.request('global.setOutputSource', [0, color.id]);
+        session.request('global.setOutputSource', [1, audio.id]);
+        const outputs = createOutputFacade(session);
+        const signals = [];
+        outputs.OBS_service_setVideoInfo(canvas, 'default');
+        outputs.OBS_service_connectOutputSignals(info => signals.push(info));
+        const files = new Set();
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const previous = signals.length;
+          outputs.OBS_service_startRecording();
+          await waitFor(() => signals.slice(previous).some(info => info.type === 'recording' && info.signal === 'start'), 'repeated recording start');
+          assert.equal(session.request('output.isActive', []), true);
+          await delay(1500);
+          outputs.OBS_service_stopRecording();
+          await waitFor(() => signals.slice(previous).some(info => info.type === 'recording' && info.signal === 'stop'), 'repeated recording stop');
+          await waitFor(() => !session.request('output.isActive', []), 'repeated recording idle');
+          const file = outputs.OBS_service_getLastRecording();
+          assert.ok(!files.has(file), 'Restarted recording must not overwrite a previous file');
+          files.add(file);
+          verifyMedia(file);
+          const pcm = execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+            '-v', 'error', '-xerror', '-i', file, '-map', '0:a:0', '-f', 'f32le', '-acodec', 'pcm_f32le', 'pipe:1',
+          ], { timeout: 15000, maxBuffer: 8 * 1024 * 1024 });
+          assert.ok(pcm.length > 48000 * 4);
+          let squares = 0;
+          for (let offset = 0; offset < pcm.length; offset += 4) {
+            const sample = pcm.readFloatLE(offset);
+            assert.ok(Number.isFinite(sample));
+            squares += sample * sample;
+          }
+          assert.ok(Math.sqrt(squares / (pcm.length / 4)) > 0.01, 'Restarted recording must retain synthetic audio');
+          assert.equal(signals.slice(previous).filter(info => info.type === 'recording' && info.signal === 'start').length, 1);
+          assert.equal(signals.slice(previous).filter(info => info.type === 'recording' && info.signal === 'stop').length, 1);
+        }
+        assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
+        outputs.OBS_service_removeCallback();
+        session.request('backend.destroy', []);
+        assert.deepEqual(callbackErrors, []);
+      } finally {
+        session.close();
+      }
+      assert.throws(() => session.request('output.isActive', []), { code: 'session_closed' });
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test('Fade renders intermediate pixels and cut switches without blended frames', { timeout: 30000 }, async () => {
   const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
   mkdirSync(fixtureRoot, { recursive: true });
