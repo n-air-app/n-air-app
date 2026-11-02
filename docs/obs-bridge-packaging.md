@@ -5,6 +5,13 @@
 この処理は SDK / 依存物の取得・インストール・CMake / native build を行いません。
 アドオンは通信専用 N-API、libobs は別プロセス `obs_backend.exe` です。
 
+### native ソースの構成
+
+`native/obs-bridge/src/` の `backend.cpp` は初期化・終了、参照管理、リクエストの振り分けを担当します。
+通信フレームは `backend-protocol`、フェーダーは `audio-faders`、映像設定の変換は `video-settings`、
+ソースプロパティの JSON 変換は `source-properties` に分離しています。
+ソース・シーン・映像の所有権と解放順序は backend が維持し、フェーダーも終了処理の同じ位置で明示的に解放します。
+
 ## 別PCでの開発ビルド
 
 Windows x64、Git、Node.js 24（24.14.0以降）または26 / pnpm、Visual Studio 2022以降の

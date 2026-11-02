@@ -67,7 +67,18 @@ if(OBS_SDK_ROOT)
   if(NOT EXISTS "${OBS_SDK_ROOT}/include/obs.h" OR NOT EXISTS "${OBS_SDK_ROOT}/lib/obs.lib" OR NOT EXISTS "${JSON_INCLUDE_DIR}/nlohmann/json.hpp")
     message(FATAL_ERROR "Set OBS_SDK_ROOT and JSON_INCLUDE_DIR to the fixed libobs and JSON SDKs")
   endif()
-  add_executable(obs_backend src/backend.cpp src/settings.cpp src/displays.cpp src/outputs.cpp src/performance.cpp src/source-cache.cpp src/source-events.cpp)
+  add_executable(obs_backend
+    src/backend.cpp
+    src/backend-protocol.cpp
+    src/audio-faders.cpp
+    src/video-settings.cpp
+    src/source-properties.cpp
+    src/settings.cpp
+    src/displays.cpp
+    src/outputs.cpp
+    src/performance.cpp
+    src/source-cache.cpp
+    src/source-events.cpp)
   target_compile_features(obs_backend PRIVATE cxx_std_17)
   target_compile_definitions(obs_backend PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_compile_options(obs_backend PRIVATE /W4 /EHsc /utf-8)

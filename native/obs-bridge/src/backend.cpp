@@ -1,10 +1,11 @@
 #include <windows.h>
 #include <obs.h>
-#include <obs-audio-controls.h>
-#include <cmath>
-#include <limits>
-#include <mutex>
 #include "audio-meters.hpp"
+#include "audio-faders.hpp"
+#include "backend-error.hpp"
+#include "backend-protocol.hpp"
+#include "source-properties.hpp"
+#include "video-settings.hpp"
 #include "settings.hpp"
 #include "source-cache.hpp"
 #include "displays.hpp"
@@ -16,7 +17,6 @@
 #include <util/base.h>
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
-#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -29,56 +29,11 @@
 
 namespace {
 using Json = nlohmann::json;
-constexpr uint32_t MaxPayload = 16 * 1024 * 1024;
-struct Error : std::runtime_error {
-  std::string code;
-  Error(std::string code, const char* message) : std::runtime_error(message), code(std::move(code)) {}
-};
-std::string Text(const Json& value) {
-  if (!value.is_string()) throw Error("invalid_argument", "Expected a string");
-  auto text = value.get<std::string>();
-  if (text.find('\0') != std::string::npos) throw Error("invalid_argument", "NUL is not allowed");
-  return text;
-}
+using bridge_backend::Error;
+using bridge_backend::Text;
+using bridge_backend::String;
 // libobs parses paths and shader includes using '/' even on Windows.
 std::string Utf8(const std::filesystem::path& path) { return path.generic_u8string(); }
-bool Read(HANDLE pipe, void* buffer, uint32_t size) {
-  auto bytes = static_cast<char*>(buffer);
-  while (size) {
-    DWORD count = 0;
-    if (!ReadFile(pipe, bytes, size, &count, nullptr) || !count) return false;
-    bytes += count;
-    size -= count;
-  }
-  return true;
-}
-bool Write(HANDLE pipe, const void* buffer, uint32_t size) {
-  auto bytes = static_cast<const char*>(buffer);
-  while (size) {
-    DWORD count = 0;
-    if (!WriteFile(pipe, bytes, size, &count, nullptr) || !count) return false;
-    bytes += count;
-    size -= count;
-  }
-  return true;
-}
-std::timed_mutex outputMutex;
-bool WriteFrame(uint32_t sequence, const Json& value, const std::atomic<bool>* cancelled = nullptr) {
-  const auto body = value.dump();
-  if (body.size() > MaxPayload) return false;
-  const std::array<uint32_t, 2> header{sequence, static_cast<uint32_t>(body.size())};
-  std::unique_lock<std::timed_mutex> lock(outputMutex, std::defer_lock);
-  if (cancelled) {
-    while (!lock.try_lock_for(std::chrono::milliseconds(10))) {
-      if (cancelled->load(std::memory_order_acquire)) return false;
-    }
-    if (cancelled->load(std::memory_order_acquire)) return false;
-  } else {
-    lock.lock();
-  }
-  const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
-  return Write(output, header.data(), sizeof(header)) && Write(output, body.data(), header[1]);
-}
 class Backend {
   bool initialized = false;
   bool stopped = false;
@@ -98,8 +53,7 @@ class Backend {
   uint64_t nextItemId = 0;
   uint64_t nextVideoId = 0;
   std::map<std::string, obs_video_info*> videos;
-  uint64_t nextFaderId = 0;
-  std::map<std::string, obs_fader_t*> faders;
+  bridge_audio::Faders faders;
   std::unique_ptr<AudioMeters> meters;
   std::unique_ptr<Displays> displays;
   std::unique_ptr<EventQueue> events;
@@ -108,60 +62,6 @@ class Backend {
   std::unique_ptr<SourceEvents> sourceEvents;
   std::unique_ptr<bridge_source_cache::SourceCache> sourceCache;
 
-  static Json AudioNumber(float value) {
-    if (std::isfinite(value)) return value;
-    if (std::isnan(value)) return "NaN";
-    return value < 0 ? "-Infinity" : "+Infinity";
-  }
-  static float AudioNumber(const Json& value) {
-    if (value.is_number()) return value.get<float>();
-    const auto text = Text(value);
-    if (text == "NaN") return std::numeric_limits<float>::quiet_NaN();
-    if (text == "-Infinity") return -std::numeric_limits<float>::infinity();
-    if (text == "+Infinity") return std::numeric_limits<float>::infinity();
-    throw Error("invalid_argument", "Invalid audio numeric value");
-  }
-  Json FaderOperation(const std::string& operation, const Json& args) {
-    if (operation == "fader.create") {
-      const auto type = args.at(0).get<int>();
-      if (type < OBS_FADER_CUBIC || type > OBS_FADER_LOG)
-        throw Error("invalid_argument", "Invalid fader type");
-      auto* fader = obs_fader_create(static_cast<obs_fader_type>(type));
-      if (!fader) throw Error("fader_create_failed", "Cannot create fader");
-      const auto id = std::to_string(++nextFaderId);
-      faders.emplace(id, fader);
-      return {{"kind", "fader"}, {"id", id}};
-    }
-    const auto found = faders.find(Text(args.at(0)));
-    if (found == faders.end()) throw Error("invalid_reference", "Fader reference is not valid");
-    auto* fader = found->second;
-    if (operation == "fader.destroy") {
-      obs_fader_destroy(fader);
-      faders.erase(found);
-      return nullptr;
-    }
-    if (operation == "fader.detach") { obs_fader_detach_source(fader); return nullptr; }
-    if (operation == "fader.attach") {
-      auto source = Source(args.at(1));
-      if (!obs_fader_attach_source(fader, source.get()))
-        throw Error("attach_failed", "Cannot attach fader to source");
-      return nullptr;
-    }
-    const auto property = Text(args.at(1));
-    if (operation == "fader.get") {
-      if (property == "db") return AudioNumber(obs_fader_get_db(fader));
-      if (property == "deflection") return AudioNumber(obs_fader_get_deflection(fader));
-      if (property == "mul") return AudioNumber(obs_fader_get_mul(fader));
-    } else if (operation == "fader.set") {
-      const auto value = AudioNumber(args.at(2));
-      if (property == "db") obs_fader_set_db(fader, value);
-      else if (property == "deflection") obs_fader_set_deflection(fader, value);
-      else if (property == "mul") obs_fader_set_mul(fader, value);
-      else throw Error("unsupported_property", "Fader property is not implemented");
-      return nullptr;
-    }
-    throw Error("unsupported_property", "Fader property is not implemented");
-  }
   std::unique_ptr<config_t, decltype(&config_close)> basicConfig{nullptr, config_close};
   std::unique_ptr<config_t, decltype(&config_close)> globalConfig{nullptr, config_close};
   std::string configDirectory;
@@ -169,7 +69,7 @@ class Backend {
   void InitializeContextDefaults(config_t* basic, config_t* global) {
     bridge_settings::InitializeDefaults(basic);
     obs_video_info defaults{};
-    DefaultVideoResolution(&defaults);
+    bridge_video::DefaultVideoResolution(&defaults);
     config_set_default_uint(basic, "Video", "BaseCX", defaults.base_width);
     config_set_default_uint(basic, "Video", "BaseCY", defaults.base_height);
     config_set_default_uint(basic, "Video", "OutputCX", defaults.output_width);
@@ -238,134 +138,6 @@ class Backend {
     return inactive;
   }
 
-  static std::vector<std::pair<uint32_t, uint32_t>> DisplayResolutions() {
-    std::vector<std::pair<uint32_t, uint32_t>> result;
-    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
-      MONITORINFO info{sizeof(MONITORINFO)};
-      if (GetMonitorInfoW(monitor, &info)) {
-        auto& resolutions = *reinterpret_cast<std::vector<std::pair<uint32_t, uint32_t>>*>(data);
-        const auto width = info.rcMonitor.right - info.rcMonitor.left;
-        const auto height = info.rcMonitor.bottom - info.rcMonitor.top;
-        if (width > 0 && height > 0) resolutions.emplace_back(width, height);
-      }
-      return TRUE;
-    }, reinterpret_cast<LPARAM>(&result));
-    return result;
-  }
-
-  static Json VideoInfo(const obs_video_info& info) {
-    return {{"fpsNum", info.fps_num}, {"fpsDen", info.fps_den}, {"fpsType", info.fps_type},
-      {"baseWidth", info.base_width}, {"baseHeight", info.base_height},
-      {"outputWidth", info.output_width}, {"outputHeight", info.output_height},
-      {"outputFormat", info.output_format}, {"colorspace", info.colorspace},
-      {"range", info.range}, {"scaleType", info.scale_type}};
-  }
-  static obs_video_info UpdatedVideo(obs_video_info info, const Json& settings) {
-    info.fps_num = settings.at("fpsNum").get<uint32_t>();
-    info.fps_den = settings.at("fpsDen").get<uint32_t>();
-    info.fps_type = settings.at("fpsType").get<uint32_t>();
-    info.base_width = settings.at("baseWidth").get<uint32_t>();
-    info.base_height = settings.at("baseHeight").get<uint32_t>();
-    info.output_width = settings.at("outputWidth").get<uint32_t>();
-    info.output_height = settings.at("outputHeight").get<uint32_t>();
-    info.output_format = static_cast<video_format>(settings.at("outputFormat").get<int>());
-    info.colorspace = static_cast<video_colorspace>(settings.at("colorspace").get<int>());
-    info.range = static_cast<video_range_type>(settings.at("range").get<int>());
-    info.scale_type = static_cast<obs_scale_type>(settings.at("scaleType").get<int>());
-    if (!info.fps_num || !info.fps_den || info.base_width < 2 || info.base_height < 2 ||
-        info.output_width < 2 || info.output_height < 2 || info.base_width > 16384 ||
-        info.base_height > 16384 || info.output_width > 16384 || info.output_height > 16384)
-      throw Error("invalid_argument", "Invalid video dimensions or frame rate");
-    if (info.output_format <= VIDEO_FORMAT_NONE || info.output_format > VIDEO_FORMAT_R10L ||
-        info.colorspace < VIDEO_CS_DEFAULT || info.colorspace > VIDEO_CS_2100_HLG ||
-        info.range < VIDEO_RANGE_DEFAULT || info.range > VIDEO_RANGE_FULL ||
-        info.scale_type < OBS_SCALE_DISABLE || info.scale_type > OBS_SCALE_AREA)
-      throw Error("invalid_argument", "Invalid video format or color configuration");
-    return info;
-  }
-
-  static void DefaultVideoResolution(obs_video_info* canvas) {
-    std::pair<uint32_t, uint32_t> dimensions{};
-    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
-      MONITORINFO info{sizeof(MONITORINFO)};
-      if (GetMonitorInfoW(monitor, &info)) {
-        const auto width = static_cast<uint32_t>(info.rcMonitor.right - info.rcMonitor.left);
-        const auto height = static_cast<uint32_t>(info.rcMonitor.bottom - info.rcMonitor.top);
-        auto& best = *reinterpret_cast<std::pair<uint32_t, uint32_t>*>(data);
-        const auto area = static_cast<uint64_t>(width) * height;
-        if (area <= 1920ULL * 1080 && area > static_cast<uint64_t>(best.first) * best.second)
-          best = {width, height};
-      }
-      return TRUE;
-    }, reinterpret_cast<LPARAM>(&dimensions));
-    canvas->base_width = dimensions.first ? dimensions.first : 1920;
-    canvas->base_height = dimensions.second ? dimensions.second : 1080;
-    const double factors[] = {1.0, 1.25, 4.0 / 3, 1.5, 5.0 / 3, 1.75, 2, 2.25, 2.5, 2.75, 3};
-    for (const auto factor : factors) {
-      canvas->output_width = static_cast<uint32_t>(canvas->base_width / factor);
-      canvas->output_height = static_cast<uint32_t>(canvas->base_height / factor);
-      if (canvas->output_width <= 1280 || canvas->output_height <= 720) break;
-    }
-    if (!canvas->output_width || !canvas->output_height) {
-      canvas->output_width = 1280;
-      canvas->output_height = 720;
-    }
-  }
-
-  static const char* VideoFormatName(uint32_t format) {
-    static const char* names[] = {"I420", "I420", "NV12", "YVYU", "YUY2", "UYVY", "RGBA", "BGRA", "BGRX",
-      "Y800", "I444", "BGR3", "I422", "I40A", "I42A", "YUVA", "AYUV", "I010", "P010"};
-    return format < std::size(names) ? names[format] : "I420";
-  }
-  uint32_t ConfigFormat(const char* section) {
-    const std::string value = config_get_string(basicConfig.get(), section, "ColorFormat");
-    for (uint32_t i = 1; i <= VIDEO_FORMAT_P010; ++i)
-      if (value == VideoFormatName(i)) return i;
-    return VIDEO_FORMAT_I420;
-  }
-  static const char* ColorspaceName(uint32_t colorspace) {
-    static const char* names[] = {"709", "601", "709", "sRGB", "2100PQ", "2100HLG"};
-    return colorspace < std::size(names) ? names[colorspace] : "709";
-  }
-  uint32_t ConfigColorspace(const char* section) {
-    const std::string value = config_get_string(basicConfig.get(), section, "ColorSpace");
-    for (uint32_t i = 1; i <= VIDEO_CS_2100_HLG; ++i)
-      if (value == ColorspaceName(i)) return i;
-    return VIDEO_CS_DEFAULT;
-  }
-  uint32_t ConfigRange(const char* section) {
-    const std::string value = config_get_string(basicConfig.get(), section, "ColorRange");
-    // Preserve the fixed OSN getter's Full -> Partial conversion.
-    return value == "Full" || value == "Partial" ? VIDEO_RANGE_PARTIAL : VIDEO_RANGE_DEFAULT;
-  }
-  static const char* ScaleName(uint32_t scale) {
-    return scale == OBS_SCALE_BICUBIC ? "bicubic" : scale == OBS_SCALE_LANCZOS ? "lanczos" : "bilinear";
-  }
-  Json LegacyVideo() {
-    auto* config = basicConfig.get();
-    const auto type = config_get_uint(config, "Video", "FPSType");
-    uint64_t num = 30, den = 1;
-    if (type == 0) {
-      const std::string value = config_get_string(config, "Video", "FPSCommon");
-      if (value == "24 NTSC") { num = 24000; den = 1001; }
-      else if (value == "29.97") { num = 30000; den = 1001; }
-      else if (value == "59.94") { num = 60000; den = 1001; }
-      else if (value == "10" || value == "20" || value == "25" || value == "48" || value == "60") num = std::stoul(value);
-    } else if (type == 1) num = config_get_uint(config, "Video", "FPSInt");
-    else if (type == 2) {
-      num = config_get_uint(config, "Video", "FPSNum");
-      den = config_get_uint(config, "Video", "FPSDen");
-    }
-    const std::string scale = config_get_string(config, "Video", "ScaleType");
-    return {{"fpsNum", num}, {"fpsDen", den}, {"fpsType", type},
-      {"baseWidth", config_get_uint(config, "Video", "BaseCX")},
-      {"baseHeight", config_get_uint(config, "Video", "BaseCY")},
-      {"outputWidth", config_get_uint(config, "Video", "OutputCX")},
-      {"outputHeight", config_get_uint(config, "Video", "OutputCY")},
-      {"outputFormat", ConfigFormat("Video")}, {"colorspace", ConfigColorspace("Video")},
-      {"range", ConfigRange("Video")},
-      {"scaleType", scale == "bicubic" ? OBS_SCALE_BICUBIC : scale == "lanczos" ? OBS_SCALE_LANCZOS : OBS_SCALE_BILINEAR}};
-  }
   void ApplyAdvancedVideo() {
     if (outputs->IsActive() || !AllOutputsInactive())
       throw Error("output_active", "Cannot apply advanced video settings while an output is active");
@@ -374,13 +146,13 @@ class Backend {
       throw Error("not_initialized", "Video is not initialized");
     outputs->InvalidatePreparedOutputs();
     for (const auto& entry : videos) {
-      entry.second->output_format = static_cast<video_format>(ConfigFormat("AdvVideo"));
-      entry.second->colorspace = static_cast<video_colorspace>(ConfigColorspace("AdvVideo"));
-      entry.second->range = static_cast<video_range_type>(ConfigRange("AdvVideo"));
+      entry.second->output_format = static_cast<video_format>(bridge_video::ConfigFormat(basicConfig.get(), "AdvVideo"));
+      entry.second->colorspace = static_cast<video_colorspace>(bridge_video::ConfigColorspace(basicConfig.get(), "AdvVideo"));
+      entry.second->range = static_cast<video_range_type>(bridge_video::ConfigRange(basicConfig.get(), "AdvVideo"));
     }
-    first.output_format = static_cast<video_format>(ConfigFormat("AdvVideo"));
-    first.colorspace = static_cast<video_colorspace>(ConfigColorspace("AdvVideo"));
-    first.range = static_cast<video_range_type>(ConfigRange("AdvVideo"));
+    first.output_format = static_cast<video_format>(bridge_video::ConfigFormat(basicConfig.get(), "AdvVideo"));
+    first.colorspace = static_cast<video_colorspace>(bridge_video::ConfigColorspace(basicConfig.get(), "AdvVideo"));
+    first.range = static_cast<video_range_type>(bridge_video::ConfigRange(basicConfig.get(), "AdvVideo"));
     if (obs_reset_video(&first) != OBS_VIDEO_SUCCESS)
       throw Error("settings_apply_failed", "Cannot reset advanced video settings");
     obs_set_video_levels(static_cast<float>(config_get_uint(basicConfig.get(), "Video", "SdrWhiteLevel")),
@@ -388,48 +160,18 @@ class Backend {
     obs_set_audio_monitoring_device(config_get_string(basicConfig.get(), "Audio", "MonitoringDeviceName"),
       config_get_string(basicConfig.get(), "Audio", "MonitoringDeviceId"));
   }
-  void SetLegacyVideo(const Json& value) {
-    auto* config = basicConfig.get();
-    const auto num = value.at("fpsNum").get<uint32_t>();
-    auto den = value.at("fpsDen").get<uint32_t>();
-    if (!den) den = 1;
-    const auto type = value.at("fpsType").get<uint32_t>();
-    for (const auto& entry : {std::pair{"baseWidth", "BaseCX"}, {"baseHeight", "BaseCY"},
-      {"outputWidth", "OutputCX"}, {"outputHeight", "OutputCY"}})
-      config_set_uint(config, "Video", entry.second, value.at(entry.first).get<uint32_t>());
-    config_set_uint(config, "Video", "FPSType", type);
-    config_set_uint(config, "Video", "FPSNum", num);
-    config_set_uint(config, "Video", "FPSDen", type == 2 ? den : value.at("fpsDen").get<uint32_t>());
-    if (type == 1) config_set_uint(config, "Video", "FPSInt", num);
-    if (type == 0) {
-      const auto fps = num / den == 23 ? 24 : num / den;
-      const auto prefix = std::to_string(fps).substr(0, 2);
-      for (const auto* common : {"10", "20", "24 NTSC", "29.97", "30", "48", "59.94", "60"}) {
-        if (prefix == std::string(common).substr(0, 2)) {
-          config_set_string(config, "Video", "FPSCommon", common);
-          break;
-        }
-      }
-    }
-    config_set_string(config, "Video", "ColorFormat", VideoFormatName(value.at("outputFormat").get<uint32_t>()));
-    config_set_string(config, "Video", "ColorSpace", ColorspaceName(value.at("colorspace").get<uint32_t>()));
-    config_set_string(config, "Video", "ColorRange", value.at("range").get<uint32_t>() == VIDEO_RANGE_FULL ? "Full" : "Partial");
-    config_set_string(config, "Video", "ScaleType", ScaleName(value.at("scaleType").get<uint32_t>()));
-    config_save_safe(config, "tmp", nullptr);
-  }
-
   Json VideoOperation(const std::string& operation, const Json& args) {
     if (operation == "video.create") {
       auto* canvas = obs_create_video_info();
       if (!canvas) throw Error("video_create_failed", "Cannot create video canvas");
-      DefaultVideoResolution(canvas);
+      bridge_video::DefaultVideoResolution(canvas);
       const auto id = std::to_string(++nextVideoId);
       videos.emplace(id, canvas);
       return {{"kind", "video"}, {"id", id}};
     }
     if ((operation == "video.get" || operation == "video.set") && Text(args.at(1)) == "legacySettings") {
-      if (operation == "video.get") return LegacyVideo();
-      SetLegacyVideo(args.at(2));
+      if (operation == "video.get") return bridge_video::LegacyVideo(basicConfig.get());
+      bridge_video::SetLegacyVideo(basicConfig.get(), args.at(2));
       return nullptr;
     }
     const auto found = videos.find(Text(args.at(0)));
@@ -457,7 +199,7 @@ class Backend {
     }
     const auto property = Text(args.at(1));
     if (operation == "video.get") {
-      if (property == "video") return VideoInfo(*canvas);
+      if (property == "video") return bridge_video::VideoInfo(*canvas);
       if (property == "skippedFrames" || property == "encodedFrames") {
         auto* mix = obs_video_mix_get(canvas, obs_get_video_rendering_mode());
         auto* video = mix ? obs_video_mix_get_video(mix) : nullptr;
@@ -471,11 +213,11 @@ class Backend {
       if (settings.at("fpsDen").get<uint32_t>() == 0) settings["fpsDen"] = 1;
       settings["outputWidth"] = settings.at("outputWidth").get<uint32_t>() & ~3U;
       settings["outputHeight"] = settings.at("outputHeight").get<uint32_t>() & ~1U;
-      settings["outputFormat"] = ConfigFormat("AdvVideo");
-      settings["colorspace"] = ConfigColorspace("AdvVideo");
-      settings["range"] = ConfigRange("AdvVideo");
+      settings["outputFormat"] = bridge_video::ConfigFormat(basicConfig.get(), "AdvVideo");
+      settings["colorspace"] = bridge_video::ConfigColorspace(basicConfig.get(), "AdvVideo");
+      settings["range"] = bridge_video::ConfigRange(basicConfig.get(), "AdvVideo");
       try {
-        auto updated = UpdatedVideo(*canvas, settings);
+        auto updated = bridge_video::UpdatedVideo(*canvas, settings);
         updated.graphics_module = "libobs-d3d11.dll";
         updated.adapter = 0;
         updated.gpu_conversion = true;
@@ -806,123 +548,13 @@ class Backend {
     }
     ~Data() { obs_data_release(value); }
   };
-  static std::string String(const char* value) { return value ? value : ""; }
-  static Json PropertyNumber(double value) {
-    if (!std::isfinite(value)) throw Error("invalid_property", "Property contains a nonfinite number");
-    return value;
-  }
-  static Json ListValue(obs_property_t* property, obs_data_t* settings, const char* name,
-                        size_t index, bool item) {
-    switch (obs_property_list_format(property)) {
-    case OBS_COMBO_FORMAT_INT:
-      return item ? obs_property_list_item_int(property, index) : static_cast<int>(obs_data_get_int(settings, name));
-    case OBS_COMBO_FORMAT_FLOAT:
-      return PropertyNumber(item ? obs_property_list_item_float(property, index) : obs_data_get_double(settings, name));
-    case OBS_COMBO_FORMAT_BOOL:
-      return item ? obs_property_list_item_bool(property, index) : obs_data_get_bool(settings, name);
-    case OBS_COMBO_FORMAT_STRING:
-      return String(item ? obs_property_list_item_string(property, index) : obs_data_get_string(settings, name));
-    default: throw Error("invalid_property", "Unsupported list format");
-    }
-  }
-  static void Properties(obs_properties_t* properties, obs_data_t* settings, Json& result) {
-    for (auto* property = obs_properties_first(properties); property; obs_property_next(&property)) {
-      const auto type = obs_property_get_type(property);
-      if (type == OBS_PROPERTY_GROUP) {
-        Properties(obs_property_group_content(property), settings, result);
-        continue;
-      }
-      const auto* name = obs_property_name(property);
-      Json detail = Json::object();
-      Json entry{{"name", String(name)}, {"description", String(obs_property_description(property))},
-        {"longDescription", String(obs_property_long_description(property))},
-        {"enabled", obs_property_enabled(property)}, {"visible", obs_property_visible(property)},
-        {"type", type == OBS_PROPERTY_COLOR_ALPHA ? OBS_PROPERTY_COLOR : type}, {"details", detail}};
-      switch (type) {
-      case OBS_PROPERTY_BOOL: entry["value"] = obs_data_get_bool(settings, name); break;
-      case OBS_PROPERTY_INT:
-        entry["value"] = static_cast<int>(obs_data_get_int(settings, name));
-        detail = {{"type", obs_property_int_type(property)}, {"min", obs_property_int_min(property)},
-          {"max", obs_property_int_max(property)}, {"step", obs_property_int_step(property)}};
-        break;
-      case OBS_PROPERTY_FLOAT:
-        entry["value"] = PropertyNumber(obs_data_get_double(settings, name));
-        detail = {{"type", obs_property_float_type(property)}, {"min", PropertyNumber(obs_property_float_min(property))},
-          {"max", PropertyNumber(obs_property_float_max(property))}, {"step", PropertyNumber(obs_property_float_step(property))}};
-        break;
-      case OBS_PROPERTY_TEXT:
-        entry["value"] = String(obs_data_get_string(settings, name));
-        detail = {{"type", obs_property_text_type(property)}, {"infoType", obs_property_text_info_type(property)}};
-        break;
-      case OBS_PROPERTY_PATH:
-        entry["value"] = String(obs_data_get_string(settings, name));
-        detail = {{"type", obs_property_path_type(property)}, {"filter", String(obs_property_path_filter(property))},
-          {"defaultPath", String(obs_property_path_default_path(property))}};
-        break;
-      case OBS_PROPERTY_LIST: {
-        Json values = Json::array();
-        for (size_t index = 0; index < obs_property_list_item_count(property); ++index)
-          values.push_back({{"name", String(obs_property_list_item_name(property, index))},
-            {"enabled", !obs_property_list_item_disabled(property, index)},
-            {"value", ListValue(property, settings, name, index, true)}});
-        entry["value"] = ListValue(property, settings, name, 0, false);
-        detail = {{"type", obs_property_list_type(property)}, {"format", obs_property_list_format(property)}, {"items", values}};
-        break;
-      }
-      case OBS_PROPERTY_COLOR:
-      case OBS_PROPERTY_COLOR_ALPHA: entry["value"] = static_cast<int>(obs_data_get_int(settings, name)); break;
-      case OBS_PROPERTY_FONT: {
-        std::unique_ptr<obs_data_t, decltype(&obs_data_release)> font(obs_data_get_obj(settings, name), obs_data_release);
-        entry["value"] = {{"face", String(obs_data_get_string(font.get(), "face"))},
-          {"style", String(obs_data_get_string(font.get(), "style"))}, {"path", String(obs_data_get_string(font.get(), "path"))},
-          {"size", static_cast<int>(obs_data_get_int(font.get(), "size"))}, {"flags", static_cast<uint32_t>(obs_data_get_int(font.get(), "flags"))}};
-        break;
-      }
-      case OBS_PROPERTY_EDITABLE_LIST: {
-        std::unique_ptr<obs_data_array_t, decltype(&obs_data_array_release)> array(obs_data_get_array(settings, name), obs_data_array_release);
-        Json values = Json::array();
-        for (size_t index = 0; index < obs_data_array_count(array.get()); ++index) {
-          std::unique_ptr<obs_data_t, decltype(&obs_data_release)> item(obs_data_array_item(array.get(), index), obs_data_release);
-          values.push_back({{"value", String(obs_data_get_string(item.get(), "value"))}});
-        }
-        entry["value"] = values;
-        detail = {{"type", obs_property_editable_list_type(property)}, {"filter", String(obs_property_editable_list_filter(property))},
-          {"defaultPath", String(obs_property_editable_list_default_path(property))}};
-        break;
-      }
-      case OBS_PROPERTY_FRAME_RATE: {
-        const auto fpsText = [](media_frames_per_second fps) {
-          return Json{{"numerator", fps.numerator}, {"denominator", fps.denominator}}.dump();
-        };
-        media_frames_per_second fps{};
-        obs_data_get_frames_per_second(settings, name, &fps, nullptr);
-        entry["type"] = OBS_PROPERTY_LIST;
-        entry["value"] = fpsText(fps);
-        Json values = Json::array();
-        for (size_t index = 0; index < obs_property_frame_rate_fps_ranges_count(property); ++index) {
-          const auto maximum = obs_property_frame_rate_fps_range_max(property, index);
-          values.push_back({{"name", std::to_string(maximum.denominator ? maximum.numerator / maximum.denominator : 0)},
-            {"enabled", true}, {"value", fpsText(maximum)}});
-        }
-        detail = {{"type", OBS_COMBO_TYPE_LIST}, {"format", OBS_COMBO_FORMAT_STRING}, {"items", values}};
-        break;
-      }
-      case OBS_PROPERTY_INVALID:
-      case OBS_PROPERTY_BUTTON:
-      case OBS_PROPERTY_CAPTURE: break;
-      default: throw Error("invalid_property", "Unsupported property type");
-      }
-      entry["details"] = std::move(detail);
-      result.push_back(std::move(entry));
-    }
-  }
   Json PropertyOperation(obs_source_t* source, const std::string& operation, const Json& args) {
     std::unique_ptr<obs_properties_t, decltype(&obs_properties_destroy)> properties(obs_source_properties(source), obs_properties_destroy);
     if (operation == "source.properties") {
       if (!properties) return nullptr;
       std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(obs_source_get_settings(source), obs_data_release);
       Json result = Json::array();
-      Properties(properties.get(), settings.get(), result);
+      bridge_source_properties::Properties(properties.get(), settings.get(), result);
       obs_source_update(source, settings.get());
       sourceCache->NotifyChanged(source);
       return result;
@@ -949,8 +581,7 @@ class Backend {
     meters.reset();
     sourceCache.reset();
     events.reset();
-    for (const auto& entry : faders) obs_fader_destroy(entry.second);
-    faders.clear();
+    faders.Clear();
     // Output views retain sources until after module unload in this SDK's obs_shutdown.
     for (uint32_t channel = 0; channel < MAX_CHANNELS; ++channel)
       obs_set_output_source(channel, nullptr);
@@ -1036,7 +667,7 @@ class Backend {
       throw Error("audio_init_failed", "Cannot initialize audio context");
     }
     events = std::make_unique<EventQueue>([](const Json& event, const std::atomic<bool>& cancelled) {
-      return WriteFrame(0, event, &cancelled);
+      return bridge_protocol::WriteFrame(0, event, &cancelled);
     }, bridge_backend::TerminateEventFailure);
     auto publish = [this](const Json& event) { return events->Enqueue(event); };
     sourceEvents = std::make_unique<SourceEvents>(session, publish);
@@ -1160,7 +791,7 @@ class Backend {
       obs_audio_info audio{};
       if (!obs_get_video_info(&video) || !obs_get_audio_info(&audio))
         throw Error("not_initialized", "Video or audio context is not initialized");
-      return {{"video", VideoInfo(video)}, {"audio", {{"samplesPerSec", audio.samples_per_sec},
+      return {{"video", bridge_video::VideoInfo(video)}, {"audio", {{"samplesPerSec", audio.samples_per_sec},
         {"speakers", audio.speakers}}}};
     }
     if (operation == "backend.resetAudioContext" || operation == "backend.resetVideoContext") {
@@ -1177,13 +808,13 @@ class Backend {
         info.gpu_conversion = true;
         int result = OBS_VIDEO_INVALID_PARAM;
         try {
-          info = UpdatedVideo(info, LegacyVideo());
+          info = bridge_video::UpdatedVideo(info, bridge_video::LegacyVideo(basicConfig.get()));
           result = obs_reset_video(&info);
         } catch (const Error& error) {
           if (error.code != "invalid_argument") throw;
         }
         if (result == OBS_VIDEO_FAIL || result == OBS_VIDEO_INVALID_PARAM) {
-          DefaultVideoResolution(&info);
+          bridge_video::DefaultVideoResolution(&info);
           info.fps_num = 30;
           info.fps_den = 1;
           info.fps_type = 0;
@@ -1192,7 +823,7 @@ class Backend {
           info.range = VIDEO_RANGE_PARTIAL;
           info.scale_type = OBS_SCALE_BICUBIC;
           result = obs_reset_video(&info);
-          if (result == OBS_VIDEO_SUCCESS) SetLegacyVideo(VideoInfo(info));
+          if (result == OBS_VIDEO_SUCCESS) bridge_video::SetLegacyVideo(basicConfig.get(), bridge_video::VideoInfo(info));
         }
         if (result != OBS_VIDEO_SUCCESS) throw Error("video_init_failed", "Cannot reset video context");
         obs_set_video_levels(static_cast<float>(config_get_uint(basicConfig.get(), "Video", "SdrWhiteLevel")),
@@ -1269,7 +900,7 @@ class Backend {
       context.updateSourceCache = [this]() {
         sourceCache->Reevaluate(config_get_bool(globalConfig.get(), "General", "fileCaching"));
       };
-      context.displayResolutions = []() { return DisplayResolutions(); };
+      context.displayResolutions = []() { return bridge_video::DisplayResolutions(); };
       context.advancedVideoChanged = [this]() { ApplyAdvancedVideo(); };
       context.configDirectory = configDirectory;
       context.getService = [this](int index) { return outputs->GetService(index); };
@@ -1285,7 +916,7 @@ class Backend {
       }
     }
     if (operation.rfind("video.", 0) == 0) return VideoOperation(operation, args);
-    if (operation.rfind("fader.", 0) == 0) return FaderOperation(operation, args);
+    if (operation.rfind("fader.", 0) == 0) return faders.Operation(operation, args, [this](const Json& id) { return Source(id); });
     if (operation.rfind("volmeter.", 0) == 0) {
       if (operation == "volmeter.attach") {
         auto source = Source(args.at(1));
@@ -1617,15 +1248,7 @@ int main() {
     // WASAPI callbacks require the host lifecycle used by OBS's Windows executable.
     RealtimeWorkQueue workQueue;
     Backend backend;
-    const auto input = GetStdHandle(STD_INPUT_HANDLE);
-    for (;;) {
-      std::array<uint32_t, 2> header;
-      if (!Read(input, header.data(), sizeof(header))) return 0;
-      if (!header[0] || header[1] > MaxPayload) return 1;
-      std::string body(header[1], '\0');
-      if (!Read(input, body.data(), header[1])) return 1;
-      if (!WriteFrame(header[0], backend.Request(Json::parse(body)))) return 1;
-    }
+    return bridge_protocol::Run([&backend](const Json& request) { return backend.Request(request); });
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
     return 1;
