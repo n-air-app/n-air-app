@@ -69,6 +69,16 @@ test('copies complete assets outside asar and resolves relocated main environmen
   expect(() => copyBridgePackage(plan, resources)).toThrow(/already exists/);
 });
 
+test('uses the CMake-selected runtime unless explicitly overridden', () => {
+  put(path.join(build, 'bridge-runtime-path.txt'), runtime + '\n');
+  expect(prepareBridgePackage({ build, source }).manifestSha256).toBe(prepare().manifestSha256);
+  put(path.join(build, 'bridge-runtime-path.txt'), path.join(build, 'nonexistent-runtime'));
+  expect(() => prepareBridgePackage({ build, source })).toThrow();
+  expect(prepare().manifestSha256).toBeDefined();
+  put(path.join(build, 'bridge-runtime-path.txt'), 'relative-runtime\n');
+  expect(() => prepareBridgePackage({ build, source })).toThrow(/must be absolute/);
+});
+
 test('legacy packages do not inspect files or mutate environment', () => {
   const environment = { NAIR_OBS_BACKEND: 'osn' };
   expect(configurePackagedBridgeEnvironment('missing', {}, environment)).toBe(false);

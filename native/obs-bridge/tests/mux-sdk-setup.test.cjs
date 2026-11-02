@@ -19,7 +19,8 @@ function ps(script, args) {
 test('fixed mux SDK preparation is clean, idempotent, isolated and fails closed', {
   skip: process.platform !== 'win32' || !process.env.OBS_MUX_SOURCE_DIR,
 }, () => {
-  const root = fs.mkdtempSync(path.resolve(__dirname, '..', 'build', 'mux-setup-test-'));
+  const fixtureParent = path.dirname(process.env.OBS_MUX_BUILT_OBS);
+  const root = fs.mkdtempSync(path.join(fixtureParent, 'mux-setup-test-'));
   const source = path.join(root, 'source');
   const runtime = path.join(root, 'runtime');
   const output = path.join(root, 'output');

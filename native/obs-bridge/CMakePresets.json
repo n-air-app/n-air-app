@@ -1,0 +1,19 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "obs-bridge-portable-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-portable",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BUILD_TESTING": "ON",
+        "OBS_ENABLE_MUX_SDK": "ON",
+        "OBS_MUX_BUILD_CORE_FROM_SOURCE": "ON",
+        "ELECTRON_EXECUTABLE": "${sourceDir}/../../node_modules/electron/dist/electron.exe"
+      }
+    }
+  ]
+}

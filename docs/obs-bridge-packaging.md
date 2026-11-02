@@ -5,13 +5,68 @@
 この処理は SDK / 依存物の取得・インストール・CMake / native build を行いません。
 アドオンは通信専用 N-API、libobs は別プロセス `obs_backend.exe` です。
 
+## 別PCでの開発ビルド
+
+Windows x64、Git、Node.js 24（24.14.0以降）または26 / pnpm、Visual Studio 2022以降の
+「C++によるデスクトップ開発」（Windows SDK、CMake、Ninja）と、個別のコンポーネントの
+**MSVC v143 14.44（VS 2022 17.14）x64/x86 ビルドツール**、
+VS Code の CMake Tools 拡張を準備します。認証や Visual Studio の導入はセットアップが変更しません。
+PowerShell 7 / pnpm から実行する場合も、native コマンドは Windows PowerShell 標準の
+モジュール検索パスを子プロセスに引き継ぎます（PC全体の環境変数は変更しません）。
+
+```powershell
+pnpm install
+pnpm install --dir bin
+pnpm run native:setup
+pnpm run native:compile
+pnpm run native:start
+```
+
+`native:setup` はネットワーク取得を明示的に行う入口です。固定 OSN 公開配布物、
+固定 OBS 原典、対応 obs-deps、JSON / 固定 Node 24.22.1 SDK を検証して
+`.local\obs-bridge-inputs` に準備します。OSN の Node addon / client は bridge の実行には使いません。
+取得物や生成した絶対パスは Git 管理しません。既存の手作業 SDK や個人の会話セッション資産は不要です。
+
+取得済みの入力はハッシュ等を検証して再利用し、毎回ダウンロードしません。
+`native:compile` は生成した `obs-bridge-local` preset で CMake Configure → Build を行い、
+続いて `pnpm run compile` で画面側を構築します。取得処理は行いません。
+入力やツールの場所が変わった場合は setup を再実行してください。
+通常の `compile` / `package:*` は native bridge を構築しません。
+ビルド後の `pnpm run native:test` は生成した preset の CTest を全件実行します。
+通信、ソース、映像・音声、録画・replay・transition、Electron連携、セットアップ検証を含みます。
+取得・ビルドは行わず、失敗またはテスト0件の場合はエラー終了します。
+OBS/GPU資産の競合を避けるため直列実行し、失敗時の出力を表示します。
+対象を絞る場合は `pnpm run native:test -TestRegex '^transport$'` と指定できます。
+独自presetは `native:compile` / `native:test` の `-PresetName 名前`、起動先は `native:start -BuildDirectory パス` で指定します。
+個別の native 再ビルド・CTest は CMake Tools でも実行できます。
+ビルド先は `native\obs-bridge\build-portable`、libobs / w32-pthreads / image-source は固定原典から
+ローカルパッチ付きで構築し、それ以外の plugins / graphics / helpers は OSN 配布物を利用します。
+本家 OBS 全体のソース再構築や、異なるコンパイラ間の bit-for-bit 再現性を保証するものではありません。
+
+```powershell
+pnpm run native:start -CheckOnly
+pnpm run native:start
+```
+
+起動・CTest・bridge の opt-in packaging は同じ CMake 構成の runtime を選択します。
+通常の `pnpm start` は従来の OSN のままです。旧手動 build を起動する場合は
+`-BuildDirectory native\obs-bridge\build` を明示し、その構成も再configureしてください。
+別PCへのコピーには取得物や cache ではなく、clone とセットアップをやり直してください。
+
+セットアップは動作確認済みの MSVC 14.44 を選択し、未導入なら停止します。
+MSVC 14.50 ではビルドは成功しても fade/cut 録画が全黒になる事象を確認したため、
+最新コンパイラへ暗黙に切り替えません。
+同一PCの新規入力 + MSVC 14.44 構成では native build、起動前提チェック、
+対象 CTest 9件（録画・replay・fade/cut・ソース・表示・通信を含む）が成功しています。
+物理的な別PCでの clone/build は未検証です。
+
 ## 入力と検証
 
 既定の入力（環境変数で絶対パスに変更可能）:
 
-- `NAIR_OBS_BRIDGE_BUILD`: `native\obs-bridge\build` (`obs_bridge.node`, `obs_backend.exe`)
-- `NAIR_OBS_BRIDGE_RUNTIME`: 上記の `mux-runtime` (DLL / helper / plugin / data / resources 全体)
-- `NAIR_OBS_BRIDGE_SDK_SOURCE`: `.local\nair-obs\mux-sdk-source` (既に取得済みの原典)
+- `NAIR_OBS_BRIDGE_BUILD`: `native\obs-bridge\build-portable` (`obs_bridge.node`, `obs_backend.exe`)
+- `NAIR_OBS_BRIDGE_RUNTIME`: 上記の `bridge-runtime-path.txt` が指定する runtime（portable preset では `mux-core-runtime`）。旧構成でこのファイルがない場合は `mux-runtime`
+- `NAIR_OBS_BRIDGE_SDK_SOURCE`: `.local\obs-bridge-inputs\obs-source` (既に取得済みの原典)
 - `NAIR_OBS_BRIDGE_DEPS`: 取得済み obs-deps 展開先。未指定なら `build\mux-sdk\CMakeCache.txt` の
   `FFMPEG_avcodec_INCLUDE_DIR` の親を使用します。今回の build は `C:\work\n-air-obs\build\video-deps` を参照。
   cache がない場合は未取得として manifest に記録します。指定先が欠落・空なら失敗します。
@@ -22,8 +77,10 @@ commit `a14a0c90dd99ddc25d3079362bc18f2282560518` です。
 HEAD と tag を照合し、ライセンス原典は同 commit の Git blob と一致する必要があります。
 `mux-sdk-provenance.json` の tag / commit / baseline hash / build DLL / mux helper / patch / wrapper hash を検証します。
 異なる compiler で生成した DLL は reference hash との一致を要求せず、provenance との一致を要求します。
-`OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` は明示 opt-in で libobs+w32-pthreads のみを source 構築します。
-その生成物を配布する場合は `NAIR_OBS_BRIDGE_RUNTIME` に `build\mux-core-runtime` を明示します。
+`OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` は明示 opt-in で libobs+w32-pthreads を source 構築します。
+加えて slideshow 所有権 patch を含む image-source を構築・検証して runtime に配置します。
+portable 構成では生成した `bridge-runtime-path.txt` に従うため runtime の明示指定は不要です。
+旧手動構成の生成物を配布する場合は `NAIR_OBS_BRIDGE_BUILD` と runtime / source を明示できます。
 provenance の `coreBuildMode` / `w32PthreadsSha256` が存在する場合、既知モードと pthread DLL hashも必須検証します。
 依存物の自動探索もモードに応じて `mux-core-sdk\CMakeCache.txt` を選びます（明示deps指定が優先）。
 既存 default、baseline、plugins/browser/graphics/helper は再構築しておらず、全 SDK の再現構築とは主張しません。

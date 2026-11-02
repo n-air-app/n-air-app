@@ -28,7 +28,23 @@ pnpm run compile    # Build development assets
 pnpm start          # Run application
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
+pnpm run native:setup # Acquire/reuse pinned inputs and generate local presets (Windows x64)
+pnpm run native:compile # Build native bridge, then compile app assets
+pnpm run native:start # Opt-in bridge using the CMake-selected runtime
+pnpm run native:test # Run CTest against the built native bridge (no build/download)
 ```
+
+**OBS bridge:** Run `native:setup` → `native:compile` → `native:start`.
+Setup acquires/reuses verified inputs and generates local presets, without building.
+Compile configures/builds the native `obs-bridge-local` preset and runs `pnpm run compile`.
+Start only launches the app. After compiling, `native:test` runs all CTest tests serially
+with failure output and fails if no tests are found, without downloading or building.
+Use `-TestRegex '^transport$'` to select tests and `-PresetName name` for a custom preset.
+For individual rebuilds/tests, VS Code CMake Tools is also available.
+`compile` builds only Webpack assets.
+The portable native build uses `native/obs-bridge/build-portable` and requires the separately installed
+MSVC v143 14.44 (VS 2022 17.14) toolset; setup refuses unverified newer toolsets.
+Setup-generated inputs and local presets are not committed. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
 
 **Build & Package:**
 
@@ -189,7 +205,7 @@ test("service behavior", () => {
 
 **Native Modules:** Several native dependencies hosted on GitHub releases (obs-studio-node, font-manager, etc.)
 **Package Manager:** Must use pnpm (managed via Corepack), lockfiles committed (pnpm-lock.yaml at root and bin/)
-**Node Version:** Requires Node.js >=24.14.0 <25 for running build tooling (webpack, pnpm scripts, tests). The exact version is pinned in `.node-version` at the repo root, which CI (`actions/setup-node`'s `node-version-file`) and version managers that support it (fnm, nvm, nodenv, Volta) read directly — with fnm/nvm's `cd`-hook enabled, the correct version is selected automatically when entering the repo.
+**Node Version:** Build tooling accepts Node.js 24 (>=24.14.0) or 26. Node.js 24.22.1 remains the default pinned in `.node-version` and used by CI (`actions/setup-node`'s `node-version-file`). Bridge setup downloads the fixed Node.js 24.22.1 SDK independently of the executing Node version; Electron's bundled runtime and `@types/node` remain on Node.js 24. Node.js 26 validation does not replace full build/package acceptance on the default version.
 **`@types/node` version:** Intentionally pinned to the Node.js 24 major (see `.github/dependabot.yml` ignore rule), independent of the tooling Node version above. `app/` code runs inside Electron's bundled Node.js runtime, not the tooling Node — Electron 44.5.1 bundles Node.js 24.21.0, so `@types/node` must track that major to avoid type-checking against Node APIs that don't actually exist in the running Electron process. Bump this only alongside an Electron major upgrade that changes the bundled Node version.
 **Manually-managed dependencies:** `electron`, `electron-chromedriver`, `electron-builder`, `electron-updater`, `@sentry/electron`, and `@sentry/vue` are excluded from Dependabot (see `.github/dependabot.yml` ignore rule) and must be updated manually, each for a different reason:
 - `electron`: obs-studio-node 0.25.56 uses Node-API (NAPI_VERSION=7), so a different Electron major does not necessarily require rebuilding it. Its distributed binary and the other native addons were verified to load under Electron 44.5.1, including OSN IPC and renderer/@electron/remote access. This does not guarantee full OBS/streaming compatibility: manually verify startup, sources, recording/streaming, shutdown, and packaged output before releasing an Electron upgrade.

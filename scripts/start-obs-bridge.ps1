@@ -2,6 +2,7 @@
 param(
   [string]$ProfilePath,
   [string]$NodeDirectory,
+  [string]$BuildDirectory,
   [switch]$CheckOnly
 )
 
@@ -11,11 +12,21 @@ if (-not $ProfilePath) {
   $ProfilePath = Join-Path $root '.local\nair-obs\manual-profile'
 }
 $ProfilePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfilePath)
+if (-not $BuildDirectory) {
+  $BuildDirectory = Join-Path $root 'native\obs-bridge\build-portable'
+}
+$BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
+$runtimeFile = Join-Path $BuildDirectory 'bridge-runtime-path.txt'
+if (-not (Test-Path -LiteralPath $runtimeFile -PathType Leaf)) {
+  throw "Configured runtime is missing: $runtimeFile. Run pnpm run native:setup, then pnpm run native:compile first."
+}
+$runtime = [IO.File]::ReadAllText($runtimeFile).Trim()
+if (-not [IO.Path]::IsPathRooted($runtime)) { throw 'Configured bridge runtime must be absolute' }
 $variables = @{
   NAIR_OBS_BACKEND = 'bridge'
-  NAIR_OBS_BRIDGE_ADDON = Join-Path $root 'native\obs-bridge\build\obs_bridge.node'
-  NAIR_OBS_BRIDGE_BACKEND = Join-Path $root 'native\obs-bridge\build\obs_backend.exe'
-  NAIR_OBS_BRIDGE_RUNTIME = Join-Path $root 'native\obs-bridge\build\mux-core-runtime'
+  NAIR_OBS_BRIDGE_ADDON = Join-Path $BuildDirectory 'obs_bridge.node'
+  NAIR_OBS_BRIDGE_BACKEND = Join-Path $BuildDirectory 'obs_backend.exe'
+  NAIR_OBS_BRIDGE_RUNTIME = $runtime
   NAIR_CACHE_DIR = $ProfilePath
 }
 foreach ($name in @('NAIR_OBS_BRIDGE_ADDON', 'NAIR_OBS_BRIDGE_BACKEND', 'NAIR_OBS_BRIDGE_RUNTIME')) {
@@ -37,8 +48,8 @@ try {
     $env:PATH = "$NodeDirectory;$env:PATH"
   }
   $nodeVersion = & node -p 'process.versions.node'
-  if ($LASTEXITCODE -ne 0 -or [version]$nodeVersion -lt [version]'24.14.0' -or [version]$nodeVersion -ge [version]'25.0.0') {
-    throw "Node.js >=24.14.0 <25 is required (current: $nodeVersion). Use -NodeDirectory to select Node.js 24."
+  if ($LASTEXITCODE -ne 0 -or [version]$nodeVersion -lt [version]'24.14.0' -or ([version]$nodeVersion).Major -notin @(24, 26)) {
+    throw "Node.js 24 (>=24.14.0) or 26 is required (current: $nodeVersion). Use -NodeDirectory to select a supported Node.js version."
   }
   Get-Command pnpm -ErrorAction Stop | Out-Null
   Write-Host "OBS backend: bridge"

@@ -48,9 +48,14 @@ function dependencyDirectory(build, options) {
 
 /** Prepare only existing build products; never build, download or change the legacy OSN. */
 function prepareBridgePackage(options = {}) {
-  const build = path.resolve(options.build || process.env.NAIR_OBS_BRIDGE_BUILD || path.join(root, 'native', 'obs-bridge', 'build'));
-  const runtime = path.resolve(options.runtime || process.env.NAIR_OBS_BRIDGE_RUNTIME || path.join(build, 'mux-runtime'));
-  const source = path.resolve(options.source || process.env.NAIR_OBS_BRIDGE_SDK_SOURCE || path.join(root, '.local', 'nair-obs', 'mux-sdk-source'));
+  const build = path.resolve(options.build || process.env.NAIR_OBS_BRIDGE_BUILD || path.join(root, 'native', 'obs-bridge', 'build-portable'));
+  const runtimePath = path.join(build, 'bridge-runtime-path.txt');
+  const configuredRuntime = fs.existsSync(runtimePath) ? fs.readFileSync(runtimePath, 'utf8').trim() : undefined;
+  if (!options.runtime && !process.env.NAIR_OBS_BRIDGE_RUNTIME && configuredRuntime && !path.isAbsolute(configuredRuntime)) {
+    throw new Error('Bridge package: configured runtime must be absolute');
+  }
+  const runtime = path.resolve(options.runtime || process.env.NAIR_OBS_BRIDGE_RUNTIME || configuredRuntime || path.join(build, 'mux-runtime'));
+  const source = path.resolve(options.source || process.env.NAIR_OBS_BRIDGE_SDK_SOURCE || path.join(root, '.local', 'obs-bridge-inputs', 'obs-source'));
   const patches = path.join(root, 'native', 'obs-bridge', 'patches');
   const inputs = readJson(path.join(patches, 'mux-sdk-inputs.json'));
   const provenance = readJson(path.join(runtime, 'mux-sdk-provenance.json'));

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "repository": "https://github.com/streamlabs/obs-studio.git",
+    "tag": "30.2.4sl41",
+    "commit": "a14a0c90dd99ddc25d3079362bc18f2282560518"
+  },
+  "prebuiltManifest": "native/obs-bridge/patches/full-product-inputs.json",
+  "runtime": {
+    "file": "osn-0.25.56-release-win64.tar.gz",
+    "url": "https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/osn-0.25.56-release-win64.tar.gz",
+    "sha256": "c80983ea672dbb9cd80e7b09c5e4a562b4083b8208f26ddc123c07a007b50333",
+    "bytes": 217278681
+  },
+  "json": {
+    "file": "json-3.10.3.hpp",
+    "url": "https://raw.githubusercontent.com/nlohmann/json/aa0e847e5b57a00696bdcb6a834b927231b81613/single_include/nlohmann/json.hpp",
+    "sha256": "bac28658a4c9410faa55960a70c1ac541e8a51bbaae57dc395e23ca5abd3159a",
+    "bytes": 982475
+  },
+  "node": {
+    "minimumVersion": "24.14.0",
+    "supportedMajors": [24, 26],
+    "sdkVersion": "24.22.1",
+    "distribution": "https://nodejs.org/dist"
+  }
+}
