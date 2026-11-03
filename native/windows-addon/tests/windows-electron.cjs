@@ -118,6 +118,26 @@ app.whenReady().then(async () => {
     assert.deepEqual(queueResult.drained, ['down', 'up'], 'already-posted remote IPC callbacks may execute after native unregister');
     assert.deepEqual(queueResult.afterNewInput, ['down', 'up'], 'unregistered binding forwards no callbacks for new input');
     assert.equal(queueResult.forwarded, 2);
+    const pickerResult = await window.webContents.executeJavaScript(`(async () => {
+      const remote = require(${JSON.stringify(path.join(__dirname, '..', '..', '..', 'node_modules', '@electron', 'remote'))});
+      const picker = remote.getGlobal('__nairWindowsFixture');
+      const click = new Promise(resolve => picker.startColorPicker(resolve));
+      picker.testColorPickerStep('down');
+      await new Promise(resolve => setTimeout(resolve, 40));
+      picker.testColorPickerStep('up');
+      const selected = await click;
+      const cancellation = new Promise(resolve => picker.startColorPicker(resolve));
+      picker.stopColorPicker();
+      const cancelled = await cancellation;
+      const failed = new Promise(resolve => picker.startColorPicker(resolve));
+      picker.testColorPickerStep('error');
+      return { selected, cancelled, error: await failed };
+    })()`);
+    assert.deepEqual(pickerResult, {
+      selected: { event: 'mouseClick', hex: '#123456' },
+      cancelled: { event: 'cancel' },
+      error: { event: 'error', error: 'Synthetic color picker failure' },
+    }, 'picker terminal callbacks and retry cross Electron main remote to renderer');
     if (process.env.NAIR_WINDOWS_SENDINPUT_TEST) {
       const { spawn } = require('node:child_process');
       global.__nairWindowsProduct = product;

@@ -1,7 +1,7 @@
 import { dialog } from '@electron/remote';
 import isEqual from 'lodash/isEqual';
 import Utils from 'services/utils';
-import { getEyeDropper, isWindowsNativeEnabled } from 'util/windows-native';
+import { isWindowsNativeEnabled, pickScreenColor } from 'util/windows-native';
 import { defineComponent, PropType } from 'vue';
 
 import ColorPicker from './ColorPicker.vue';
@@ -139,24 +139,19 @@ const ObsColorInput = defineComponent({
         const controller = new AbortController();
         eyedroppers.set(this, controller);
         try {
-          const EyeDropper = getEyeDropper();
-          if (!EyeDropper) {
-            dialog.showErrorBox(
-              '画面の色を取得できません',
-              'この環境では画面からの色取得に対応していません。カラーパレットで色を選択してください。',
-            );
-            throw new Error('Chromium EyeDropper is unavailable with NAIR_WINDOWS_ADDON enabled');
-          }
-          // Open directly in the click handler to retain Chromium's user activation.
-          const result = await new EyeDropper().open({ signal: controller.signal });
+          const hex = await pickScreenColor(controller.signal);
           if (!controller.signal.aborted) {
-            const rgb = this.hexToRGB(result.sRGBHex);
+            const rgb = this.hexToRGB(hex);
             this.setValue({ ...rgb, a: 1 });
             this.closePicker();
           }
         } catch (error) {
-          if ((error as { name?: string })?.name !== 'AbortError') {
+          if (!controller.signal.aborted && (error as { name?: string })?.name !== 'AbortError') {
             console.error('Failed to open the screen color picker', error);
+            dialog.showErrorBox(
+              '画面の色を取得できません',
+              'スポイトを開始できませんでした。カラーパレットで色を選択してください。',
+            );
           }
         } finally {
           if (eyedroppers.get(this) === controller) eyedroppers.delete(this);

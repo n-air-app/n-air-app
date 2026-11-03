@@ -273,6 +273,101 @@ describe('VideoSettingsService.refrectLegacy', () => {
   });
 });
 
+describe('VideoSettingsService.establishVideoContext', () => {
+  let instance: any;
+  let state: { horizontal: IVideoInfo | null };
+  let nativeVideo: IVideoInfo;
+  let legacy: IVideoInfo;
+  let context: any;
+  let videoWrites: jest.Mock;
+  let legacyWrites: jest.Mock;
+
+  beforeEach(() => {
+    jest.resetModules();
+    jest.clearAllMocks();
+    const { VideoSettingsService } = require('./video');
+    instance = Object.create(VideoSettingsService.prototype);
+    instance.contexts = { horizontal: null };
+    state = { horizontal: null };
+    nativeVideo = makeVideoInfo();
+    legacy = makeVideoInfo();
+    videoWrites = jest.fn((value: IVideoInfo) => { nativeVideo = { ...value }; });
+    legacyWrites = jest.fn((value: IVideoInfo) => { legacy = { ...value }; });
+    context = {
+      get video() { return { ...nativeVideo }; },
+      set video(value: IVideoInfo) { videoWrites(value); },
+      get legacySettings() { return { ...legacy }; },
+      set legacySettings(value: IVideoInfo) { legacyWrites(value); },
+    };
+    mockVideoFactory.create.mockReturnValue(context);
+    Object.defineProperty(instance, 'state', { get: () => state });
+    instance.SET_VIDEO_CONTEXT = jest.fn((_display: string, value?: IVideoInfo) => {
+      state.horizontal = value ? { ...value } : null;
+    });
+    instance.SET_VIDEO_SETTING = jest.fn((key: string, value: unknown) => {
+      state.horizontal = { ...state.horizontal, [key]: value } as IVideoInfo;
+    });
+  });
+
+  test('初回適用を残し、同値の再適用だけ省いて保存値とグローバル値を維持する', () => {
+    const expected = { ...legacy };
+    expect(instance.establishVideoContext()).toBe(true);
+    expect(videoWrites).toHaveBeenCalledTimes(1);
+    expect(videoWrites).toHaveBeenCalledWith(expected);
+    expect(legacyWrites).toHaveBeenCalledWith(expected);
+    expect(state.horizontal).toEqual(expected);
+    expect((mockVideo as any).video).toEqual(expected);
+    expect((mockVideo as any).legacySettings).toEqual(expected);
+  });
+
+  test('初回起動のゼロ解像度を補完してから一度だけ適用する', () => {
+    legacy = makeVideoInfo({ baseWidth: 0, baseHeight: 0, outputWidth: 0, outputHeight: 0 });
+    instance.establishVideoContext();
+    expect(videoWrites).toHaveBeenCalledTimes(1);
+    expect(videoWrites).toHaveBeenCalledWith(makeVideoInfo());
+    expect(state.horizontal).toEqual(makeVideoInfo());
+    expect(legacy).toEqual(makeVideoInfo());
+  });
+
+  test('backend が正規化した読み戻し値も再適用しない', () => {
+    legacy = makeVideoInfo({ outputWidth: 1283, outputHeight: 721 });
+    videoWrites.mockImplementation((value: IVideoInfo) => {
+      nativeVideo = { ...value, outputWidth: value.outputWidth & ~3, outputHeight: value.outputHeight & ~1 };
+    });
+    instance.establishVideoContext();
+    expect(videoWrites).toHaveBeenCalledTimes(1);
+    expect(state.horizontal).toEqual(makeVideoInfo());
+    expect(legacy).toEqual(makeVideoInfo());
+  });
+
+  test('設定移行後に状態が異なる場合は再適用する', () => {
+    const migrate = instance.migrateSettings.bind(instance);
+    instance.migrateSettings = (display: string) => {
+      migrate(display);
+      state.horizontal = makeVideoInfo({ fpsNum: 60 });
+    };
+    instance.establishVideoContext();
+    expect(videoWrites).toHaveBeenCalledTimes(2);
+    expect(videoWrites).toHaveBeenLastCalledWith(makeVideoInfo({ fpsNum: 60 }));
+    expect(nativeVideo).toEqual(state.horizontal);
+  });
+
+  test('既に確立済みのコンテキストには再適用しない', () => {
+    instance.establishVideoContext();
+    instance.establishVideoContext();
+    expect(mockVideoFactory.create).toHaveBeenCalledTimes(1);
+    expect(videoWrites).toHaveBeenCalledTimes(1);
+    expect(legacyWrites).toHaveBeenCalledTimes(1);
+  });
+
+  test('最初の映像適用エラーは握りつぶさない', () => {
+    videoWrites.mockImplementation(() => { throw new Error('video initialization failed'); });
+    expect(() => instance.establishVideoContext()).toThrow('video initialization failed');
+    expect(videoWrites).toHaveBeenCalledTimes(1);
+    expect(legacyWrites).not.toHaveBeenCalled();
+  });
+});
+
 describe('VideoSettingsService.shutdown', () => {
   let VideoSettingsService: any;
   let markObsOpMock: jest.Mock;

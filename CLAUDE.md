@@ -41,7 +41,7 @@ Start only launches the app and uses normal N Air saved data by default (includi
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
 Pass `-WindowsNative` to explicitly try the separate `nair_windows.node` hotkey addon
-and Electron EyeDropper; existing key/color native packages remain the default.
+and its desktop-wide screen color picker; existing key/color native packages remain the default.
 Font enumeration and file metadata use Windows WPF and JS in all startup modes,
 without font-manager/node-fontinfo native binaries. Windows PowerShell/WPF is required
 for the installed font selector.

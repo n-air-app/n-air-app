@@ -1,6 +1,8 @@
 const path = require('node:path');
 
 let keyHook;
+let picker;
+let nextPickerId = 0;
 const methods = [
   'startHook', 'stopHook', 'registerCallback', 'unregisterCallback',
   'unregisterAllCallbacks', 'getScreenPixel', 'getCursorScreenPoint',
@@ -36,4 +38,51 @@ function getKeyHook() {
   }
 }
 
-module.exports = { getKeyHook, isEnabled };
+function startColorPicker(callback, webContentsId) {
+  if (typeof callback !== 'function') throw new TypeError('Expected color picker callback');
+  if (!isEnabled()) throw new Error('Native color picker requires NAIR_WINDOWS_ADDON');
+  if (picker) throw new Error('Screen color picker is already active');
+  const addon = getKeyHook();
+  if (typeof addon.startColorPicker !== 'function' || typeof addon.stopColorPicker !== 'function') {
+    throw new Error('Windows addon does not support the screen color picker');
+  }
+  const owner = webContentsId === undefined ? undefined : require('electron').webContents.fromId(webContentsId);
+  if (webContentsId !== undefined && (!owner || owner.isDestroyed())) {
+    throw new Error('Screen color picker owner is unavailable');
+  }
+  const id = ++nextPickerId;
+  const cancel = () => stopColorPicker(id);
+  const detach = () => {
+    owner?.removeListener('destroyed', cancel);
+    owner?.removeListener('render-process-gone', cancel);
+    owner?.removeListener('did-start-navigation', cancel);
+  };
+  picker = { id, detach };
+  owner?.once('destroyed', cancel);
+  owner?.once('render-process-gone', cancel);
+  owner?.once('did-start-navigation', cancel);
+  try {
+    addon.startColorPicker(data => {
+      if (picker?.id !== id) return;
+      detach();
+      picker = undefined;
+      callback(data);
+    });
+  } catch (error) {
+    if (picker?.id === id) {
+      detach();
+      picker = undefined;
+    }
+    throw error;
+  }
+  return id;
+}
+
+function stopColorPicker(id) {
+  if (picker?.id !== id) return;
+  picker.detach();
+  picker = undefined;
+  getKeyHook().stopColorPicker();
+}
+
+module.exports = { getKeyHook, isEnabled, startColorPicker, stopColorPicker };

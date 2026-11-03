@@ -1,4 +1,5 @@
 #include "windows-input.hpp"
+#include "windows-color-picker.hpp"
 #include <windows.h>
 #include <node_api.h>
 #include <atomic>
@@ -70,7 +71,45 @@ void Deliver(napi_env env, napi_value callback, void *, void *data) {
   // A pending JavaScript exception is handled by the host, not by the polling thread.
   napi_call_function(env, receiver, callback, 0, nullptr, &result);
 }
+struct PickerGate {
+  std::atomic<bool> valid{true};
+  std::atomic<bool> delivered{false};
+  std::atomic<bool> cancelled{false};
+};
+void PickerFinalize(napi_env, void *data, void *) {
+  delete static_cast<std::shared_ptr<PickerGate> *>(data);
+}
+void PickerDeliver(napi_env env, napi_value callback, void *context, void *data) {
+  std::unique_ptr<PickerResult> result(static_cast<PickerResult *>(data));
+  auto gate = *static_cast<std::shared_ptr<PickerGate> *>(context);
+  gate->delivered = true;
+  if (!env || !callback || !gate->valid.load()) return;
+  if (gate->cancelled.load()) *result = {"cancel", {}, {}};
+  napi_value object, receiver, ignored;
+  if (napi_create_object(env, &object) != napi_ok || napi_get_undefined(env, &receiver) != napi_ok) return;
+  const auto property = [&](const char *name, const std::string &value) {
+    napi_value text;
+    return napi_create_string_utf8(env, value.c_str(), value.size(), &text) == napi_ok &&
+      napi_set_named_property(env, object, name, text) == napi_ok;
+  };
+  if (!property("event", result->event)) return;
+  if (!result->hex.empty() && !property("hex", result->hex)) return;
+  if (!result->error.empty() && !property("error", result->error)) return;
+  napi_call_function(env, receiver, callback, 1, &object, &ignored);
+}
+struct PickerSession {
+  std::shared_ptr<PickerGate> gate = std::make_shared<PickerGate>();
+  napi_threadsafe_function function = nullptr;
+  std::unique_ptr<ColorPicker> picker;
+  bool stopped = false;
+  ~PickerSession() {
+    if (picker) picker->Stop();
+    if (function) napi_release_threadsafe_function(function,
+      gate->valid.load() ? napi_tsfn_release : napi_tsfn_abort);
+  }
+};
 struct Runtime {
+  std::unique_ptr<PickerSession> picker;
   std::shared_ptr<Gate> gate = std::make_shared<Gate>();
   std::mutex mutex;
   std::condition_variable wake;
@@ -154,6 +193,10 @@ struct Runtime {
 };
 void Cleanup(void *data) {
   auto runtime = static_cast<Runtime *>(data);
+  if (runtime->picker) {
+    runtime->picker->gate->valid = false;
+    runtime->picker.reset();
+  }
   runtime->Stop();
   runtime->Clear();
   delete runtime;
@@ -197,6 +240,60 @@ BindingState ParseBinding(napi_env env, napi_value value) {
 }
 bool Same(const BindingState &a, const BindingState &b) {
   return a.key == b.key && a.modifiers == b.modifiers && a.event == b.event;
+}
+napi_value StartPicker(Call &call) {
+  const auto callback = call.Arg(0);
+  if (Type(call.env, callback) != napi_function) throw std::invalid_argument("Expected color picker callback function");
+  auto &current = call.runtime->picker;
+  if (current && !current->stopped && !current->gate->delivered.load())
+    throw std::runtime_error("Color picker is already active");
+  if (current) {
+    current->gate->valid = false;
+    current.reset();
+  }
+  auto session = std::make_unique<PickerSession>();
+  auto context = std::make_unique<std::shared_ptr<PickerGate>>(session->gate);
+  napi_value name;
+  Check(napi_create_string_utf8(call.env, "nair-windows-color-picker", NAPI_AUTO_LENGTH, &name));
+  // One owner on the JS thread and one on the worker; at most one terminal result.
+  Check(napi_create_threadsafe_function(call.env, callback, nullptr, name, 1, 2,
+    context.get(), PickerFinalize, context.get(), PickerDeliver, &session->function));
+  context.release();
+  const auto function = session->function;
+  bool worker_started = false;
+  try {
+    Check(napi_unref_threadsafe_function(call.env, function));
+    session->picker = std::make_unique<ColorPicker>([function](PickerResult result) {
+      auto data = std::make_unique<PickerResult>(std::move(result));
+      if (napi_call_threadsafe_function(function, data.get(), napi_tsfn_nonblocking) == napi_ok)
+        data.release();
+      napi_release_threadsafe_function(function, napi_tsfn_release);
+    });
+#ifdef NAIR_WINDOWS_TEST_INPUT
+    if (call.argc > 1) {
+      if (Type(call.env, call.args[1]) != napi_boolean) throw std::invalid_argument("Expected synthetic held flag");
+      bool held;
+      Check(napi_get_value_bool(call.env, call.args[1], &held));
+      session->picker->TestInitiallyHeld(held);
+    }
+#endif
+    session->picker->Start();
+    worker_started = true;
+  } catch (...) {
+    session->gate->valid = false;
+    if (!worker_started) napi_release_threadsafe_function(function, napi_tsfn_abort);
+    throw;
+  }
+  current = std::move(session);
+  return Boolean(call.env, true);
+}
+napi_value StopPicker(Call &call) {
+  auto &session = call.runtime->picker;
+  if (!session || session->stopped || session->gate->delivered.load()) return Boolean(call.env, false);
+  session->stopped = true;
+  session->gate->cancelled = true;
+  session->picker->Stop();
+  return Boolean(call.env, true);
 }
 napi_value Start(Call &call) { return Boolean(call.env, call.runtime->Start()); }
 napi_value Stop(Call &call) { return Boolean(call.env, call.runtime->Stop()); }
@@ -276,6 +373,21 @@ napi_value Cursor(Call &call) {
   return object;
 }
 #ifdef NAIR_WINDOWS_TEST_INPUT
+napi_value PickerStep(Call &call) {
+  auto &session = call.runtime->picker;
+  if (!session || session->stopped || session->gate->delivered.load())
+    throw std::runtime_error("No active synthetic color picker");
+  const auto event = String(call.env, call.Arg(0));
+  UINT message;
+  if (event == "down") message = WM_LBUTTONDOWN;
+  else if (event == "up") message = WM_LBUTTONUP;
+  else if (event == "escapeDown") message = WM_KEYDOWN;
+  else if (event == "escapeUp") message = WM_KEYUP;
+  else if (event == "error") message = WM_APP;
+  else throw std::invalid_argument("Unknown synthetic picker event");
+  session->picker->TestInput(message, RGB(0x12, 0x34, 0x56));
+  return Undefined(call.env);
+}
 napi_value Step(Call &call) {
   const auto values = call.Arg(0);
   bool array;
@@ -310,6 +422,8 @@ napi_value Init(napi_env env, napi_value exports) {
   try {
     auto runtime = std::make_unique<Runtime>();
     const napi_property_descriptor properties[] = {
+      {"startColorPicker", nullptr, Invoke<StartPicker>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
+      {"stopColorPicker", nullptr, Invoke<StopPicker>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
       {"startHook", nullptr, Invoke<Start>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
       {"stopHook", nullptr, Invoke<Stop>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
       {"registerCallback", nullptr, Invoke<Register>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
@@ -318,6 +432,7 @@ napi_value Init(napi_env env, napi_value exports) {
       {"getScreenPixel", nullptr, Invoke<Pixel>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
       {"getCursorScreenPoint", nullptr, Invoke<Cursor>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
 #ifdef NAIR_WINDOWS_TEST_INPUT
+      {"testColorPickerStep", nullptr, Invoke<PickerStep>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
       {"testStep", nullptr, Invoke<Step>, nullptr, nullptr, nullptr, napi_default, runtime.get()},
 #endif
     };

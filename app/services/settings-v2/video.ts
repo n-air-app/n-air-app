@@ -270,7 +270,10 @@ export class VideoSettingsService extends StatefulService<IVideoSetting> {
     this.contexts[display] = VideoFactory.create();
     this.migrateSettings(display);
 
-    this.contexts[display]!.video = this.state[display]!;
+    // migrateSettings が適用・読み戻した設定は再適用しない（libobs の映像リセットを避ける）。
+    if (!isVideoInfoEqual(this.contexts[display]!.video, this.state[display])) {
+      this.contexts[display]!.video = this.state[display]!;
+    }
     this.contexts[display]!.legacySettings = this.state[display]!;
     Video.video = this.state.horizontal!;
     Video.legacySettings = this.state.horizontal!;

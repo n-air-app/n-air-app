@@ -465,7 +465,40 @@ describe('fixSourceSettings', () => {
     instance.fixSourceSettings();
 
     expect(webcam.updateSettings).not.toHaveBeenCalled();
-    expect(webcam.getPropertiesFormData).toHaveBeenCalled();
+    expect(webcam.getPropertiesFormData).not.toHaveBeenCalled();
+    expect(mockGetVideoDevices).not.toHaveBeenCalled();
+  });
+
+  test('未設定カメラだけ補完し、設定済みカメラのプロパティは取得しない', () => {
+    setup();
+    mockGetVideoDevices.mockReturnValue([{ id: 'video_device_0', name: 'Webcam' }]);
+    const { SourcesService } = require('./sources');
+    const instance = SourcesService.instance();
+    const configured = createFakeWebcam('existing_device_id');
+    const missing = createFakeWebcam('');
+    const unset = createFakeWebcam(undefined);
+    instance.getSourcesByType = jest.fn().mockReturnValue([configured, missing, unset]);
+
+    instance.fixSourceSettings();
+
+    expect(mockGetVideoDevices).toHaveBeenCalledTimes(1);
+    expect(configured.updateSettings).not.toHaveBeenCalled();
+    expect(configured.getPropertiesFormData).not.toHaveBeenCalled();
+    for (const webcam of [missing, unset]) {
+      expect(webcam.updateSettings).toHaveBeenCalledWith({ video_device_id: 'video_device_0' });
+      expect(webcam.getPropertiesFormData).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('カメラがない場合はデバイスを列挙しない', () => {
+    setup();
+    const { SourcesService } = require('./sources');
+    const instance = SourcesService.instance();
+    instance.getSourcesByType = jest.fn().mockReturnValue([]);
+
+    instance.fixSourceSettings();
+
+    expect(mockGetVideoDevices).not.toHaveBeenCalled();
   });
 
   test('デバイスが1つも無い場合は何もしない', () => {

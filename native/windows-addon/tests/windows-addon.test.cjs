@@ -11,7 +11,8 @@ const binding = (callback, eventType = 'registerKeydown', key = 'KeyA') => ({
 
 test('Windows production API lifecycle and validation', () => {
   for (const name of ['startHook', 'stopHook', 'registerCallback', 'unregisterCallback',
-    'unregisterAllCallbacks', 'getScreenPixel', 'getCursorScreenPoint']) {
+    'unregisterAllCallbacks', 'getScreenPixel', 'getCursorScreenPoint',
+    'startColorPicker', 'stopColorPicker']) {
     assert.equal(typeof addon[name], 'function', name);
   }
   assert.equal(addon.testStep, undefined, 'synthetic input is not a product API');
@@ -135,6 +136,102 @@ test('Worker environment termination joins the polling thread', async () => {
     addon.startHook();
     addon.testStep([]);
     addon.testStep(['KeyB']);
+    parentPort.postMessage('ready');
+    setInterval(() => {}, 1000);
+  `, { eval: true });
+  await new Promise((resolve, reject) => {
+    worker.once('message', resolve);
+    worker.once('error', reject);
+  });
+  assert.equal(await worker.terminate(), 1);
+});
+
+test('Color picker validates without installing desktop hooks', () => {
+  assert.equal(addon.testColorPickerStep, undefined);
+  assert.equal(addon.stopColorPicker(), false);
+  for (const value of [undefined, null, {}, 1, 'callback']) {
+    assert.throws(() => addon.startColorPicker(value), /callback/);
+  }
+});
+
+test('Synthetic picker terminal events, duplicate start and immediate callback retry', async () => {
+  const events = [];
+  let resolveFirst;
+  const first = new Promise(resolve => { resolveFirst = resolve; });
+  assert.equal(fixture.startColorPicker(event => {
+    events.push(event);
+    // The old native worker, preview and hooks must already be gone here.
+    assert.equal(fixture.startColorPicker(next => events.push(next)), true);
+    fixture.stopColorPicker();
+    resolveFirst();
+  }), true);
+  assert.throws(() => fixture.startColorPicker(() => {}), /already active/);
+  fixture.testColorPickerStep('down');
+  await tick();
+  assert.deepEqual(events, [], 'down alone is suppressed but does not complete before up');
+  fixture.testColorPickerStep('up');
+  await first;
+  await tick();
+  assert.deepEqual(events, [{ event: 'mouseClick', hex: '#123456' }, { event: 'cancel' }]);
+  assert.equal(fixture.stopColorPicker(), false);
+  const error = new Promise(resolve => fixture.startColorPicker(resolve));
+  fixture.testColorPickerStep('error');
+  assert.deepEqual(await error, { event: 'error', error: 'Synthetic color picker failure' });
+  const escape = new Promise(resolve => fixture.startColorPicker(resolve));
+  fixture.testColorPickerStep('escapeDown');
+  await tick();
+  fixture.testColorPickerStep('escapeUp');
+  assert.deepEqual(await escape, { event: 'cancel' });
+});
+
+test('Initiating held click is ignored and stop cancels queued results', async () => {
+  const events = [];
+  fixture.startColorPicker(event => events.push(event), true);
+  fixture.testColorPickerStep('up');
+  await tick();
+  assert.deepEqual(events, []);
+  fixture.testColorPickerStep('down');
+  await tick();
+  fixture.testColorPickerStep('up');
+  await tick();
+  assert.deepEqual(events, [{ event: 'mouseClick', hex: '#123456' }]);
+  fixture.startColorPicker(event => events.push(event));
+  fixture.testColorPickerStep('down');
+  await tick();
+  fixture.testColorPickerStep('up');
+  assert.equal(fixture.stopColorPicker(), true);
+  assert.equal(fixture.stopColorPicker(), false);
+  await tick();
+  assert.deepEqual(events.at(-1), { event: 'cancel' });
+});
+
+test('Stopped picker immediate retry invalidates old queued cancellation', async () => {
+  const events = [];
+  for (let i = 0; i < 20; ++i) {
+    fixture.startColorPicker(event => events.push(event));
+    fixture.stopColorPicker();
+  }
+  const final = new Promise(resolve => fixture.startColorPicker(resolve));
+  fixture.stopColorPicker();
+  assert.deepEqual(await final, { event: 'cancel' });
+  await tick();
+  assert.deepEqual(events, [], 'replaced session callbacks must not touch a newer session');
+});
+
+test('Picker environment teardown joins worker and frees queued terminal data', async () => {
+  for (const queued of [false, true]) {
+    const result = spawnSync(process.execPath, ['-e', `
+      const addon = require(process.env.NAIR_WINDOWS_TEST_ADDON);
+      addon.startColorPicker(() => {});
+      ${queued ? 'addon.stopColorPicker();' : ''}
+    `], { env: process.env, timeout: 5000, encoding: 'utf8' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const worker = new Worker(`
+    const { parentPort } = require('node:worker_threads');
+    const addon = require(process.env.NAIR_WINDOWS_TEST_ADDON);
+    addon.startColorPicker(() => {});
     parentPort.postMessage('ready');
     setInterval(() => {}, 1000);
   `, { eval: true });

@@ -1,6 +1,6 @@
 jest.mock('util/windows-native', () => ({
   isWindowsNativeEnabled: jest.fn(() => true),
-  getEyeDropper: jest.fn(),
+  pickScreenColor: jest.fn(),
 }));
 jest.mock('@electron/remote', () => ({ dialog: { showErrorBox: jest.fn() } }));
 jest.mock('services/utils', () => ({ __esModule: true, default: {} }));
@@ -24,13 +24,13 @@ beforeEach(() => {
   util.isWindowsNativeEnabled.mockReturnValue(true);
 });
 
-test('opens immediately and accepts Chromium sRGBHex with opaque alpha', async () => {
+test('accepts native screen color with opaque alpha', async () => {
   const component = loadComponent();
   const ctx = context(component);
-  const open = jest.fn().mockResolvedValue({ sRGBHex: '#123456' });
-  util.getEyeDropper.mockReturnValue(class { open = open; });
+  const open = jest.fn().mockResolvedValue('#123456');
+  util.pickScreenColor.mockImplementation(open);
   const pending = component.methods.startEyedropper.call(ctx);
-  expect(open).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });
+  expect(open).toHaveBeenCalledWith(expect.any(AbortSignal));
   await pending;
   expect(ctx.setValue).toHaveBeenCalledWith({ r: 18, g: 52, b: 86, a: 1 });
   expect(ctx.closePicker).toHaveBeenCalledTimes(1);
@@ -41,7 +41,7 @@ test('cancelled selection is ignored and permits another selection', async () =>
   const ctx = context(component);
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});
   const open = jest.fn().mockRejectedValue({ name: 'AbortError' });
-  util.getEyeDropper.mockReturnValue(class { open = open; });
+  util.pickScreenColor.mockImplementation(open);
   await component.methods.startEyedropper.call(ctx);
   await component.methods.startEyedropper.call(ctx);
   expect(open).toHaveBeenCalledTimes(2);
@@ -50,41 +50,35 @@ test('cancelled selection is ignored and permits another selection', async () =>
   error.mockRestore();
 });
 
-test.each([undefined, class { open = () => Promise.reject(new Error('picker failure')); }])(
-  'unsupported and failed EyeDropper requests report errors without legacy fallback', async constructor => {
-    const component = loadComponent();
-    const ctx = context(component);
-    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
-    util.getEyeDropper.mockReturnValue(constructor);
-    await component.methods.startEyedropper.call(ctx);
-    expect(error).toHaveBeenCalledTimes(1);
-    const showErrorBox = require('@electron/remote').dialog.showErrorBox;
-    expect(showErrorBox).toHaveBeenCalledTimes(constructor ? 0 : 1);
-    if (!constructor) {
-      expect(showErrorBox).toHaveBeenCalledWith(
-        '画面の色を取得できません', expect.stringContaining('カラーパレット'),
-      );
-    }
-    expect(ctx.setValue).not.toHaveBeenCalled();
-    expect(require('color-picker').startColorPicker).not.toHaveBeenCalled();
-    error.mockRestore();
-  },
-);
+test('failed native requests report errors without legacy fallback', async () => {
+  const component = loadComponent();
+  const ctx = context(component);
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  util.pickScreenColor.mockRejectedValue(new Error('picker failure'));
+  await component.methods.startEyedropper.call(ctx);
+  expect(error).toHaveBeenCalledTimes(1);
+  expect(require('@electron/remote').dialog.showErrorBox).toHaveBeenCalledWith(
+    '画面の色を取得できません', expect.stringContaining('カラーパレット'),
+  );
+  expect(ctx.setValue).not.toHaveBeenCalled();
+  expect(require('color-picker').startColorPicker).not.toHaveBeenCalled();
+  error.mockRestore();
+});
 
 test('unmount aborts selection and a late result cannot update a destroyed component', async () => {
   const component = loadComponent();
   const ctx = context(component);
-  let resolve!: (value: { sRGBHex: string }) => void;
-  const open = jest.fn((_options: { signal: AbortSignal }) => new Promise<{ sRGBHex: string }>(done => { resolve = done; }));
-  util.getEyeDropper.mockReturnValue(class { open = open; });
+  let resolve!: (value: string) => void;
+  const open = jest.fn((_signal: AbortSignal) => new Promise<string>(done => { resolve = done; }));
+  util.pickScreenColor.mockImplementation(open);
   const pending = component.methods.startEyedropper.call(ctx);
   await component.methods.startEyedropper.call(ctx);
   expect(open).toHaveBeenCalledTimes(1);
   const removeEventListener = jest.fn();
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { removeEventListener } });
   component.beforeUnmount.call(ctx);
-  expect(open.mock.calls[0][0].signal.aborted).toBe(true);
-  resolve({ sRGBHex: '#123456' });
+  expect(open.mock.calls[0][0].aborted).toBe(true);
+  resolve('#123456');
   await pending;
   expect(ctx.setValue).not.toHaveBeenCalled();
   Reflect.deleteProperty(globalThis, 'document');
