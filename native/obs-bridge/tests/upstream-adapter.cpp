@@ -70,7 +70,14 @@ int main() {
   Unsupported([] { ValidateVisibility(true, false); });
   Unsupported([] { ValidateVisibility(false, false); });
   ValidateSourceSettings({{"custom_font", ""}, {"caching", false}});
-  Unsupported([] { ValidateSourceSettings({{"custom_font", "font.ttf"}}); });
+  ValidateSourceSettings({{"custom_font", "font.ttf"}});
+  ValidateSourceSettings({{"custom_font", nullptr}});
+  try {
+    ValidateSourceSettings({{"custom_font", true}});
+    assert(false);
+  } catch (const bridge_backend::Error& error) {
+    assert(error.code == "invalid_argument");
+  }
   Unsupported([] { ValidateSourceSettings({{"caching", true}}); });
   Unsupported([] { ValidateSourcePreview(source); });
   int64_t ids[]{1, 2, 3}; OrderItems(scene, ids, 3);

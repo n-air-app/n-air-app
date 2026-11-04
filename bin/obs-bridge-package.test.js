@@ -228,6 +228,46 @@ test('development stage refreshes assets, removes obsolete files and leases duri
   expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
+test('development startup reuses verified stage without reading or copying build products', () => {
+  const options = { build, runtime, source, resources, reuseExisting: true };
+  withDevelopmentStage(options, () => {});
+  const addon = path.join(resources, 'obs-bridge', 'obs_bridge.node');
+  const before = fs.statSync(addon).mtimeMs;
+  fs.unlinkSync(path.join(build, 'obs_bridge.node'));
+  withDevelopmentStage(options, result => {
+    expect(result.environment.NAIR_OBS_BRIDGE_ADDON).toBe(addon);
+    expect(fs.statSync(addon).mtimeMs).toBe(before);
+    expect(() => withDevelopmentStage(options, jest.fn())).toThrow();
+  });
+  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+test.each(['asset', 'manifest', 'receipt', 'pending'])('reuse fails closed for damaged stage %s', mode => {
+  const options = { build, runtime, source, resources, reuseExisting: true };
+  withDevelopmentStage(options, () => {});
+  if (mode === 'asset') put(path.join(resources, 'obs-bridge', 'obs_bridge.node'), 'modified');
+  if (mode === 'manifest') put(path.join(resources, 'obs-bridge', 'package-manifest.json'), '{}');
+  if (mode === 'receipt') put(path.join(resources, '.obs-bridge-stage.json'), '{}');
+  if (mode === 'pending') put(path.join(resources, '.obs-bridge-pending', 'partial'), 'partial');
+  const launch = jest.fn();
+  expect(() => withDevelopmentStage(options, launch)).toThrow();
+  expect(launch).not.toHaveBeenCalled();
+  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+test('reuse restages when the selected build directory changes', () => {
+  const options = { build, runtime, source, resources, reuseExisting: true };
+  withDevelopmentStage(options, () => {});
+  const receiptPath = path.join(resources, '.obs-bridge-stage.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath));
+  put(receiptPath, JSON.stringify({ ...receipt, build: path.join(build, 'other-build') }));
+  put(path.join(build, 'nair_windows.node'), 'new native addon');
+  withDevelopmentStage(options, result => {
+    expect(fs.readFileSync(path.join(result.directory, 'nair_windows.node'), 'utf8')).toBe('new native addon');
+  });
+  expect(JSON.parse(fs.readFileSync(receiptPath)).build).toBe(path.resolve(build));
+});
+
 test('failed development preparation never calls launch or destroys existing stage', () => {
   const options = { build, runtime, source, resources };
   withDevelopmentStage(options, () => {});

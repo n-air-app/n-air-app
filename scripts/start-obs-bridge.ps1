@@ -4,6 +4,7 @@ param(
   [string]$NodeDirectory,
   [string]$BuildDirectory,
   [switch]$WindowsNative,
+  [switch]$RefreshStage,
   [switch]$CheckOnly
 )
 
@@ -60,6 +61,7 @@ try {
     $operation = if ($CheckOnly) { 'development-check' } else { 'development-start' }
     $arguments = @((Join-Path $root 'bin\obs-bridge-package-cli.js'), $operation, $BuildDirectory)
     if ($WindowsNative) { $arguments += '--windows-native' }
+    if ($RefreshStage) { $arguments += '--refresh-stage' }
     & node @arguments
     if ($LASTEXITCODE -ne 0) {
       throw "N Air exited with code $LASTEXITCODE"

@@ -8,8 +8,8 @@
 // NAIR_OBS_UPSTREAM=1 selects the unmodified OBS 30.2.3 API; undefined/0 uses
 // Streamlabs 30.2.4sl41. This is a source contract, not a runtime ABI switch.
 // Experimental upstream support is limited to the main canvas and common visibility.
-// Separate canvases/masks, silent scene previews, cache/custom-font plugin extensions
-// must be rejected at operation boundaries. Replay uses a bridge-owned output.
+// Separate canvases/masks, silent scene previews and media caching must be rejected
+// at operation boundaries. Replay and private GDI+ font registration are bridge-owned.
 #ifndef NAIR_OBS_UPSTREAM
 #define NAIR_OBS_UPSTREAM 0
 #endif
@@ -18,8 +18,8 @@ namespace bridge_obs {
 inline void ValidateSourceSettings(const nlohmann::json& settings) {
 #if NAIR_OBS_UPSTREAM
   const auto font = settings.find("custom_font");
-  if (font != settings.end() && !font->is_null() && *font != "")
-    throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 plugins do not support custom_font files");
+  if (font != settings.end() && !font->is_null() && !font->is_string())
+    throw bridge_backend::Error("invalid_argument", "custom_font must be a string or null");
   const auto cache = settings.find("caching");
   if (cache != settings.end() && *cache != false && !cache->is_null())
     throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 ffmpeg_source does not support media caching");

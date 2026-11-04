@@ -12,6 +12,38 @@
 ソースプロパティの JSON 変換は `source-properties` に分離しています。
 ソース・シーン・映像の所有権と解放順序は backend が維持し、フェーダーも終了処理の同じ位置で明示的に解放します。
 
+## E2E / unit の実行
+
+従来の `pnpm test` は OSN がデフォルトです。両経路の切り分けでは全件実行せず、
+まず同じ1件を以下のように実行できます。アプリ資産は事前に `pnpm run compile` で更新してください。
+
+```powershell
+pnpm run compile-tests
+node bin\test-e2e.js osn --test-name-pattern '^Duplicate scene$' test-dist\test\e2e\scenes.js
+pnpm run native:test:e2e --test-name-pattern '^Duplicate scene$' test-dist\test\e2e\scenes.js
+```
+
+`pnpm run native:test:e2e` は i18n チェックとテスト用 TypeScript コンパイル後、
+引数なしなら全 E2E/API を直列実行します。名前指定のみ、ファイル指定のみでも絞り込めます。
+アプリ資産のコンパイルと native ビルドは行いません。
+アプリと bridge の TypeScript 側 unit は共通の `pnpm run test:unit:app`、
+bin 側 unit は `pnpm run test:unit:bin`、native の CTest は既存の `pnpm run native:test` を使います。
+unit の成功は実際の libobs / UI を使う検証の代わりにはなりません。
+
+bridge は setup で選択したビルド済み構成を使用し、取得・native ビルドは行いません。
+通常起動の stage とは別の `.local\obs-bridge-e2e\resources` へ検証済み資産を配置し、
+テスト終了まで lease を保持します。配置・検証が失敗した場合は OSN へフォールバックしません。
+ChromeDriver へは bridge の明示的なパスと manifest ハッシュのみを追加で渡し、
+通常プロファイルや認証用環境変数は引き継ぎません。プロファイルは従来どおりテスト専用です。
+Windows の COM / DirectShow 処理に必要な `SystemRoot` / `WINDIR` と、
+一時ファイル用の `TEMP` / `TMP` は両経路で引き継ぎます（環境変数名の大小文字は区別しません）。
+bridge の stderr はテスト専用プロファイルの親ディレクトリに `obs-backend-stderr.log` として保存し、
+正常終了時はプロファイルと一緒に削除します。起動失敗時は調査用に残しますが、秘密情報を含む可能性があるため共有しないでください。
+起動途中の失敗でもテスト用プロセスを終了し、強制終了処理の完了を待ちます。
+WindowsNative はこの入口では有効にしません。
+2026-11-04 に本家30.2.3＋bridgeで `Duplicate scene` の単独実行が成功しました。
+これは全 E2E や録画・配信の受入検証を代替しません。
+
 ## 別PCでの開発ビルド
 
 Windows x64、Git、Node.js 24（24.14.0以降）または26 / pnpm、Visual Studio 2022以降の
@@ -88,7 +120,18 @@ substream-libobs / outputs-transition-libobs / upstream-adapter / runtime-layout
 2026-11-04 に既存 OSN 側の RTVC plugin / VVFX / oneMKL 計21ファイルを本家のローカル runtime へコピーし、
 コピー元と stage の SHA256 一致、通常プロファイル起動で stage 配下からの実ロード、正常終了を確認しました。
 oneMKL は既存キャッシュ archive の19 DLL とコピー元の SHA256 一致も確認しています。
-この追加資産の setup 自動取り込みは未実装で、clean rebuild 後の再現性や RTVC の音声変換動作は未検証です。
+その後、RTVC 資産の自動配置を本家構成にも実装しました。setup と CMake configure は
+`rtvc-inputs.json` に固定した OSN package の21資産のサイズ・SHA256を検証し、
+本家 runtime の install 後に共通 `deploy-mux-rtvc.ps1 -Upstream` で配置します。
+OBS core は無改造の本家のまま、RTVC plugin / VVFX のみ `obs-plugins\64bit` に追加し、
+oneMKL 19 DLL は `bin\64bit` に配置します。入力取得は既存 pnpm install に任せ、build はダウンロードしません。
+`rtvc-provenance.json` は本家 obs.dll、固定入力、配置スクリプトのハッシュを記録します。
+E2E・通常起動・electron-builder の共通配置処理は receipt と全21資産を必須として検証し、
+欠損・改変時は起動・配布処理を止めます。stage への手動コピーは不要です。
+本家 CTest `rtvc-upstream-runtime`（資産・libobs imports・入力拒否）と
+単独 E2E `rtvc Adding and removing source` は成功しました。
+clean rebuild、実マイクの音声変換、配布版の再受入は未検証です。
+追加資産の配布許諾・notice の最終確認は従来どおり未完了で、`releaseReady=false` を維持します。
 `pnpm run compile:production` と `NAIR_OBS_BACKEND=bridge` 指定の local electron-builder は終了コード0で、
 署名なし Windows x64 NSIS インストーラーを作成しました（既存依存を利用し、package:local の依存 install は省略）。
 展開済み配布資産の backend metadata・manifest・全ファイル SHA256、OBS / RTVC / VVFX / oneMKL の同梱を検証済みです。
@@ -107,7 +150,12 @@ Windows addon は multi-config generator でも起動スクリプトが参照す
 `native:compile` は選択した preset で CMake Configure → Build を行い、
 共通配置処理で `.local\obs-bridge-stage\resources\obs-bridge` を更新してから
 `pnpm run compile` で画面側を構築します。取得処理は行いません。
-`native:start` も既存ビルドを毎回検証・再配置してから起動します（ビルド・取得なし）。
+`native:start` は通常、既存 stage の全資産を検証して再利用します（ビルド・取得・再コピーなし）。
+初回、配置 receipt がない旧 stage、選択したビルドディレクトリの変更時のみ再配置します。
+`.obs-bridge-stage.json` に配置元と manifest ハッシュを記録し、欠損・改変した資産は起動を拒否します。
+同じビルドディレクトリでの native 更新は `native:compile` または `native:start -RefreshStage` で反映します。
+CMake Tools で個別に再ビルドした場合も `-RefreshStage` が必要です。
+E2E と配布処理は従来どおり入力を検証して新しく配置します。
 `dist` やビルド直下からの起動・フォールバックは行いません。
 本家は `runtime\bin\64bit` に backend / obs.dll、`runtime\data` / `runtime\obs-plugins` に
 標準資産を保持し、portable は従来の `runtime` 直下配置を保持します。
@@ -116,7 +164,8 @@ Windows addon は multi-config generator でも起動スクリプトが参照す
 配布時と同じ manifest の全ファイルハッシュ・余分なファイル検査を実行します。
 アドオン読み込み前および backend の再生成前にも全配置資産を検証します。
 `-BuildDirectory` は配置元、`-WindowsNative` は配置済み Windows addon の opt-in、
-`-ProfilePath` は保存先隔離、`-CheckOnly` は配置・検査のみ（起動・プロファイル作成なし）です。
+`-ProfilePath` は保存先隔離、`-CheckOnly` は検査のみ（必要時のみ配置、起動・プロファイル作成なし）、
+`-RefreshStage` は配置の明示更新です。通常の再利用時は配置元の source/archive 検証を繰り返しません。
 起動中は `.obs-bridge-lease` を保持して並行更新を拒否します。検証した別ツリーを rename で交換するので、
 古い不要ファイルは引き継ぎません。途中失敗時は起動せず、以前の stage にフォールバックしません。
 異常終了後は lease に記録された PID の終了と stage を確認してから lease を手動で除去してください。
@@ -244,6 +293,19 @@ ASAR内に旧フォント2依存は含まれていません。2回の正常終�
 ローカル設定は更新配信を無効にするため、起動時に app-update.yml 不在のログが出ましたが、
 フォント機能と通常終了は動作しています。
 NSISインストーラー経由のインストール、別PCでのWPF利用可否・初回取得時間は未検証です。
+
+本家 OBS 30 の bridge は、GDI+ テキストの `custom_font` を backend プロセス内の
+Windows private font 登録で扱います。OBS 本体・プラグインは変更せず、OS 全体にはインストールしません。
+登録は複数ソースで共有し、OBS の全ソース破棄後に解除します。
+取得前の単純なファイル名は保持してアプリの既存ダウンロード処理に渡しますが、
+存在しないディレクトリ付きパスや読み込めないフォントは `font_load_failed` として拒否します。
+ファイル変更時は本家プラグインのフォント再生成を促し、OBS の update 通知を待って元のサイズに戻します。
+更新が5秒以内に反映されない場合は `font_update_failed` を返します。
+このため切替中に一時的なサイズ変更が描画される可能性があります。
+限定 native テストでは登録・共有・不正ファイル拒否・設定保持・終了処理を確認しています。
+旧シーン E2E は5シーンと7テキストソースの復元、warning/error ダイアログがないことを確認します。
+非インストールフォントの実描画、同一ファミリーの競合、失われた絶対パスの再取得は未検証であり、
+この E2E の成功だけでカスタムフォント互換性の完全な検証とはしません。
 クラッシュ監視の置き換えと配布パッケージへの Windows addon の組み込みは、この段階の対象外です。
 キー状態は約5ms間隔で監視するため、それより短い押下を必ず検出する保証はありません。
 以前の隔離した実 N Air では、新 addon の F24 押下・解放通知と、旧キー addon がロードされないことを確認しました。

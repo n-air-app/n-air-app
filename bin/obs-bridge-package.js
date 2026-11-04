@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { verifyUpstreamRtvc } = require('./obs-bridge-rtvc');
 
 const root = path.resolve(__dirname, '..');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -273,6 +274,9 @@ function prepareUpstreamPackage(build, runtime, options) {
       throw new Error(`Bridge package: upstream provenance ${key} hash mismatch`);
     }
   }
+  verifyUpstreamRtvc(runtimeRoot, runtime, provenance.obsSha256,
+    path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json'),
+    path.join(root, 'native', 'obs-bridge', 'patches', 'deploy-mux-rtvc.ps1'));
   const assets = [];
   const add = (from, to) => assets.push({ from: requireFile(from), path: to, sha256: hash(fs.readFileSync(from)) });
   for (const file of ['obs_bridge.node', 'nair_windows.node']) add(path.join(build, file), file);
@@ -311,6 +315,7 @@ function prepareUpstreamPackage(build, runtime, options) {
   for (const file of ['obs-upstream-inputs.json', 'obs-upstream-preview-inputs.json']) {
     add(path.join(root, 'scripts', file), path.join('licenses', 'build-inputs', file));
   }
+  add(path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json'), path.join('licenses', 'build-inputs', 'rtvc-inputs.json'));
   add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
   add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
   const manifest = { version: 1, backend: 'bridge', runtimeDirectory: 'runtime/bin/64bit',
@@ -392,6 +397,10 @@ function configurePackagedBridgeEnvironment(resourcesPath, metadata, environment
 }
 
 function withDevelopmentStage(options, action) {
+  const selectionFile = path.join(root, '.local', 'obs-bridge-selection.json');
+  const selection = fs.existsSync(selectionFile) ? readJson(selectionFile) : undefined;
+  options = { ...options, build: path.resolve(options.build || process.env.NAIR_OBS_BRIDGE_BUILD
+    || selection?.binaryDirectory || path.join(root, 'native', 'obs-bridge', 'build-portable')) };
   const resources = path.resolve(options.resources || path.join(root, '.local', 'obs-bridge-stage', 'resources'));
   for (let ancestor = resources; ; ancestor = path.dirname(ancestor)) {
     if (fs.existsSync(ancestor) && !fs.lstatSync(ancestor).isDirectory()) {
@@ -408,8 +417,22 @@ function withDevelopmentStage(options, action) {
   const previous = path.join(resources, '.obs-bridge-previous');
   try {
     fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid }));
-    const plan = prepareBridgePackage(options);
     if (fs.existsSync(pending) || fs.existsSync(previous)) throw new Error('Bridge stage: incomplete previous update; inspect staging directories');
+    const receiptPath = path.join(resources, '.obs-bridge-stage.json');
+    if (options.reuseExisting && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
+      const receipt = readJson(requireFile(receiptPath));
+      if (receipt.version !== 1 || typeof receipt.build !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.manifestSha256)) {
+        throw new Error('Bridge stage: invalid stage receipt; refresh the stage before launching');
+      }
+      if (receipt.build === path.resolve(options.build)) {
+        const environment = {};
+        configurePackagedBridgeEnvironment(resources, {
+          nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: receipt.manifestSha256 },
+        }, environment);
+        return action({ directory, environment, manifestSha256: receipt.manifestSha256 });
+      }
+    }
+    const plan = prepareBridgePackage(options);
     copyBridgePackage(plan, pending);
     if (fs.existsSync(directory)) fs.renameSync(directory, previous);
     try { fs.renameSync(path.join(pending, 'obs-bridge'), directory); } catch (error) {
@@ -417,6 +440,7 @@ function withDevelopmentStage(options, action) {
     }
     fs.rmSync(pending, { recursive: true, force: true });
     fs.rmSync(previous, { recursive: true, force: true });
+    fs.writeFileSync(receiptPath, JSON.stringify({ version: 1, build: options.build, manifestSha256: plan.manifestSha256 }));
     const environment = {};
     configurePackagedBridgeEnvironment(resources, {
       nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 },

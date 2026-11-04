@@ -42,13 +42,15 @@ Streamlabs remains the primary `native:setup` / `obs-bridge-local` / `build-port
 experimental upstream uses separate input and build directories. A failed setup leaves the previous selection unchanged.
 Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
 using the same verified deployment as electron-builder, and runs `pnpm run compile`.
-Start refreshes and verifies that stage again before launching, never loading from the build directory.
-`-BuildDirectory` selects the input build; `-CheckOnly` refreshes/verifies without launching or creating a profile.
+Start verifies and reuses the existing stage, never loading from the build directory.
+Initial startup, a stage without a receipt, or a different selected build directory creates a fresh stage.
+Native build changes in the same directory are applied by `native:compile` or `native:start -RefreshStage`.
+`-BuildDirectory` selects the input build; `-CheckOnly` verifies without launching or creating a profile.
 A lease prevents stage replacement during `native:start`; failed staging/verification never falls back.
 After an abnormal launcher exit, inspect the lease PID before manually removing a stale lease/pending directory.
 Compile/start/test use the selection; without a selection file they retain the original portable defaults.
 Upstream parity and runtime acceptance are not yet verified; do not use it as a release replacement.
-Start stages existing build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
+Start uses verified staged build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
 Pass `-WindowsNative` to explicitly try the separate `nair_windows.node` hotkey addon
@@ -84,7 +86,9 @@ pnpm run package:local:install   # compile:production + package:local + install:
 **Testing:**
 
 ```bash
-pnpm test           # Full test suite (i18n check + TypeScript compile + node:test)
+pnpm test           # OSN E2E/API suite (i18n check + TypeScript compile + node:test)
+pnpm run native:test:e2e # Selected bridge E2E/API suite (same checks; supports --test-name-pattern)
+pnpm run native:test # Native bridge CTest (uses existing build)
 pnpm run test:unit  # Unit tests (Jest for app + bin)
 pnpm run test:unit:app  # Jest tests for app only
 pnpm run test:unit:bin  # bin/ type check + Jest + integration tests (node:test)

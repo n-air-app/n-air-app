@@ -245,7 +245,23 @@ async function getElectronInstances() {
 
 export async function killElectronInstances() {
   const tasks = await getElectronInstances();
-  tasks.forEach((task: any) => kill(task.pid));
+  await Promise.all(tasks.map((task: any) => new Promise<void>((resolve, reject) => {
+    kill(task.pid, (error?: NodeJS.ErrnoException) => {
+      if (error && error.code !== 'ESRCH') {
+        try {
+          process.kill(task.pid, 0);
+        } catch (probeError) {
+          if ((probeError as NodeJS.ErrnoException).code === 'ESRCH') {
+            resolve();
+            return;
+          }
+        }
+        reject(error);
+      } else {
+        resolve();
+      }
+    });
+  })));
 }
 
 // Processes that keep an open handle on files under the cache dir (e.g.

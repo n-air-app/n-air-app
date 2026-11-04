@@ -1,3 +1,5 @@
+import { ISourcesServiceApi } from '../../app/services/sources/sources-api';
+import { getApiClient } from '../helpers/api-client';
 import { sceneExisting } from '../helpers/modules/scenes';
 import { test, useWebdriver } from '../helpers/webdriver';
 
@@ -49,4 +51,15 @@ test('Loading an old scene collection', async (t) => {
   t.true(await sceneExisting('Intermission'));
   t.true(await sceneExisting('Be Right Back'));
   t.true(await sceneExisting('Stream Ending Soon'));
+
+  const client = await getApiClient();
+  const sources = client.getResource<ISourcesServiceApi>('SourcesService').getSources();
+  t.is(sources.filter((source) => source.type === 'text_gdiplus').length, 7);
+
+  const dialogLog = path.join(t.context.cacheDir, 'message-boxes.jsonl');
+  const dialogs = fs.existsSync(dialogLog)
+    ? fs.readFileSync(dialogLog, 'utf8').trim().split('\n').filter(Boolean).map((line: string) => JSON.parse(line))
+    : [];
+  const loadErrors = dialogs.filter((dialog: { type: string }) => ['warning', 'error'].includes(dialog.type));
+  t.true(loadErrors.length === 0, `Unexpected loading dialogs: ${JSON.stringify(loadErrors)}`);
 });

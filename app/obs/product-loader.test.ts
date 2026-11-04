@@ -18,7 +18,10 @@ beforeEach(() => {
 
 test.each([undefined, 'osn'])('preserves the default OSN selection: %s', selection => {
   options.environment.NAIR_OBS_BACKEND = selection;
+  const mainWindow = jest.fn(() => { throw new Error('Legacy loading must not inspect window.location'); });
+  Object.defineProperty(options, 'mainWindow', { get: mainWindow });
   expect(loadProductObs(options, legacy)).toEqual({ legacy: true });
+  expect(mainWindow.mock.calls.length).toBe(0);
   expect(createOwner).not.toHaveBeenCalled();
   expect(options.installOwnerRpc).not.toHaveBeenCalled();
 });

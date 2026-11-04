@@ -303,6 +303,37 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
     request('source.release', [sourceScene.id]);
     assert.throws(() => request('item.get', [sourceSceneItem.id, 'source']), { code: 'invalid_reference' });
     assert.deepEqual(request('scene.list'), []);
+    if (process.env.OBS_BRIDGE_SUPPLIER === 'upstream') {
+      const fontFile = path.join(process.env.SystemRoot || 'C:\\Windows', 'Fonts', 'arial.ttf');
+      const fontCopy = path.join(directory, '日本語フォント.ttf');
+      require('node:fs').copyFileSync(fontFile, fontCopy);
+      const text = request('source.create', ['text_gdiplus', 'custom-font-update', {
+        text: 'Private font compatibility', custom_font: 'pending-library-font.ttf',
+        font: { face: 'Arial', size: 36, flags: 0 },
+      }]);
+      assert.equal(request('source.get', [text.id, 'settings']).custom_font, 'pending-library-font.ttf');
+      request('source.update', [text.id, { custom_font: fontCopy }]);
+      let settings = request('source.get', [text.id, 'settings']);
+      assert.equal(settings.custom_font, fontCopy);
+      assert.equal(settings.font.size, 36);
+      request('source.properties', [text.id]);
+      assert.equal(request('source.get', [text.id, 'settings']).font.size, 36);
+      const badFile = path.join(directory, 'invalid.ttf');
+      writeFileSync(badFile, 'not a font');
+      for (const custom_font of [badFile, path.join(directory, 'missing.ttf')]) {
+        assert.throws(() => request('source.update', [text.id, { custom_font }]), { code: 'font_load_failed' });
+        assert.equal(request('source.get', [text.id, 'settings']).custom_font, fontCopy);
+      }
+      assert.throws(() => request('source.update', [text.id, { custom_font: true }]), { code: 'invalid_argument' });
+      const duplicate = request('source.createPrivate', ['text_gdiplus_v3', 'custom-font-shared', {
+        text: 'Shared registration', custom_font: fontCopy, font: { face: 'Arial', size: 36, flags: 0 },
+      }]);
+      request('source.release', [duplicate.id]);
+      request('source.update', [text.id, { custom_font: null }]);
+      settings = request('source.get', [text.id, 'settings']);
+      assert.equal(settings.font.size, 36);
+      request('source.release', [text.id]);
+    }
     const shutdownScene = request('scene.create', ['shutdown-scene']);
     const shutdownText = request('source.create', ['text_gdiplus', 'shutdown-text', {
       text: '終了時のテキスト参照', font: { face: 'Arial', size: 36, flags: 0 },

@@ -6,11 +6,13 @@ const args = process.argv.slice(2).filter(argument => argument !== '--');
 const [operation, destination] = args;
 if (['development-stage', 'development-start', 'development-check'].includes(operation)) {
   const build = destination;
-  const windowsNative = args[2] === '--windows-native';
-  if (!build || args.length !== (windowsNative ? 3 : 2)) {
-    throw new Error('Usage: development-stage|development-start|development-check <build-directory> [--windows-native]');
+  const flags = args.slice(2);
+  const windowsNative = flags.includes('--windows-native');
+  if (!build || flags.some(flag => !['--windows-native', '--refresh-stage'].includes(flag))
+    || new Set(flags).size !== flags.length) {
+    throw new Error('Usage: development-stage|development-start|development-check <build-directory> [--windows-native] [--refresh-stage]');
   }
-  withDevelopmentStage({ build }, result => {
+  withDevelopmentStage({ build, reuseExisting: operation !== 'development-stage' && !flags.includes('--refresh-stage') }, result => {
     if (windowsNative) {
       const fs = require('node:fs');
       result.environment.NAIR_WINDOWS_ADDON = path.join(result.directory, 'nair_windows.node');

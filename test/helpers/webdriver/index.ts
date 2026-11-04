@@ -45,10 +45,8 @@ class Application {
     }
 
     this.process = ChildProcess.spawn(process.execPath, chromedriverArgs, {
-      env: {
-        NODE_ENV: 'test',
-        NAIR_CACHE_DIR: cacheDir,
-      },
+      env: require(path.join(__dirname, '..', '..', '..', '..', 'bin', 'e2e-environment'))
+        .createE2eEnvironment(process.env, cacheDir),
     });
 
     await this.waitForChromedriver();
@@ -314,7 +312,24 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     t.context.app = app;
     if (options.restartAppAfterEachTest || !appIsRunning) {
       await initializeTasks();
-      await startApp(t);
+      try {
+        await startApp(t);
+      } catch (error) {
+        const cleanupSteps = [
+          () => app.stop(),
+          killElectronInstances,
+          waitForElectronInstancesExist,
+          waitForLogFileHandlesReleased,
+        ];
+        for (const cleanup of cleanupSteps) {
+          try {
+            await cleanup();
+          } catch (cleanupError) {
+            console.error('Failed to clean up after application startup failure:', cleanupError);
+          }
+        }
+        throw error;
+      }
     } else {
       // Set the cache dir to what it previously was, since we are re-using it
       t.context.cacheDir = lastCacheDir;

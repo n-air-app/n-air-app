@@ -2,7 +2,8 @@
 param(
   [Parameter(Mandatory = $true)][string]$BaselinePackage,
   [Parameter(Mandatory = $true)][string]$OutputDir,
-  [switch]$CheckInputsOnly
+  [switch]$CheckInputsOnly,
+  [switch]$Upstream
 )
 $ErrorActionPreference = 'Stop'
 $inputsPath = Join-Path $PSScriptRoot 'rtvc-inputs.json'
@@ -27,16 +28,37 @@ if ($CheckInputsOnly) {
   Write-Output 'Pinned RTVC inputs verified without changing the runtime'
   return
 }
-$provenance = Get-Content (Join-Path $output 'mux-sdk-provenance.json') -Raw | ConvertFrom-Json
-if ($provenance.tag -ne $muxInputs.tag -or $provenance.commit -ne $muxInputs.commit -or
-    $provenance.baselineObsSha256 -ne $muxInputs.baselineObsSha256 -or
-    $provenance.builtObsSha256 -ne (Digest (Join-Path $output 'obs.dll')) -or
-    $provenance.muxHelperSha256 -ne (Digest (Join-Path $output 'obs-ffmpeg-mux.exe'))) {
-  throw 'RTVC deploy requires a verified mux runtime'
+if ($Upstream) {
+  $upstreamInputs = Get-Content (Join-Path $PSScriptRoot '..\..\..\scripts\obs-upstream-inputs.json') -Raw | ConvertFrom-Json
+  $provenance = Get-Content (Join-Path $output 'upstream-runtime-provenance.json') -Raw | ConvertFrom-Json
+  if ($provenance.version -ne $upstreamInputs.source.tag -or $provenance.commit -ne $upstreamInputs.source.commit -or
+      $provenance.obsSha256 -ne (Digest (Join-Path $output 'obs.dll')) -or
+      $provenance.muxHelperSha256 -ne (Digest (Join-Path $output 'obs-ffmpeg-mux.exe'))) {
+    throw 'RTVC deploy requires a verified upstream runtime'
+  }
+  if ((Split-Path $output -Leaf) -ne '64bit' -or (Split-Path (Split-Path $output -Parent) -Leaf) -ne 'bin') {
+    throw 'RTVC deploy requires the upstream bin\64bit layout'
+  }
+  $obsSha256 = $provenance.obsSha256
+  $runtimeRoot = Split-Path (Split-Path $output -Parent) -Parent
+} else {
+  $provenance = Get-Content (Join-Path $output 'mux-sdk-provenance.json') -Raw | ConvertFrom-Json
+  if ($provenance.tag -ne $muxInputs.tag -or $provenance.commit -ne $muxInputs.commit -or
+      $provenance.baselineObsSha256 -ne $muxInputs.baselineObsSha256 -or
+      $provenance.builtObsSha256 -ne (Digest (Join-Path $output 'obs.dll')) -or
+      $provenance.muxHelperSha256 -ne (Digest (Join-Path $output 'obs-ffmpeg-mux.exe'))) {
+    throw 'RTVC deploy requires a verified mux runtime'
+  }
+  $obsSha256 = $provenance.builtObsSha256
+  $runtimeRoot = $output
+}
+function Destination($File) {
+  if ($File.destination.StartsWith('obs-plugins\')) { return Join-Path $runtimeRoot $File.destination }
+  return Join-Path $output $File.destination
 }
 # Validate every existing destination before making any changes.
 foreach ($file in $inputs.files) {
-  $destination = Join-Path $output $file.destination
+  $destination = Destination $file
   if (Test-Path -LiteralPath $destination) {
     if ((Digest $destination) -ne $file.sha256) { throw "Existing RTVC destination mismatch: $destination" }
     $lock = [IO.File]::Open($destination, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
@@ -44,7 +66,7 @@ foreach ($file in $inputs.files) {
   }
 }
 foreach ($file in $inputs.files) {
-  $destination = Join-Path $output $file.destination
+  $destination = Destination $file
   New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $base $file.source) -Destination $destination -Force
   if ((Digest $destination) -ne $file.sha256) { throw "Deployed RTVC asset mismatch: $destination" }
@@ -54,7 +76,7 @@ foreach ($file in $inputs.files) {
   baselinePackage = $inputs.baselinePackage
   pluginVersion = $inputs.pluginVersion
   runtimeVersion = $inputs.runtimeVersion
-  builtObsSha256 = $provenance.builtObsSha256
+  builtObsSha256 = $obsSha256
   inputsSha256 = (Digest $inputsPath)
   deployScriptSha256 = (Digest $PSCommandPath)
   files = $inputs.files

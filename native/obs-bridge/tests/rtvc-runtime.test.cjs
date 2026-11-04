@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
-const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
@@ -8,6 +8,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const inputs = require('../patches/rtvc-inputs.json');
 const runtime = process.env.OBS_BRIDGE_RUNTIME;
+const upstream = process.env.OBS_BRIDGE_SUPPLIER === 'upstream';
+const runtimeRoot = upstream && runtime ? path.resolve(runtime, '..', '..') : runtime;
+const installed = file => path.join(file.startsWith('obs-plugins\\') ? runtimeRoot : runtime, file);
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 // Read the PE tables without depending on an installed Visual Studio/LLVM toolchain.
@@ -67,16 +70,16 @@ test('deployed RTVC assets match fixed provenance and libobs imports', { skip: !
   assert.equal(provenance.builtObsSha256, digest(path.join(runtime, 'obs.dll')));
   assert.deepEqual(provenance.files, inputs.files);
   for (const file of inputs.files) {
-    const bytes = readFileSync(path.join(runtime, file.destination));
+    const bytes = readFileSync(installed(file.destination));
     assert.equal(bytes.length, file.size, file.destination);
     assert.equal(createHash('sha256').update(bytes).digest('hex'), file.sha256, file.destination);
   }
-  const plugin = pe(path.join(runtime, 'obs-plugins', '64bit', 'nair-rtvc-source.dll'));
+  const plugin = pe(installed('obs-plugins\\64bit\\nair-rtvc-source.dll'));
   const libobs = pe(path.join(runtime, 'obs.dll'));
   assert.equal(plugin.imports.get('obs.dll').length, 16);
   for (const name of plugin.imports.get('obs.dll')) assert.ok(libobs.exports.has(name), `Missing libobs ABI symbol: ${name}`);
   for (const name of ['obs_module_load', 'obs_module_ver', 'obs_module_set_pointer']) assert.ok(plugin.exports.has(name));
-  const vvfx = pe(path.join(runtime, 'obs-plugins', '64bit', 'VVFX', 'rtvc.vvfx'));
+  const vvfx = pe(installed('obs-plugins\\64bit\\VVFX\\rtvc.vvfx'));
   assert.ok(vvfx.imports.has('mkl_sequential.2.dll'));
   assert.ok(pe(path.join(runtime, 'mkl_sequential.2.dll')).delayImports.has('mkl_core.2.dll'));
 });
@@ -118,6 +121,33 @@ test('RTVC deploy rejects overlapping paths and changed inputs before copying', 
     assert.equal(existsSync(path.join(output, inputs.files[0].destination)), false);
     assert.equal(existsSync(path.join(output, 'rtvc-provenance.json')), false);
     assert.equal(digest(path.join(output, 'obs.dll')), provenance.builtObsSha256);
+  } finally {
+    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('upstream RTVC deployment rejects a changed core before writing assets', {
+  skip: !runtime || !upstream || process.platform !== 'win32',
+}, () => {
+  const directory = path.join(__dirname, `.rtvc-upstream-${randomUUID()}`);
+  const output = path.join(directory, 'bin', '64bit');
+  mkdirSync(output, { recursive: true });
+  writeFileSync(path.join(output, 'obs.dll'), 'changed core');
+  writeFileSync(path.join(output, 'obs-ffmpeg-mux.exe'), 'test mux');
+  const pins = require('../../../scripts/obs-upstream-inputs.json');
+  writeFileSync(path.join(output, 'upstream-runtime-provenance.json'), JSON.stringify({
+    version: pins.source.tag, commit: pins.source.commit, obsSha256: 'changed',
+    muxHelperSha256: digest(path.join(output, 'obs-ffmpeg-mux.exe')),
+  }));
+  try {
+    const result = spawnSync(process.env.RTVC_POWERSHELL || 'pwsh.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
+      '-File', path.join(__dirname, '../patches/deploy-mux-rtvc.ps1'),
+      '-BaselinePackage', path.resolve(__dirname, '../../../node_modules/obs-studio-node'),
+      '-OutputDir', output, '-Upstream'], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /verified upstream runtime/);
+    assert.deepEqual(readdirSync(output).sort(), ['obs-ffmpeg-mux.exe', 'obs.dll', 'upstream-runtime-provenance.json']);
+    assert.equal(existsSync(path.join(directory, 'obs-plugins')), false);
   } finally {
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

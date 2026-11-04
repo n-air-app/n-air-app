@@ -185,7 +185,10 @@ function Invoke-ObsUpstreamSetup {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'obs-upstream-preview-inputs.json') -Destination (Join-Path $stage 'preview-inputs.json')
   }
   foreach ($spec in $previewManifest.files) { Assert-Download (Join-Path $preview $spec.destination) $spec.sha256 $spec.bytes }
+  $rtvcPackage = Join-Path $root 'node_modules\obs-studio-node'
+  & (Join-Path $root 'native\obs-bridge\patches\deploy-mux-rtvc.ps1') -BaselinePackage $rtvcPackage -OutputDir (Join-Path $binary 'upstream-runtime\bin\64bit') -CheckInputsOnly
   $values = [ordered]@{
+    OBS_UPSTREAM_RTVC_BASELINE_PACKAGE = $rtvcPackage
     OBS_PREVIEW_RESOURCES_DIR = $preview
     NODE_INCLUDE_DIR = (Join-Path $nodeSdk "node-v$sdkVersion\include\node"); NODE_LIBRARY = (Join-Path $nodeSdk 'node.lib'); NODE_EXECUTABLE = $node.execPath
     JSON_INCLUDE_DIR = $json; OBS_UPSTREAM_SOURCE_DIR = $source; OBS_UPSTREAM_DEPS_DIR = $depPaths.prebuilt; OBS_UPSTREAM_X86_DEPS_DIR = $depPaths.prebuiltX86; OBS_UPSTREAM_QT_DIR = $depPaths.qt6; OBS_UPSTREAM_CEF_DIR = $cef

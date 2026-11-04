@@ -48,6 +48,16 @@ const electron = require('electron');
   let currentCb;
   let currentButtons;
 
+  const showMessageBoxSync = electron.dialog.showMessageBoxSync.bind(electron.dialog);
+  electron.dialog.showMessageBoxSync = function (...args) {
+    const opts = args.length > 1 ? args[1] : args[0];
+    require('fs').appendFileSync(
+      path.join(process.env.NAIR_CACHE_DIR, 'message-boxes.jsonl'),
+      `${JSON.stringify({ type: opts.type, title: opts.title, message: opts.message })}\n`,
+    );
+    return showMessageBoxSync(...args);
+  };
+
   electron.dialog.showMessageBox = function showMessageBox(win, opts) {
     return new Promise((resolve) => {
       currentCb = resolve;

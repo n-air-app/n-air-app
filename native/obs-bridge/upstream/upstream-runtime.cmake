@@ -1,4 +1,4 @@
-# Include before selecting/linking the backend SDK. No Streamlabs inputs are used.
+# The OBS core/plugins are upstream; N Air RTVC assets use separately pinned inputs.
 include_guard(GLOBAL)
 if(NOT OBS_BUILD_UPSTREAM)
   return()
@@ -27,6 +27,15 @@ endforeach()
 get_filename_component(upstream_inputs "${OBS_UPSTREAM_SOURCE_DIR}" DIRECTORY)
 find_program(UPSTREAM_POWERSHELL powershell REQUIRED)
 set(upstream_prepare "${CMAKE_CURRENT_LIST_DIR}/prepare-upstream-build.ps1")
+set(OBS_UPSTREAM_RTVC_BASELINE_PACKAGE "${CMAKE_CURRENT_LIST_DIR}/../../../node_modules/obs-studio-node" CACHE PATH "Pinned N Air RTVC input package")
+set(upstream_rtvc_deploy "${CMAKE_CURRENT_LIST_DIR}/../patches/deploy-mux-rtvc.ps1")
+execute_process(COMMAND "${UPSTREAM_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+  -File "${upstream_rtvc_deploy}" -BaselinePackage "${OBS_UPSTREAM_RTVC_BASELINE_PACKAGE}"
+  -OutputDir "${CMAKE_BINARY_DIR}/upstream-runtime/bin/64bit" -CheckInputsOnly
+  RESULT_VARIABLE upstream_rtvc_result OUTPUT_VARIABLE upstream_rtvc_output ERROR_VARIABLE upstream_rtvc_error)
+if(NOT upstream_rtvc_result EQUAL 0)
+  message(FATAL_ERROR "Pinned RTVC inputs unavailable: ${upstream_rtvc_output}${upstream_rtvc_error}")
+endif()
 execute_process(COMMAND "${UPSTREAM_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
   -File "${upstream_prepare}" -InputsDirectory "${upstream_inputs}" -BinaryDirectory "${CMAKE_BINARY_DIR}"
   RESULT_VARIABLE upstream_prepare_result OUTPUT_VARIABLE upstream_prepare_output ERROR_VARIABLE upstream_prepare_error)
@@ -95,6 +104,9 @@ ExternalProject_Add(obs_upstream_runtime
     COMMAND "${UPSTREAM_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
       -File "${CMAKE_CURRENT_LIST_DIR}/verify-upstream-runtime.ps1"
       -RuntimeDirectory "${OBS_UPSTREAM_INSTALL_DIR}" -SourceDirectory "${OBS_UPSTREAM_SOURCE_DIR}"
+    COMMAND "${UPSTREAM_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+      -File "${upstream_rtvc_deploy}" -BaselinePackage "${OBS_UPSTREAM_RTVC_BASELINE_PACKAGE}"
+      -OutputDir "${OBS_RUNTIME_DIR}" -Upstream
   BUILD_BYPRODUCTS "${upstream_binary}/libobs/obs.lib" "${OBS_RUNTIME_DIR}/obs.dll")
 add_library(obs_upstream_libobs SHARED IMPORTED GLOBAL)
 set_target_properties(obs_upstream_libobs PROPERTIES

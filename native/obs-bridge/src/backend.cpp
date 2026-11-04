@@ -1,4 +1,7 @@
 #include "obs-adapter.hpp"
+#if NAIR_OBS_UPSTREAM
+#include "private-fonts.hpp"
+#endif
 #include "replay-output.hpp"
 #include "runtime-layout.hpp"
 #include <windows.h>
@@ -23,6 +26,8 @@
 #include <util/config-file.h>
 #include <nlohmann/json.hpp>
 #include <cstdint>
+#include <condition_variable>
+#include <mutex>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -72,6 +77,8 @@ class Backend {
   std::unique_ptr<config_t, decltype(&config_close)> globalConfig{nullptr, config_close};
   std::string configDirectory;
 #if NAIR_OBS_UPSTREAM
+  bridge_obs::PrivateFonts privateFonts;
+  std::map<obs_weak_source_t*, std::string> sourceFonts;
   struct RuntimeDllDirectory {
     DLL_DIRECTORY_COOKIE cookie = nullptr;
     ~RuntimeDllDirectory() { if (cookie) RemoveDllDirectory(cookie); }
@@ -555,6 +562,13 @@ class Backend {
     auto weak = obs_source_get_weak_source(source);
     sources.emplace(id, SourceEntry{weak, source});
     ids.emplace(weak, id);
+#if NAIR_OBS_UPSTREAM
+    std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(obs_source_get_settings(source), obs_data_release);
+    const auto serialized = obs_data_get_json(settings.get());
+    const auto json = serialized ? Json::parse(serialized) : Json::object();
+    sourceFonts[weak] = privateFonts.Prepare(obs_source_get_id(source), json)
+      ? json.at("custom_font").get<std::string>() : "";
+#endif
     sourceCache->Register(source);
     return Describe(source);
   }
@@ -568,6 +582,69 @@ class Backend {
     }
     ~Data() { obs_data_release(value); }
   };
+  void UpdateSource(obs_source_t* source, obs_data_t* settings) {
+#if NAIR_OBS_UPSTREAM
+    std::unique_ptr<obs_data_t, decltype(&obs_data_release)> current(obs_source_get_settings(source), obs_data_release);
+    const char* currentJson = obs_data_get_json(current.get());
+    std::unique_ptr<obs_data_t, decltype(&obs_data_release)> merged(
+      obs_data_create_from_json(currentJson ? currentJson : "{}"), obs_data_release);
+    obs_data_apply(merged.get(), settings);
+    const auto serialized = obs_data_get_json(merged.get());
+    const auto json = serialized ? Json::parse(serialized) : Json::object();
+    const bool available = privateFonts.Prepare(obs_source_get_id(source), json);
+    const std::string file = available ? json.at("custom_font").get<std::string>() : "";
+    auto* weak = obs_source_get_weak_source(source);
+    const bool changed = sourceFonts[weak] != file;
+    obs_weak_source_release(weak);
+    if (changed && (obs_source_get_id(source) == std::string("text_gdiplus") ||
+        obs_source_get_id(source) == std::string("text_gdiplus_v2") ||
+        obs_source_get_id(source) == std::string("text_gdiplus_v3"))) {
+      obs_video_info video{};
+      if (obs_get_video_info(&video)) {
+        // Stock text only recreates its GDI font when font attributes change.
+        // Wait for the temporary update's video tick before restoring the requested size.
+        std::unique_ptr<obs_data_t, decltype(&obs_data_release)> temporary(
+          obs_data_create_from_json(json.dump().c_str()), obs_data_release);
+        std::unique_ptr<obs_data_t, decltype(&obs_data_release)> font(obs_data_get_obj(temporary.get(), "font"), obs_data_release);
+        if (font) {
+          const auto size = obs_data_get_int(font.get(), "size");
+          obs_data_set_int(font.get(), "size", size == 1 ? 2 : size - 1);
+          obs_data_set_obj(temporary.get(), "font", font.get());
+          struct UpdateCompletion {
+            std::mutex mutex;
+            std::condition_variable condition;
+            bool completed = false;
+          } completion;
+          auto callback = [](void* data, calldata_t*) {
+            auto& state = *static_cast<UpdateCompletion*>(data);
+            std::lock_guard<std::mutex> lock(state.mutex);
+            state.completed = true;
+            state.condition.notify_one();
+          };
+          auto* signals = obs_source_get_signal_handler(source);
+          signal_handler_connect(signals, "update", callback, &completion);
+          obs_source_update(source, temporary.get());
+          bool completed;
+          {
+            std::unique_lock<std::mutex> lock(completion.mutex);
+            completed = completion.condition.wait_for(lock, std::chrono::seconds(5),
+              [&completion] { return completion.completed; });
+          }
+          signal_handler_disconnect(signals, "update", callback, &completion);
+          if (!completed) {
+            obs_source_update(source, merged.get());
+            throw Error("font_update_failed", "Text source did not apply the custom font refresh");
+          }
+        }
+      }
+      obs_source_update(source, merged.get());
+      sourceFonts[weak] = file;
+      return;
+    }
+    sourceFonts[weak] = file;
+#endif
+    obs_source_update(source, settings);
+  }
   Json PropertyOperation(obs_source_t* source, const std::string& operation, const Json& args) {
     std::unique_ptr<obs_properties_t, decltype(&obs_properties_destroy)> properties(obs_source_properties(source), obs_properties_destroy);
     if (operation == "source.properties") {
@@ -579,7 +656,7 @@ class Backend {
       const char* serialized = obs_data_get_json(settings.get());
       if (serialized) bridge_obs::ValidateSourceSettings(Json::parse(serialized));
 #endif
-      obs_source_update(source, settings.get());
+      UpdateSource(source, settings.get());
       sourceCache->NotifyChanged(source);
       return result;
     }
@@ -628,6 +705,10 @@ class Backend {
         !bridge_settings::ApplyAudioDucking(false))
       blog(LOG_WARNING, "Cannot restore Windows audio session ducking before shutdown");
     obs_shutdown();
+#if NAIR_OBS_UPSTREAM
+    sourceFonts.clear();
+    privateFonts.Clear();
+#endif
     basicConfig.reset();
     globalConfig.reset();
     initialized = false;
@@ -724,7 +805,7 @@ class Backend {
     sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
 #if NAIR_OBS_UPSTREAM
     sourceCache->Reevaluate(false);
-    blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview, custom_font files and media caching are unsupported; replay uses the bridge-owned output");
+    blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview and media caching are unsupported; replay and private GDI+ fonts use bridge compatibility support");
     blog(LOG_WARNING, "OBS 30 media playback uses the stock uncached plugin (saved cache preference unchanged)");
 #else
     sourceCache->Reevaluate(config_get_bool(global, "General", "fileCaching"));
@@ -1088,6 +1169,9 @@ class Backend {
           throw Error("not_initialized", "Initialize video before creating a video filter");
       }
       Data settings(args.at(2));
+#if NAIR_OBS_UPSTREAM
+      privateFonts.Prepare(type, args.at(2));
+#endif
       if (operation == "source.createPrivate")
         return Register(obs_source_create_private(type.c_str(), name.c_str(), settings.value));
       Data hotkeys(args.size() > 3 ? args.at(3) : Json::object());
@@ -1203,7 +1287,7 @@ class Backend {
     if (operation == "source.set") return Set(source, Text(args.at(1)), args.at(2));
     if (operation == "source.update") {
       Data data(args.at(1));
-      obs_source_update(source, data.value);
+      UpdateSource(source, data.value);
       sourceCache->NotifyChanged(source);
       return nullptr;
     }

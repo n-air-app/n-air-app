@@ -25,6 +25,7 @@
     "native:setup:upstream": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-obs-bridge.ps1 -Supplier upstream",
     "native:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-obs-bridge.ps1",
     "native:test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-obs-bridge.ps1",
+    "native:test:e2e": "node bin/i18n-early-check.js && pnpm run compile-tests && node bin/test-e2e.js bridge",
     "package": "pnpm run package:public-stable",
     "package:internal-stable": "shx rm -rf dist && pnpm install --dir bin --ignore-workspace && node bin/convert-to-shiftjis.js AGREEMENT && electron-builder build -w --x64 --config electron-builder/internal-stable.config.js",
     "package:internal-unstable": "shx rm -rf dist && pnpm install --dir bin --ignore-workspace && node bin/convert-to-shiftjis.js AGREEMENT && electron-builder build -w --x64 --config electron-builder/internal-unstable.config.js",
