@@ -51,7 +51,10 @@ upstream-adapter / transport / backend-crash-dump と Windows addon 関連4件�
 Windows addon は multi-config generator でも起動スクリプトが参照するビルド直下へ出力します。
 アプリの開発コンパイル、型検査、スポイト・起動改善・クラッシュ監視等の関連7スイート88件、
 `-WindowsNative -CheckOnly` による本家構成の起動前検査も成功しています。
-これは取り込み後の実画面操作・録画・配信・配布版の受入確認を代替しません。
+取り込み後の本家構成＋WindowsNativeは、新規隔離プロファイルで N Air ウィンドウと backend の起動、
+通常のウィンドウ閉じる操作による正常終了（exit 0）を確認しました。
+終了後の Electron/backend 残留とクラッシュダンプはありませんでした。
+これは実素材のプレビュー描画・スポイト実操作・録画・配信・配布版の受入確認を代替しません。
 
 `native:compile` は選択した preset で CMake Configure → Build を行い、
 続いて `pnpm run compile` で画面側を構築します。取得処理は行いません。
