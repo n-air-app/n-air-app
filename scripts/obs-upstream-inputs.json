@@ -2,45 +2,47 @@
   "schemaVersion": 1,
   "source": {
     "repository": "https://github.com/obsproject/obs-studio.git",
-    "tag": "33.0.1",
-    "commit": "65c320b46e1af5c7a555161aea6182cdf7a8c524"
+    "tag": "30.2.3",
+    "commit": "144599fbff18e348652ccadfc3ca08794a03d970"
   },
   "dependencies": {
     "prebuilt": {
-      "file": "windows-deps-2026-10-23-x64.zip",
-      "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-2026-10-23-x64.zip",
-      "sha256": "7508972a867a0ef68c26cd8bdba61fd999edd0a92fa9eb9585774de9bf51bfbe",
-      "bytes": 66897084,
-      "version": "2026-10-23"
+      "file": "windows-deps-2024-05-08-x64.zip",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-2024-05-08-x64.zip",
+      "sha256": "773c87a0d173125ef2768aaca6f6de64a7d6053213cc9f7d3970a301152042d8",
+      "bytes": 56639247,
+      "version": "2024-05-08"
     },
     "prebuiltX86": {
-      "file": "windows-deps-2026-10-23-x86.zip",
-      "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-2026-10-23-x86.zip",
-      "sha256": "bca7f4d6603028a7ac9cfa6a88aa3ff0e9402627593633e26cc0b3a5e5312a9b",
-      "bytes": 1189170,
-      "version": "2026-10-23"
+      "file": "windows-deps-2024-05-08-x86.zip",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-2024-05-08-x86.zip",
+      "sha256": "8f4bc6b37acbabe5434e7ebce3bbc8a213d6c265cd7b4e708cd17ca4aa334130",
+      "bytes": 28138562,
+      "version": "2024-05-08"
     },
     "qt6": {
-      "file": "windows-deps-qt6-2026-10-23-x64.zip",
-      "url": "https://github.com/obsproject/obs-deps/releases/download/2026-10-23/windows-deps-qt6-2026-10-23-x64.zip",
-      "sha256": "78cd7a138464bb6edcdd3b85fcd63a5a7c69e369629963f3bc395bab74fb3f47",
-      "bytes": 260799796,
-      "version": "2026-10-23"
+      "file": "windows-deps-qt6-2024-05-08-x64.zip",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-qt6-2024-05-08-x64.zip",
+      "sha256": "8f459af5115ce081ae24b108712327e113893f250e14a902b1bd188b43873ed1",
+      "bytes": 226039144,
+      "version": "2024-05-08"
     },
     "cef": {
-      "file": "cef_binary_7871_windows_x64.zip",
-      "url": "https://cdn-fastly.obsproject.com/downloads/cef_binary_7871_windows_x64.zip",
-      "sha256": "54cd191a3f56bb1f05be22b95e1fa8041061b38bd5fe94e0776fb34dd599f341",
-      "bytes": 344759147,
-      "version": "7871"
+      "file": "cef_binary_5060_windows_x64_v3.zip",
+      "url": "https://cdn-fastly.obsproject.com/downloads/cef_binary_5060_windows_x64_v3.zip",
+      "sha256": "7480e9ed5688e09919db67237d130eef9a4c24df32ba2a7b8a5587de45ff8e69",
+      "bytes": 223806707,
+      "version": "5060",
+      "revision": 3
     }
   },
   "toolchain": {
     "generator": "Visual Studio 18 2026",
     "visualStudioMajor": 18,
-    "msvcVersion": "14.50.35717",
+    "msvcVersion": "14.44.35207",
     "windowsSdkVersion": "10.0.26100.0",
-    "minimumCmakeVersion": "4.1.0"
+    "minimumCmakeVersion": "4.1.0",
+    "toolset": "v143"
   },
   "configuration": "RelWithDebInfo",
   "buildNumber": 1

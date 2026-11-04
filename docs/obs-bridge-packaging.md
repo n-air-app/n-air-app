@@ -37,16 +37,50 @@ pnpm run native:start
 取得済みの入力はハッシュ等を検証して再利用し、毎回ダウンロードしません。
 メインの Streamlabs 版は従来どおり `native:setup` / `obs-bridge-local` / `build-portable` を使います。
 入力は `.local\obs-bridge-inputs`、ビルド先は `native\obs-bridge\build-portable` です。
-本家の検証用入口は `native:setup:upstream` とし、入力を `.local\obs-upstream-inputs`、
-ビルド先を `native\obs-bridge\build-upstream` に分離します。
+本家の検証用入口は `native:setup:upstream` とし、入力を `.local\obs-upstream-30.2.3-inputs`、
+ビルド先を `native\obs-bridge\build-upstream-30.2.3-ninja` に分離します。
 setup の成功後だけ `.local\obs-bridge-selection.json` に選択を保存します。失敗時は以前の選択を維持します。
-共通の compile/start/test はこの preset / ビルド先を参照し、供給元別の処理分岐は持ちません。
+共通の compile/start/test はこの preset / ビルド先を参照します。
+配置処理 `bin\obs-bridge-package.js` が供給元の配置を検証し、開発と electron-builder の両方へコピーします。
 選択ファイルがない場合のみ従来の portable 設定を使い、選択済み構成が未ビルドでも別構成にフォールバックしません。
-本家 33.0.1 は原典無改造での実験構成です。機能互換・配信・パッケージの受入検証は未完了です。
+本家 30.2.3 は原典無改造での実験構成です。機能互換・配信・パッケージの受入検証は未完了です。
 本家 setup の manifest 照合は LF/CRLF のみを正規化し、以前の CRLF ハッシュも受け入れます。
 内容変更、取得バイナリやソースの改変は引き続き拒否します。
 
-最新 bridge の取り込み後、本家構成の CMake ビルド、runtime-layout / preview-resources /
+以下の起動・CTest の証跡は以前の **OBS 33.0.1** 構成に対するもので、30.2.3 の検証結果ではありません。
+30.2.3 は Streamlabs 30.2.4sl41 が取り込んだ共通基盤（commit
+`144599fbff18e348652ccadfc3ca08794a03d970`）に揃え、版アップの影響を比較に混ぜないため選択しました。
+公式 `buildspec.json` の 2024-05-08 obs-deps / Qt6、CEF 5060 revision 3 を使用します。
+33 の入力・ビルドは保持し、30 の setup と namespace/ownership のオフライン検査は成功しています。
+ホスト VS 2026 の MSBuild では v143 PlatformToolsets が未登録のため MSB8020 となりましたが、
+Ninja とインストール済みの MSVC 14.44 / Windows SDK 10.0.26100.0 を固定して解消しました。
+30.2.3 の CMake Tools 全 default target ビルドと `pnpm run compile` は終了コード 0、
+setup・runtime 関連ガード、upstream-adapter / video-facade CTest、
+`-WindowsNative -CheckOnly` は成功しています。
+全 CTest では substream が失敗しましたが、関連修正後のビルドと substream-libobs の再テストは成功しました。
+2026-11-04 のコミット前確認で runtime-layout / upstream-adapter / substream-libobs は成功しました。
+outputs-libobs は8件中3件（接続失敗後の再試行・録画の音声維持・トランジション）が成功し、
+リプレイバッファの5件は本家 adapter の明示的な未対応エラーで失敗しました。全テスト成功ではありません。
+30.2.3＋WindowsNative は隔離プロファイルで N Air ウィンドウの応答、backend の起動、
+ビルドした本家 `obs.dll`（ファイルバージョン 30.2.3）のロードを確認しました。
+アプリ側に残っていた 33 用の配置・provenance 検証を 30.2.3 に揃え、
+型チェックと runtime-owner の関連テスト8件、アプリ再コンパイルは成功しています。
+通常のウィンドウ閉じる操作で shutdownComplete（約0.45秒）と終了コード0を確認し、
+終了後の Electron/backend 残留と backend クラッシュダンプはありませんでした。
+実素材のプレビュー描画、録画・配信、配布版の受入検証は未実施です。
+30 のランタイムは標準の `obs-plugins/64bit` と `data/obs-plugins` 配置で読み込みます。
+追加 DLL の同梱・配布受入検証は今回の版変更では完了扱いにしません。
+
+2026-11-04 に既存 OSN 側の RTVC plugin / VVFX / oneMKL 計21ファイルを本家のローカル runtime へコピーし、
+コピー元と stage の SHA256 一致、通常プロファイル起動で stage 配下からの実ロード、正常終了を確認しました。
+oneMKL は既存キャッシュ archive の19 DLL とコピー元の SHA256 一致も確認しています。
+この追加資産の setup 自動取り込みは未実装で、clean rebuild 後の再現性や RTVC の音声変換動作は未検証です。
+`pnpm run compile:production` と `NAIR_OBS_BACKEND=bridge` 指定の local electron-builder は終了コード0で、
+署名なし Windows x64 NSIS インストーラーを作成しました（既存依存を利用し、package:local の依存 install は省略）。
+展開済み配布資産の backend metadata・manifest・全ファイル SHA256、OBS / RTVC / VVFX / oneMKL の同梱を検証済みです。
+インストーラーの実インストールとパッケージ版の実起動は未検証です。`releaseReady=false` は維持します。
+
+以前の33構成では CMake ビルド、runtime-layout / preview-resources /
 upstream-adapter / transport / backend-crash-dump と Windows addon 関連4件の CTest を確認済みです。
 Windows addon は multi-config generator でも起動スクリプトが参照するビルド直下へ出力します。
 アプリの開発コンパイル、型検査、スポイト・起動改善・クラッシュ監視等の関連7スイート88件、
@@ -57,7 +91,23 @@ Windows addon は multi-config generator でも起動スクリプトが参照す
 これは実素材のプレビュー描画・スポイト実操作・録画・配信・配布版の受入確認を代替しません。
 
 `native:compile` は選択した preset で CMake Configure → Build を行い、
-続いて `pnpm run compile` で画面側を構築します。取得処理は行いません。
+共通配置処理で `.local\obs-bridge-stage\resources\obs-bridge` を更新してから
+`pnpm run compile` で画面側を構築します。取得処理は行いません。
+`native:start` も既存ビルドを毎回検証・再配置してから起動します（ビルド・取得なし）。
+`dist` やビルド直下からの起動・フォールバックは行いません。
+本家は `runtime\bin\64bit` に backend / obs.dll、`runtime\data` / `runtime\obs-plugins` に
+標準資産を保持し、portable は従来の `runtime` 直下配置を保持します。
+追加 DLL・ブラウザ資産・license・provenance を含め、実ビルドの runtime 全体を残します。
+供給元の固定 source/tag/submodule、取得物の inventory / archive hash と runtime provenance を検証し、
+配布時と同じ manifest の全ファイルハッシュ・余分なファイル検査を実行します。
+アドオン読み込み前および backend の再生成前にも全配置資産を検証します。
+`-BuildDirectory` は配置元、`-WindowsNative` は配置済み Windows addon の opt-in、
+`-ProfilePath` は保存先隔離、`-CheckOnly` は配置・検査のみ（起動・プロファイル作成なし）です。
+起動中は `.obs-bridge-lease` を保持して並行更新を拒否します。検証した別ツリーを rename で交換するので、
+古い不要ファイルは引き継ぎません。途中失敗時は起動せず、以前の stage にフォールバックしません。
+異常終了後は lease に記録された PID の終了と stage を確認してから lease を手動で除去してください。
+`.obs-bridge-pending` / `.obs-bridge-previous` が残った場合も自動修復・起動は拒否します。
+この配置は配布受入・録画/配信互換・不足 DLL の新規取得を代替しません。
 入力やツールの場所が変わった場合は setup を再実行してください。
 通常の `compile` / `package:*` は native bridge を構築しません。
 ビルド後の `pnpm run native:test` は生成した preset の CTest を全件実行します。

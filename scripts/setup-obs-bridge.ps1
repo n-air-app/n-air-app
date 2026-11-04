@@ -201,8 +201,14 @@ function Ensure-Component([string]$Name, [scriptblock]$Create) {
   return $destination
 }
 function Invoke-Git([string]$Directory, [string[]]$Arguments) {
-  $output = & git.exe -C $Directory @Arguments 2>&1
-  if ($LASTEXITCODE -ne 0) { throw "git failed ($($Arguments -join ' ')): $output" }
+  $previousPreference = $ErrorActionPreference
+  try {
+    # Windows PowerShell wraps native stderr as errors even for successful Git progress.
+    $ErrorActionPreference = 'Continue'
+    $output = & git.exe -C $Directory @Arguments 2>&1
+    $exitCode = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $previousPreference }
+  if ($exitCode -ne 0) { throw "git failed ($($Arguments -join ' ')): $output" }
   return ($output -join "`n")
 }
 function Get-VsTools {
@@ -471,7 +477,7 @@ function Invoke-SelectedObsBridgeSetup {
   $root = Split-Path $PSScriptRoot -Parent
   if (-not $PresetName) { $script:PresetName = if ($Supplier -eq 'current') { 'obs-bridge-local' } else { "obs-bridge-$Supplier" } }
   if (-not $BinaryDirectory) {
-    $script:BinaryDirectory = Join-Path $root $(if ($Supplier -eq 'current') { 'native\obs-bridge\build-portable' } else { "native\obs-bridge\build-$Supplier" })
+    $script:BinaryDirectory = Join-Path $root $(if ($Supplier -eq 'current') { 'native\obs-bridge\build-portable' } elseif ($Supplier -eq 'upstream') { 'native\obs-bridge\build-upstream-30.2.3-ninja' } else { "native\obs-bridge\build-$Supplier" })
   }
   if ($Supplier -eq 'upstream') {
     . (Join-Path $PSScriptRoot 'setup-obs-upstream.ps1')

@@ -7,10 +7,9 @@
 #include <initializer_list>
 
 namespace {
-int references = 0, resets = 0;
+int resets = 0, renders = 0;
 bool active = false;
 obs_video_info video{};
-obs_canvas_t* canvas = reinterpret_cast<obs_canvas_t*>(1);
 obs_scene_t* scene = reinterpret_cast<obs_scene_t*>(2);
 obs_source_t* source = reinterpret_cast<obs_source_t*>(3);
 std::vector<obs_sceneitem_t*> ordered;
@@ -25,12 +24,8 @@ template<class F> void Unsupported(F operation) {
 }
 
 extern "C" {
-obs_canvas_t* obs_get_main_canvas(void) { ++references; return canvas; }
-obs_canvas_t* obs_canvas_get_ref(obs_canvas_t* value) { if (value) ++references; return value; }
-void obs_canvas_release(obs_canvas_t* value) { if (value) --references; }
-bool obs_canvas_get_video_info(const obs_canvas_t*, obs_video_info* info) { *info = video; return true; }
-bool obs_canvas_video_active(obs_canvas_t*) { return active; }
-video_t* obs_canvas_get_video(const obs_canvas_t* value) { assert(value == canvas); return mainOutput; }
+bool obs_video_active(void) { return active; }
+video_t* obs_get_video(void) { return mainOutput; }
 obs_encoder_type obs_encoder_get_type(const obs_encoder_t* value) {
   return value == videoEncoder ? OBS_ENCODER_VIDEO : OBS_ENCODER_AUDIO;
 }
@@ -41,19 +36,19 @@ int obs_reset_video(obs_video_info* info) { ++resets; video = *info; return OBS_
 bool obs_get_video_info(obs_video_info* info) { *info = video; return true; }
 obs_scene_t* obs_sceneitem_get_scene(const obs_sceneitem_t*) { return scene; }
 obs_source_t* obs_scene_get_source(const obs_scene_t*) { return source; }
-obs_canvas_t* obs_source_get_canvas(const obs_source_t*) { ++references; return canvas; }
 obs_sceneitem_t* obs_scene_find_sceneitem_by_id(obs_scene_t*, int64_t id) { return reinterpret_cast<obs_sceneitem_t*>(id); }
 bool obs_scene_reorder_items(obs_scene_t*, obs_sceneitem_t* const* items, size_t size) {
   ordered.assign(items, items + size); return false; // Also returned for an unchanged order.
 }
-void obs_render_canvas_texture(obs_canvas_t* value) { assert(value == canvas); }
+void obs_render_main_texture(void) { ++renders; }
 obs_source_type obs_source_get_type(const obs_source_t*) { return OBS_SOURCE_TYPE_SCENE; }
 }
 
 int main() {
   using namespace bridge_obs;
   auto* first = CreateVideo();
-  assert(first && references == 1);
+  assert(first);
+  assert(RemoveVideo(nullptr) == OBS_VIDEO_INVALID_PARAM);
   Unsupported([] { CreateVideo(); });
   VideoInfo info{}; info.fps_type = 2; info.fps_num = 60000; info.fps_den = 1001;
   assert(SetVideo(first, &info) == OBS_VIDEO_SUCCESS && resets == 1);
@@ -65,9 +60,9 @@ int main() {
     assert(encoderVideoSets == 1);
     assert(VideoMix(&info, OBS_MAIN_VIDEO_RENDERING) == nullptr);
     auto* item = reinterpret_cast<obs_sceneitem_t*>(4);
-  assert(ItemCanvas(item) == first && references == 1);
+  assert(ItemCanvas(item) == first);
   ValidateSceneCanvas(scene, first); SetItemCanvas(item, first);
-  assert(references == 1);
+  assert(mainVideo == first);
   Unsupported([&] { SetItemCanvas(item, &info); });
   Unsupported([&] { ValidateSceneCanvas(scene, &info); });
   ValidateVisibility(true, true);
@@ -80,9 +75,9 @@ int main() {
   Unsupported([] { ValidateSourcePreview(source); });
   int64_t ids[]{1, 2, 3}; OrderItems(scene, ids, 3);
   assert(ordered.size() == 3 && ordered[0] == reinterpret_cast<obs_sceneitem_t*>(3));
-  RenderTexture(first, OBS_RECORDING_VIDEO_RENDERING); assert(references == 1);
-  active = true; assert(RemoveVideo(first) == OBS_VIDEO_CURRENTLY_ACTIVE && references == 1);
-  active = false; assert(RemoveVideo(first) == OBS_VIDEO_SUCCESS && references == 0);
-  first = CreateVideo(); ReleaseVideos(); assert(references == 0 && mainVideo == nullptr);
-  RenderTexture(nullptr, OBS_MAIN_VIDEO_RENDERING); assert(references == 0);
+  RenderTexture(first, OBS_RECORDING_VIDEO_RENDERING); assert(mainVideo == first);
+  active = true; assert(RemoveVideo(first) == OBS_VIDEO_CURRENTLY_ACTIVE);
+  active = false; assert(RemoveVideo(first) == OBS_VIDEO_SUCCESS);
+  first = CreateVideo(); ReleaseVideos(); assert(mainVideo == nullptr);
+  RenderTexture(nullptr, OBS_MAIN_VIDEO_RENDERING); assert(renders == 2);
 }

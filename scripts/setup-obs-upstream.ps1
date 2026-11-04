@@ -12,7 +12,7 @@ function Test-ObsUpstreamManifestHash([string]$Path, [string]$Hash) {
 function Get-ObsUpstreamTools($Spec) {
   $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
   Require-File $vswhere
-  $installations = @(& $vswhere -products '*' -version '[18.0,19.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath)
+  $installations = @(& $vswhere -products '*' -version "[$($Spec.visualStudioMajor).0,$($Spec.visualStudioMajor + 1).0)" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.CMake.Project -property installationPath)
   foreach ($vs in $installations) {
     $devcmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
     $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
@@ -36,7 +36,7 @@ function Get-ObsUpstreamTools($Spec) {
     if ($cmakeExitCode -ne 0 -or $version -notmatch 'cmake version (\d+\.\d+\.\d+)' -or [version]$matches[1] -lt [version]$Spec.minimumCmakeVersion) { continue }
     return @{ visualStudio = $vs; devcmd = $devcmd; cmake = $cmake; ninja = $ninja; compiler = $compiler; environment = $environment }
   }
-  throw "OBS 33.0.1 requires supported VS 2026 (18.x), MSVC $($Spec.msvcVersion) x64/x86, Windows SDK $($Spec.windowsSdkVersion), and CMake >= $($Spec.minimumCmakeVersion). No VS 2022/14.44 fallback is permitted."
+  throw "OBS 30.2.3 requires supported VS 2026 (18.x), MSVC $($Spec.msvcVersion) x64/x86, Windows SDK $($Spec.windowsSdkVersion), and CMake >= $($Spec.minimumCmakeVersion). No unpinned toolset fallback is permitted."
 }
 function Assert-ObsUpstreamSource([string]$Source, $Spec) {
   Assert-Tree $Source
@@ -47,7 +47,7 @@ function Assert-ObsUpstreamSource([string]$Source, $Spec) {
   }
   $presets = Get-Content -LiteralPath (Join-Path $Source 'CMakePresets.json') -Raw | ConvertFrom-Json
   $windows = @($presets.configurePresets | Where-Object name -eq 'windows-x64')
-  if ($windows.Count -ne 1 -or $windows[0].generator -ne 'Visual Studio 18 2026') { throw 'Pinned source does not support selected VS 2026 generator' }
+  if ($windows.Count -ne 1 -or $windows[0].generator -ne 'Visual Studio 17 2022') { throw 'Pinned source does not declare the OBS 30 VS 2022/v143 baseline' }
 }
 function Set-ObsUpstreamPreset([string]$Path, [string]$Name, $Preset) {
   $owner = 'n-air-app/obs-upstream-setup/1'
@@ -90,12 +90,12 @@ function Invoke-ObsUpstreamSetup {
   $node = (& node.exe -p 'JSON.stringify({version:process.versions.node,arch:process.arch,execPath:process.execPath})' | ConvertFrom-Json)
   if ($node.arch -ne 'x64' -or [version]$node.version -lt [version]$common.node.minimumVersion -or [int]$node.version.Split('.')[0] -notin $common.node.supportedMajors) { throw 'Run setup with supported x64 Node 24/26' }
   $tools = Get-ObsUpstreamTools $manifest.toolchain
-  if (-not $InputsDirectory) { $InputsDirectory = Join-Path $root '.local\obs-upstream-inputs' }
-  if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path $root 'native\obs-bridge\build-upstream' }
+  if (-not $InputsDirectory) { $InputsDirectory = Join-Path $root '.local\obs-upstream-30.2.3-inputs' }
+  if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path $root 'native\obs-bridge\build-upstream-30.2.3-ninja' }
   $script:inputsRoot = [IO.Path]::GetFullPath($InputsDirectory)
   $binary = [IO.Path]::GetFullPath($BinaryDirectory)
   # Dedicated namespaces prevent an upstream setup from repurposing existing portable inputs/builds.
-  if ([IO.Path]::GetFileName($script:inputsRoot) -ne 'obs-upstream-inputs' -or [IO.Path]::GetFileName($binary) -ne 'build-upstream') { throw 'Use separate obs-upstream-inputs and build-upstream directories' }
+  if ([IO.Path]::GetFileName($script:inputsRoot) -ne 'obs-upstream-30.2.3-inputs' -or [IO.Path]::GetFileName($binary) -ne 'build-upstream-30.2.3-ninja') { throw 'Use separate obs-upstream-30.2.3-inputs and build-upstream-30.2.3-ninja directories' }
   if ($binary.StartsWith($script:inputsRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or $script:inputsRoot.StartsWith($binary + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Inputs/build directories must not overlap' }
   Assert-NoReparsePoint $script:inputsRoot
   Assert-NoReparsePoint $binary
@@ -151,13 +151,14 @@ function Invoke-ObsUpstreamSetup {
   if ($receipt.commit -ne $manifest.source.commit -or $receipt.repository -ne $manifest.source.repository) { throw 'Source receipt does not match pin' }
   Assert-ObsUpstreamSource $source $manifest.source
   $sourcePresets = Get-Content -LiteralPath (Join-Path $source 'CMakePresets.json') -Raw | ConvertFrom-Json
-  $official = ($sourcePresets.configurePresets | Where-Object name -eq 'dependencies').vendor.'obsproject.com/obs-studio'.dependencies
+  $official = (Get-Content -LiteralPath (Join-Path $source 'buildspec.json') -Raw | ConvertFrom-Json).dependencies
   $depPaths = @{}
   foreach ($name in @('prebuilt', 'prebuiltX86', 'qt6', 'cef')) {
     $spec = $manifest.dependencies.$name
     $officialName = if ($name -eq 'prebuiltX86') { 'prebuilt' } else { $name }
     $platform = if ($name -eq 'prebuiltX86') { 'windows-x86' } else { 'windows-x64' }
     if ($official.$officialName.hashes.$platform -ne $spec.sha256 -or $official.$officialName.version -ne $spec.version) { throw "Dependency pin differs from upstream: $name" }
+    if ($name -eq 'cef' -and $official.cef.revision.'windows-x64' -ne $spec.revision) { throw 'CEF revision differs from upstream' }
     $archive = Get-PinnedDownload $spec $cache
     $depPaths[$name] = Ensure-Component $name { param($stage) Expand-VerifiedArchive $archive $stage }
   }
@@ -196,18 +197,39 @@ function Invoke-ObsUpstreamSetup {
   Write-Utf8 $inputsFile $text
   $environment = [ordered]@{}
   foreach ($key in @('INCLUDE', 'LIB', 'LIBPATH', 'PATH')) { $environment[$key] = $tools.environment[$key] }
-  # Upstream's automatic x86 configure inherits the generator toolset through the environment.
-  $environment['CMAKE_GENERATOR'] = $manifest.toolchain.generator
-  $environment['CMAKE_GENERATOR_TOOLSET'] = "v145,host=x64,version=$($manifest.toolchain.msvcVersion)"
+  foreach ($key in @('WindowsSDKVersion', 'WindowsSdkDir', 'VCToolsVersion', 'VCToolsInstallDir')) { $environment[$key] = $tools.environment[$key] }
+  $environment['CMAKE_GENERATOR'] = 'Ninja'
+  $environment['CMAKE_GENERATOR_TOOLSET'] = $null
+  $environment['CMAKE_GENERATOR_PLATFORM'] = $null
+  $x86Lines = & $env:ComSpec /d /s /c ('call "{0}" -no_logo -arch=x86 -host_arch=x64 -vcvars_ver={1} -winsdk={2} >nul && set' -f $tools.devcmd, $manifest.toolchain.msvcVersion, $manifest.toolchain.windowsSdkVersion)
+  if ($LASTEXITCODE -ne 0) { throw 'Pinned x86 MSVC environment unavailable' }
+  $x86Environment = @{}
+  foreach ($line in $x86Lines) { if ($line -match '^([^=]+)=(.*)$') { $x86Environment[$matches[1]] = $matches[2] } }
+  if ($x86Environment.VCToolsVersion.TrimEnd('\') -ne $manifest.toolchain.msvcVersion -or $x86Environment.WindowsSDKVersion.TrimEnd('\') -ne $manifest.toolchain.windowsSdkVersion) { throw 'Pinned x86 toolchain changed' }
+  $x86Toolchain = Join-Path $script:inputsRoot 'x86-toolchain.cmake'
+  $x86Text = "# Generated pinned x86 environment (no source modifications).`n"
+  foreach ($key in @('INCLUDE', 'LIB', 'LIBPATH', 'PATH')) { $x86Text += ('set(ENV{{{0}}} [==[{1}]==])' -f $key, $x86Environment[$key]) + "`n" }
+  $x86Compiler = ConvertTo-CmakePath (Join-Path $x86Environment.VCToolsInstallDir 'bin\Hostx64\x86\cl.exe')
+  foreach ($language in @('C', 'CXX')) { $x86Text += ('set(CMAKE_{0}_COMPILER "{1}" CACHE FILEPATH "Pinned x86 compiler" FORCE)' -f $language, $x86Compiler) + "`n" }
+  $x86Launcher = Join-Path $script:inputsRoot 'x86-toolchain.cmd'
+  $launcherText = "@echo off`r`n"
+  foreach ($key in @('INCLUDE', 'LIB', 'LIBPATH', 'PATH')) { $launcherText += ('set "{0}={1}"' -f $key, $x86Environment[$key].Replace('%', '%%')) + "`r`n" }
+  $launcherText += "%*`r`nexit /b %errorlevel%`r`n"
+  Write-Utf8 $x86Launcher $launcherText
+  foreach ($language in @('C', 'CXX')) {
+    foreach ($phase in @('COMPILER', 'LINKER')) { $x86Text += ('set(CMAKE_{0}_{1}_LAUNCHER "{2}" CACHE STRING "Pinned x86 environment" FORCE)' -f $language, $phase, (ConvertTo-CmakePath $x86Launcher)) + "`n" }
+  }
+  Write-Utf8 $x86Toolchain $x86Text
   $preset = [ordered]@{
-    name = $PresetName; displayName = 'OBS bridge - upstream 33.0.1 Windows x64'; generator = $manifest.toolchain.generator
-    architecture = "x64,version=$($manifest.toolchain.windowsSdkVersion)"; toolset = "v145,host=x64,version=$($manifest.toolchain.msvcVersion)"; binaryDir = $binary
+    name = $PresetName; displayName = 'OBS bridge - upstream 30.2.3 Windows x64'; generator = 'Ninja'; binaryDir = $binary
     vendor = @{ 'n-air-app/obs-upstream-setup/1' = @{ owner = 'setup-obs-upstream.ps1'; inputsDirectory = $script:inputsRoot } }
-    cacheVariables = @{ OBS_BRIDGE_INPUTS_FILE = $inputsFile; CMAKE_CONFIGURATION_TYPES = 'RelWithDebInfo'; CMAKE_GENERATOR_INSTANCE = $tools.visualStudio }
+    cacheVariables = @{ OBS_BRIDGE_INPUTS_FILE = $inputsFile; CMAKE_BUILD_TYPE = 'RelWithDebInfo'; CMAKE_C_COMPILER = $tools.compiler; CMAKE_CXX_COMPILER = $tools.compiler; CMAKE_MAKE_PROGRAM = $tools.ninja; CMAKE_SYSTEM_VERSION = $manifest.toolchain.windowsSdkVersion; OBS_UPSTREAM_X86_TOOLCHAIN = $x86Toolchain }
     environment = $environment
   }
   Write-Json (Join-Path $script:inputsRoot 'toolchain.json') @{ schemaVersion = 1; visualStudio = $tools.visualStudio; devcmd = $tools.devcmd; cmake = $tools.cmake; ninja = $tools.ninja; compiler = $tools.compiler; nodeExecutable = $node.execPath; nodeVersion = $node.version; environment = $environment; inputsFile = $inputsFile; presetName = $PresetName }
+  if (-not (Test-Path -LiteralPath $binary)) { New-Item -ItemType Directory -Path $binary | Out-Null }
+  Write-Utf8 (Join-Path $binary 'obs-upstream-build-owner.txt') ($manifest.source.commit + "`n")
   Set-ObsUpstreamPreset $presetFile $PresetName $preset
-  Write-Host "Upstream 33.0.1 inputs verified: $inputsFile. No build/runtime validation performed."
-  return [pscustomobject]@{ presetName = $PresetName; binaryDirectory = $binary; supplier = 'upstream'; version = '33.0.1' }
+  Write-Host "Upstream 30.2.3 inputs verified: $inputsFile. No build/runtime validation performed."
+  return [pscustomobject]@{ presetName = $PresetName; binaryDirectory = $binary; supplier = 'upstream'; version = '30.2.3' }
 }

@@ -1,19 +1,25 @@
 # Upstream bundles third-party DLLs only for obs-studio; headless builds need the same
 # official dependency traversal after all core modules have been registered.
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/ninja-compat.cmake")
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+  return()
+endif()
 function(nair_bundle_headless_runtime)
-  # Upstream adds frontend-tools with core modules even when its frontend is off.
-  # Excluding its directory removes official install rules without source patches.
-  get_property(headless_modules GLOBAL PROPERTY OBS_MODULES_ENABLED)
-  if(TARGET frontend-tools)
-    set_property(TARGET frontend-tools PROPERTY EXCLUDE_FROM_ALL TRUE)
-    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}/plugins/frontend-tools" PROPERTY EXCLUDE_FROM_ALL TRUE)
-    list(REMOVE_ITEM headless_modules frontend-tools)
-    set_property(GLOBAL PROPERTY OBS_MODULES_ENABLED "${headless_modules}")
-    set_obs_core_modules()
+  # MSVC 14.44 added enum-mixing warning C5287 after OBS 30 was released.
+  # Retain /WX for every other warning without modifying upstream flv-mux.c.
+  if(TARGET obs-outputs)
+    target_compile_options(obs-outputs PRIVATE "$<$<COMPILE_LANGUAGE:C>:/wd5287>")
   endif()
-  # Each of these upstream POST_BUILD commands runs a separate MSBuild against
-  # the same build_x86 tree. Order them to prevent concurrent ZERO_CHECK writes.
+  if(TARGET ftl-sdk)
+    target_compile_options(ftl-sdk PRIVATE "$<$<COMPILE_LANGUAGE:C>:/wd5286>")
+  endif()
+  if(TARGET win-capture)
+    target_compile_options(win-capture PRIVATE "$<$<COMPILE_LANGUAGE:C>:/wd5286>" "$<$<COMPILE_LANGUAGE:C>:/wd5287>")
+  endif()
+  # OBS 30 frontend-tools belongs to UI and is absent with ENABLE_UI=OFF.
+  # Each upstream POST_BUILD command builds the same x86 Ninja tree.
+  # Serialize them to avoid concurrent build graph and output writes.
   set(previous_nested_target "")
   foreach(nested_target graphics-hook get-graphics-offsets inject-helper obs-virtualcam-module)
     if(TARGET ${nested_target})
@@ -46,6 +52,12 @@ function(nair_bundle_headless_runtime)
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/nair-runtime-dependencies-$<CONFIG>.txt"
     CONTENT "executables=${obs_executables}\ndependencies=$<TARGET_PROPERTY:nair-obs-runtime-bundle,MANUALLY_ADDED_DEPENDENCIES>\n")
   _bundle_dependencies(nair-obs-runtime-bundle)
+  # OBS does not install the official dependency package's media inspection tools.
+  # Keep recording validation on the same pinned FFmpeg inputs as the runtime.
+  foreach(tool ffmpeg ffprobe)
+    find_program(nair_${tool} NAMES ${tool}.exe PATHS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES bin NO_DEFAULT_PATH REQUIRED)
+    install(PROGRAMS "${nair_${tool}}" DESTINATION bin/64bit COMPONENT Runtime)
+  endforeach()
 endfunction()
 if(PROJECT_NAME STREQUAL "obs-studio")
   cmake_language(DEFER CALL nair_bundle_headless_runtime)

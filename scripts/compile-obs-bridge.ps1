@@ -15,6 +15,10 @@ function Build-ObsBridge([string]$Root, [string]$Cmake, [string]$Preset) {
   $native = Join-Path $Root 'native\obs-bridge'
   Invoke-BridgeCompileCommand $Cmake @('--preset', $Preset) $native 'Native configure'
   Invoke-BridgeCompileCommand $Cmake @('--build', '--preset', $Preset) $native 'Native build'
+  $document = Get-PresetDocument (Join-Path $native 'CMakeUserPresets.json') $Preset
+  $binary = ($document.configurePresets | Where-Object name -eq $Preset).binaryDir
+  $binary = $binary.Replace('${sourceDir}', $native)
+  Invoke-BridgeCompileCommand 'node.exe' @((Join-Path $Root 'bin\obs-bridge-package-cli.js'), 'development-stage', $binary) $Root 'Native stage'
   Invoke-BridgeCompileCommand 'pnpm.cmd' @('run', 'compile') $Root 'Application compile'
 }
 function Get-BridgeCompileToolchain([string]$Root, [string]$Preset) {

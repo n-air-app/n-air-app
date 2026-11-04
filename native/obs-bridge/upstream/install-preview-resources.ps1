@@ -10,7 +10,7 @@ $inputs = [IO.Path]::GetFullPath($InputsDirectory)
 $runtime = [IO.Path]::GetFullPath($RuntimeDirectory)
 . (Join-Path $root 'scripts\setup-obs-bridge.ps1')
 . (Join-Path $root 'scripts\setup-obs-upstream.ps1')
-if ([IO.Path]::GetFileName($inputs) -ne 'obs-upstream-inputs' -or [IO.Path]::GetFileName($runtime) -ne 'upstream-runtime' -or [IO.Path]::GetFileName((Split-Path $runtime -Parent)) -ne 'build-upstream') { throw 'Preview deployment requires dedicated upstream input/runtime namespaces' }
+if ([IO.Path]::GetFileName($inputs) -ne 'obs-upstream-30.2.3-inputs' -or [IO.Path]::GetFileName($runtime) -ne 'upstream-runtime' -or [IO.Path]::GetFileName((Split-Path $runtime -Parent)) -ne 'build-upstream-30.2.3-ninja') { throw 'Preview deployment requires dedicated upstream input/runtime namespaces' }
 Assert-Tree $inputs
 Assert-Tree $runtime
 $manifestPath = Join-Path $root 'scripts\obs-upstream-preview-inputs.json'

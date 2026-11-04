@@ -638,6 +638,14 @@ struct Outputs::Impl {
     if (!result) {
       const auto* id = obs_output_get_id(entry->output);
       if (type == "recording" && id && std::string(id) == "ffmpeg_output") return entry->filePath;
+#ifdef NAIR_OBS_UPSTREAM
+      // OBS 30's muxer has no last-file procedure; the configured path is exact
+      // only when automatic/manual file splitting is disabled.
+      if (type == "recording" && id && std::string(id) == "ffmpeg_muxer") {
+        Data settings(obs_output_get_settings(entry->output), obs_data_release);
+        if (!obs_data_get_bool(settings.get(), "split_file")) return entry->filePath;
+      }
+#endif
       throw Failure("unsupported_output", "Output has no last file procedure");
     }
     return copy;

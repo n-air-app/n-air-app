@@ -1,10 +1,10 @@
 param([string]$BinaryDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'build-upstream' }
-$externalProject = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'obs_upstream_runtime.vcxproj') -Raw
-$runtimeCommand = '--component Runtime'
-$sharedCommand = '--component Unspecified'
+if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'build-upstream-30.2.3-ninja' }
+$externalProject = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'obs_upstream_runtime-prefix\src\obs_upstream_runtime-stamp\obs_upstream_runtime-install-RelWithDebInfo-impl.cmake') -Raw
+$runtimeCommand = '--component;Runtime'
+$sharedCommand = '--component;Unspecified'
 $runtimeIndex = $externalProject.IndexOf($runtimeCommand)
 $sharedIndex = $externalProject.IndexOf($sharedCommand)
 $verifyIndex = $externalProject.IndexOf('verify-upstream-runtime.ps1')
@@ -14,7 +14,7 @@ if ($runtimeIndex -lt 0 -or $sharedIndex -le $runtimeIndex -or $verifyIndex -le 
 $artifacts = @{
   'libobs' = 'obs.dll'
   'deps\w32-pthreads' = 'w32-pthreads.dll'
-  'frontend\api' = 'obs-frontend-api.dll'
+  'UI\obs-frontend-api' = 'obs-frontend-api.dll'
   'libobs-opengl' = 'libobs-opengl.dll'
 }
 $verifier = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'verify-upstream-runtime.ps1') -Raw

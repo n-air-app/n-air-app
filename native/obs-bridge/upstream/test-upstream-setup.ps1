@@ -42,10 +42,13 @@ try {
   if ((Get-FileHash -LiteralPath $file).Hash -ne $before) { throw 'Foreign preset changed' }
   Write-Host 'PASS foreign preset rejected unchanged'
   $old = Join-Path $scratch 'old-inputs'
-  Assert-Rejected { Invoke-ObsUpstreamSetup -InputsDirectory $old } 'Use separate obs-upstream-inputs'
+  Assert-Rejected { Invoke-ObsUpstreamSetup -InputsDirectory $old } 'Use separate obs-upstream-30.2.3-inputs'
   if (Test-Path -LiteralPath $old) { throw 'Non-upstream namespace was created' }
   Write-Host 'PASS non-upstream namespace rejected before writes'
-  $unowned = Join-Path $scratch 'obs-upstream-inputs'
+  Assert-Rejected { Invoke-ObsUpstreamSetup -InputsDirectory (Join-Path $root '.local\obs-upstream-inputs') } 'Use separate obs-upstream-30.2.3-inputs'
+  Assert-Rejected { Invoke-ObsUpstreamSetup -BinaryDirectory (Join-Path $root 'native\obs-bridge\build-upstream') } 'Use separate obs-upstream-30.2.3-inputs'
+  Write-Host 'PASS OBS 33 input/build namespaces rejected before writes'
+  $unowned = Join-Path $scratch 'obs-upstream-30.2.3-inputs'
   New-Item -ItemType Directory -Path $unowned | Out-Null
   $foreign = Join-Path $unowned 'foreign.txt'
   Write-Utf8 $foreign 'preserve'
@@ -63,14 +66,14 @@ try {
   }
   Write-Host 'PASS repeated pinned toolchain discovery succeeds in the current shell'
   $spec.toolchain.msvcVersion = '99.99.99999'
-  Assert-Rejected { Get-ObsUpstreamTools $spec.toolchain } 'No VS 2022/14.44 fallback is permitted'
+  Assert-Rejected { Get-ObsUpstreamTools $spec.toolchain } 'No unpinned toolset fallback is permitted'
   Write-Host 'PASS unavailable pinned toolset rejected without fallback'
   # Exercise the real supplier-neutral consumer without invoking any build commands.
   $compileRoot = Join-Path $scratch 'compile-contract'
   $compileNative = Join-Path $compileRoot 'native\obs-bridge'
   New-Item -ItemType Directory -Path $compileNative -Force | Out-Null
   $compileFile = Join-Path $compileNative 'CMakeUserPresets.json'
-  $inputs = Join-Path $compileRoot 'obs-upstream-inputs'
+  $inputs = Join-Path $compileRoot 'obs-upstream-30.2.3-inputs'
   New-Item -ItemType Directory -Path $inputs | Out-Null
   $existingDocument = Get-Content -LiteralPath (Join-Path $root 'native\obs-bridge\CMakeUserPresets.json') -Raw | ConvertFrom-Json
   $existingPreset = @($existingDocument.configurePresets | Where-Object name -eq 'obs-bridge-upstream')

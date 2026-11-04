@@ -63,7 +63,9 @@ const normalized = (value, mainFps = value) => ({
   outputFormat: 2, colorspace: 2, range: 1,
 });
 
-test('Video facade controls independent libobs canvases, global legacy config and lifecycle', () => {
+const upstream = process.env.OBS_BRIDGE_SUPPLIER === 'upstream';
+
+test('Video facade controls independent libobs canvases, global legacy config and lifecycle', { skip: upstream }, () => {
   const directory = path.join(__dirname, `.video-facade-${randomUUID()}`);
   mkdirSync(directory);
   writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
@@ -183,7 +185,7 @@ test('Video facade controls independent libobs canvases, global legacy config an
   }
 });
 
-test('Video legacy config survives a fresh backend and AdvVideo controls canvas output', () => {
+test('Video legacy config survives a fresh backend and AdvVideo controls canvas output', { skip: upstream }, () => {
   const directory = path.join(__dirname, `.video-facade-${randomUUID()}`);
   mkdirSync(directory);
   const { BridgeSession, NativeBridgeTransport, createVideoFacade } = loadFacadeModules();
@@ -280,6 +282,40 @@ test('Video legacy config survives a fresh backend and AdvVideo controls canvas 
     assert.deepEqual(callbackErrors, []);
   } finally {
     for (const session of sessions) session.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Upstream video facade supports main canvas lifecycle and rejects independent canvases', { skip: !upstream }, () => {
+  const directory = path.join(__dirname, `.video-facade-${randomUUID()}`);
+  mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
+  const { BridgeSession, NativeBridgeTransport, createVideoFacade, resolveVideoContext } = loadFacadeModules();
+  let session;
+  try {
+    session = new BridgeSession('upstream-video-facade',
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000));
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    const { VideoFactory } = createVideoFacade(session);
+    const main = VideoFactory.create();
+    const id = resolveVideoContext(session, main);
+    assertVideoInfo(main.video);
+    assert.throws(() => VideoFactory.create(), { code: 'unsupported_feature' });
+    main.video = settings;
+    const info = session.request('video.get', [id, 'video']);
+    assertVideoInfo(info);
+    for (const key of ['fpsNum', 'fpsDen', 'baseWidth', 'baseHeight', 'outputWidth', 'outputHeight', 'fpsType']) {
+      assert.equal(info[key], settings[key], key);
+    }
+    main.legacySettings = settings;
+    assert.deepEqual(main.legacySettings, { ...settings, range: 1 });
+    main.destroy();
+    assert.throws(() => session.request('video.get', [id, 'video']), { code: 'invalid_reference' });
+    const replacement = VideoFactory.create();
+    replacement.video = settings;
+    replacement.destroy();
+  } finally {
+    if (session) { session.request('backend.destroy', []); session.close(); }
     rmSync(directory, { recursive: true, force: true });
   }
 });

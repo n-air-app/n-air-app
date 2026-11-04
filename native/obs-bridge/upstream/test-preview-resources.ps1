@@ -2,8 +2,8 @@ param([string]$InputsDirectory, [string]$BinaryDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
-$actualInputs = if ($InputsDirectory) { $InputsDirectory } else { Join-Path $root '.local\obs-upstream-inputs' }
-$actualBinary = if ($BinaryDirectory) { $BinaryDirectory } else { Join-Path $root 'native\obs-bridge\build-upstream' }
+$actualInputs = if ($InputsDirectory) { $InputsDirectory } else { Join-Path $root '.local\obs-upstream-30.2.3-inputs' }
+$actualBinary = if ($BinaryDirectory) { $BinaryDirectory } else { Join-Path $root 'native\obs-bridge\build-upstream-30.2.3-ninja' }
 . (Join-Path $root 'scripts\setup-obs-bridge.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $root 'scripts\obs-upstream-preview-inputs.json') -Raw | ConvertFrom-Json
 $installer = Join-Path $PSScriptRoot 'install-preview-resources.ps1'
@@ -21,9 +21,9 @@ if ($integration -notmatch '(?s)INSTALL_COMMAND.*install-preview-resources\.ps1.
 Write-Host 'PASS setup input and persistent CMake install deployment contracts'
 $fixture = Join-Path $root ('.local\preview-test-' + [Guid]::NewGuid().ToString('N'))
 try {
-  $fixtureInputs = Join-Path $fixture 'obs-upstream-inputs'
+  $fixtureInputs = Join-Path $fixture 'obs-upstream-30.2.3-inputs'
   $preview = Join-Path $fixtureInputs 'preview-resources'
-  $fixtureRuntime = Join-Path $fixture 'build-upstream\upstream-runtime'
+  $fixtureRuntime = Join-Path $fixture 'build-upstream-30.2.3-ninja\upstream-runtime'
   New-Item -ItemType Directory -Path $fixtureInputs, $fixtureRuntime -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $actualInputs 'preview-resources') -Destination $preview -Recurse
   Write-Json (Join-Path $fixtureInputs 'preview-resources.receipt.json') (Get-Inventory $preview)

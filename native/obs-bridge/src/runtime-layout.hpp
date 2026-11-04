@@ -16,9 +16,9 @@ inline constexpr bool UpstreamRuntime = false;
 #endif
 inline RuntimeLayout LocateRuntime(const std::filesystem::path& binaries, bool upstream = UpstreamRuntime) {
   if (upstream) {
-    // OBS 33 installs binaries in bin/64bit and each core module in core/<name>.
+    // OBS 30 installs binaries separately from the standard plugin/data trees.
     const auto root = binaries.parent_path().parent_path();
-    return {root, root / "data" / "libobs", root / "core", root / "core"};
+    return {root, root / "data" / "libobs", root / "obs-plugins" / "64bit", root / "data" / "obs-plugins"};
   }
   return {binaries, binaries / "data" / "libobs", binaries / "obs-plugins" / "64bit",
     binaries / "data" / "obs-plugins"};
@@ -28,10 +28,10 @@ inline bool HeadlessModule(const std::filesystem::path& binary, bool upstream = 
   return !upstream || binary.stem() != "frontend-tools";
 }
 inline std::filesystem::path ModuleBinary(const std::filesystem::path& entry, bool upstream = UpstreamRuntime) {
-  return upstream ? entry / (entry.filename().wstring() + L".dll") : entry;
+  return entry;
 }
 inline std::filesystem::path ModuleData(const RuntimeLayout& layout,
                                       const std::filesystem::path& binary, bool upstream = UpstreamRuntime) {
-  return upstream ? binary.parent_path() / "data" : layout.moduleData / binary.stem();
+  return layout.moduleData / binary.stem();
 }
 }

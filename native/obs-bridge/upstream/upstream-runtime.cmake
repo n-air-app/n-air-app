@@ -3,23 +3,17 @@ include_guard(GLOBAL)
 if(NOT OBS_BUILD_UPSTREAM)
   return()
 endif()
-if(NOT WIN32 OR NOT CMAKE_GENERATOR STREQUAL "Visual Studio 18 2026")
-  message(FATAL_ERROR "Upstream OBS 33.0.1 requires the setup-generated VS 2026 x64 preset")
-endif()
-# VS may leave CMAKE_VS_PLATFORM_TOOLSET_VERSION unset when it selects the default
-# installed toolset. The compiler file version (19.50.*) is not its directory version.
-if(NOT CMAKE_VS_PLATFORM_NAME STREQUAL "x64" OR
-   NOT CMAKE_GENERATOR_TOOLSET STREQUAL "v145,host=x64,version=14.50.35717")
-  message(FATAL_ERROR "Use pinned MSVC 14.50.35717/x64; no older toolset fallback")
+if(NOT WIN32 OR NOT CMAKE_GENERATOR STREQUAL "Ninja" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "Upstream OBS 30.2.3 requires the setup-generated Ninja x64 preset")
 endif()
 foreach(language C CXX)
   file(TO_CMAKE_PATH "${CMAKE_${language}_COMPILER}" upstream_compiler)
   string(TOLOWER "${upstream_compiler}" upstream_compiler)
-  if(NOT upstream_compiler MATCHES "/vc/tools/msvc/14[.]50[.]35717/bin/hostx64/x64/cl[.]exe$")
-    message(FATAL_ERROR "Upstream requires the pinned MSVC 14.50.35717 x64 ${language} compiler, got: ${CMAKE_${language}_COMPILER}")
+  if(NOT upstream_compiler MATCHES "/vc/tools/msvc/14[.]44[.]35207/bin/hostx64/x64/cl[.]exe$")
+    message(FATAL_ERROR "Upstream requires the pinned MSVC 14.44.35207 x64 ${language} compiler, got: ${CMAKE_${language}_COMPILER}")
   endif()
 endforeach()
-if(NOT CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION STREQUAL "10.0.26100.0")
+if(NOT CMAKE_SYSTEM_VERSION STREQUAL "10.0.26100.0" OR NOT "$ENV{WindowsSDKVersion}" MATCHES "^10[.]0[.]26100[.]0")
   message(FATAL_ERROR "Upstream OBS requires pinned Windows SDK 10.0.26100.0")
 endif()
 if(OBS_ENABLE_MUX_SDK OR OBS_MUX_BUILD_CORE_FROM_SOURCE)
@@ -45,6 +39,7 @@ set(OBS_UPSTREAM_INSTALL_DIR "${CMAKE_BINARY_DIR}/upstream-runtime")
 set(OBS_RUNTIME_DIR "${OBS_UPSTREAM_INSTALL_DIR}/bin/64bit")
 set(OBS_UPSTREAM_INCLUDE_DIRS "${OBS_UPSTREAM_SOURCE_DIR}/libobs" "${upstream_binary}/config" "${OBS_UPSTREAM_SOURCE_DIR}/deps/w32-pthreads")
 include(ExternalProject)
+file(TO_CMAKE_PATH "${OBS_UPSTREAM_X86_TOOLCHAIN}" upstream_x86_toolchain)
 ExternalProject_Add(obs_upstream_runtime
   SOURCE_DIR "${upstream_source}"
   BINARY_DIR "${upstream_binary}"
@@ -52,24 +47,32 @@ ExternalProject_Add(obs_upstream_runtime
   UPDATE_COMMAND "${UPSTREAM_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
     -File "${upstream_prepare}" -InputsDirectory "${upstream_inputs}" -BinaryDirectory "${CMAKE_BINARY_DIR}"
   PATCH_COMMAND ""
+  LOG_CONFIGURE ON
+  LOG_BUILD ON
+  LOG_INSTALL ON
+  LOG_OUTPUT_ON_FAILURE ON
   LIST_SEPARATOR |
-  CMAKE_GENERATOR "Visual Studio 18 2026"
-  CMAKE_GENERATOR_PLATFORM "x64,version=10.0.26100.0"
-  CMAKE_GENERATOR_TOOLSET "v145,host=x64,version=14.50.35717"
+  CMAKE_GENERATOR "Ninja"
   CMAKE_ARGS
-    "-DCMAKE_GENERATOR_INSTANCE:PATH=${OBS_UPSTREAM_VS_DIR}"
-    "-DCMAKE_CONFIGURATION_TYPES:STRING=RelWithDebInfo"
+    "-DCMAKE_BUILD_TYPE:STRING=RelWithDebInfo"
+    "-DCMAKE_C_COMPILER:FILEPATH=${CMAKE_C_COMPILER}"
+    "-DCMAKE_CXX_COMPILER:FILEPATH=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_MAKE_PROGRAM:FILEPATH=${CMAKE_MAKE_PROGRAM}"
+    "-DNAIR_UPSTREAM_X86_TOOLCHAIN:FILEPATH=${upstream_x86_toolchain}"
+    "-DCMAKE_SYSTEM_VERSION:STRING=10.0.26100.0"
+    "-DCMAKE_POLICY_VERSION_MINIMUM:STRING=3.5"
+    "-DOBS_CMAKE_VERSION:STRING=3.0.0"
     "-DCMAKE_PROJECT_obs-studio_INCLUDE:FILEPATH=${CMAKE_CURRENT_LIST_DIR}/headless-runtime.cmake"
     "-DENABLE_BROWSER_PANELS:BOOL=OFF"
     "-DCMAKE_INSTALL_PREFIX:PATH=${OBS_UPSTREAM_INSTALL_DIR}"
     "-DCMAKE_PREFIX_PATH:PATH=${OBS_UPSTREAM_DEPS_DIR}|${OBS_UPSTREAM_QT_DIR}"
     "-DCEF_ROOT_DIR:PATH=${OBS_UPSTREAM_CEF_DIR}"
-    "-DOBS_DEPENDENCY_prebuilt_x64_HASH:STRING=7508972a867a0ef68c26cd8bdba61fd999edd0a92fa9eb9585774de9bf51bfbe"
-    "-DOBS_DEPENDENCY_qt6_x64_HASH:STRING=78cd7a138464bb6edcdd3b85fcd63a5a7c69e369629963f3bc395bab74fb3f47"
-    "-DOBS_DEPENDENCY_cef_x64_HASH:STRING=54cd191a3f56bb1f05be22b95e1fa8041061b38bd5fe94e0776fb34dd599f341"
-    "-DOBS_VERSION_OVERRIDE:STRING=33.0.1"
+    "-DOBS_DEPENDENCY_prebuilt_x64_HASH:STRING=773c87a0d173125ef2768aaca6f6de64a7d6053213cc9f7d3970a301152042d8"
+    "-DOBS_DEPENDENCY_qt6_x64_HASH:STRING=8f459af5115ce081ae24b108712327e113893f250e14a902b1bd188b43873ed1"
+    "-DOBS_DEPENDENCY_cef_x64_HASH:STRING=7480e9ed5688e09919db67237d130eef9a4c24df32ba2a7b8a5587de45ff8e69"
+    "-DOBS_VERSION_OVERRIDE:STRING=30.2.3"
     "-DOBS_BUILD_NUMBER:STRING=1"
-    "-DENABLE_FRONTEND:BOOL=OFF"
+    "-DENABLE_UI:BOOL=OFF"
     "-DENABLE_CORE_MODULES:BOOL=ON"
     "-DENABLE_BROWSER:BOOL=ON"
     "-DENABLE_SCRIPTING:BOOL=OFF"
@@ -92,9 +95,9 @@ ExternalProject_Add(obs_upstream_runtime
     COMMAND "${UPSTREAM_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
       -File "${CMAKE_CURRENT_LIST_DIR}/verify-upstream-runtime.ps1"
       -RuntimeDirectory "${OBS_UPSTREAM_INSTALL_DIR}" -SourceDirectory "${OBS_UPSTREAM_SOURCE_DIR}"
-  BUILD_BYPRODUCTS "${upstream_binary}/libobs/RelWithDebInfo/obs.lib" "${OBS_RUNTIME_DIR}/obs.dll")
+  BUILD_BYPRODUCTS "${upstream_binary}/libobs/obs.lib" "${OBS_RUNTIME_DIR}/obs.dll")
 add_library(obs_upstream_libobs SHARED IMPORTED GLOBAL)
 set_target_properties(obs_upstream_libobs PROPERTIES
-  IMPORTED_IMPLIB "${upstream_binary}/libobs/RelWithDebInfo/obs.lib"
+  IMPORTED_IMPLIB "${upstream_binary}/libobs/obs.lib"
   IMPORTED_LOCATION "${OBS_RUNTIME_DIR}/obs.dll")
 add_dependencies(obs_upstream_libobs obs_upstream_runtime)

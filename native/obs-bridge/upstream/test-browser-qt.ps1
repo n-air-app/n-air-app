@@ -1,9 +1,9 @@
 param([string]$BinaryDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'build-upstream\obs-build' }
+if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'build-upstream-30.2.3-ninja\obs-build' }
 $cache = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'CMakeCache.txt') -Raw
-foreach ($setting in @('ENABLE_FRONTEND:BOOL=OFF', 'ENABLE_BROWSER:BOOL=ON', 'ENABLE_BROWSER_PANELS:BOOL=OFF')) {
+foreach ($setting in @('ENABLE_UI:BOOL=OFF', 'ENABLE_BROWSER:BOOL=ON', 'ENABLE_BROWSER_PANELS:BOOL=OFF')) {
   if (-not $cache.Contains($setting)) { throw "Expected headless browser setting: $setting" }
 }
 $evidence = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'nair-browser-qt-RelWithDebInfo.txt') -Raw
@@ -22,16 +22,15 @@ $includes = (($evidence -split '\r?\n' | Where-Object { $_.StartsWith('includes=
 if (-not (Test-ApplicationHeader $includes)) {
   throw 'Browser target cannot locate QApplication through its generated include directories'
 }
-[xml]$project = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'plugins\obs-browser\obs-browser.vcxproj') -Raw
-$group = @($project.Project.ItemDefinitionGroup | Where-Object { $_.Condition -match 'RelWithDebInfo\|x64' })
-if ($group.Count -ne 1) { throw 'Expected one RelWithDebInfo x64 browser compile configuration' }
-$compilerIncludes = @($group[0].ClCompile.AdditionalIncludeDirectories -split ';')
-$compilerIncludes += @([regex]::Matches($group[0].ClCompile.AdditionalOptions, '/external:I\s+"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-if (-not (Test-ApplicationHeader $compilerIncludes)) {
-  throw 'MSVC browser project cannot locate QApplication'
-}
+$graph = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'build.ninja') -Raw
+$compile = [regex]::Match($graph, '(?ms)^build .*obs-browser[.]dir.*browser-app[.]cpp[.]obj:.*?(?=\r?\n\r?\n)').Value
+$compilerIncludes = @([regex]::Matches($compile, '(?:-external:I|-I)(?:"([^"]+)"|([^\s]+))') | ForEach-Object {
+  if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
+})
+if (-not (Test-ApplicationHeader $compilerIncludes)) { throw 'Ninja browser compiler cannot locate QApplication' }
+$link = [regex]::Match($graph, '(?ms)^build plugins\\obs-browser\\obs-browser[.]dll:.*?(?=\r?\n\r?\n)').Value
 foreach ($library in @('Qt6Widgets.lib', 'Qt6Gui.lib', 'Qt6Core.lib')) {
-  if (-not $group[0].Link.AdditionalDependencies.Contains($library)) { throw "MSVC browser project missing $library" }
+  if (-not $link.Contains($library)) { throw "Ninja browser link rule missing $library" }
 }
 $install = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'cmake_install.cmake') -Raw
 foreach ($library in @('Qt6Widgets.dll', 'Qt6Gui.dll', 'Qt6Core.dll', 'qwindows.dll')) {
@@ -44,13 +43,12 @@ if ('obs-browser-helper' -notin $executables) { throw 'Runtime executable regist
 foreach ($executable in $executables) {
   if ($executable -notin $dependencies) { throw "Runtime bundle missing executable dependency: $executable" }
 }
-[xml]$bundleProject = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'nair-obs-runtime-bundle.vcxproj') -Raw
-$projectReferences = @($bundleProject.SelectNodes("//*[local-name()='ProjectReference']"))
-if (-not @($projectReferences | Where-Object { $_.GetAttribute('Include') -match 'obs-browser-helper[.]vcxproj$' }).Count) {
-  throw 'Generated runtime bundle project does not build the browser helper'
+$bundle = [regex]::Match($graph, '(?m)^build nair-obs-runtime-bundle[.]exe:.*$').Value
+if (-not $bundle.Contains('obs-browser-page.exe')) {
+  throw 'Generated Ninja runtime bundle does not build the browser helper'
 }
 $browserInstall = Get-Content -LiteralPath (Join-Path $BinaryDirectory 'plugins\obs-browser\cmake_install.cmake') -Raw
 if (-not $browserInstall.Contains('obs-browser-page.exe')) { throw 'Browser install rule missing page executable' }
 $verifier = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'verify-upstream-runtime.ps1') -Raw
-if (-not $verifier.Contains('core\obs-browser\obs-browser-page.exe')) { throw 'Runtime verifier disagrees with upstream browser executable name' }
+if (-not $verifier.Contains('obs-plugins\64bit\obs-browser-page.exe')) { throw 'Runtime verifier disagrees with upstream browser executable name' }
 Write-Host 'PASS headless browser Qt headers/links/install rules and all runtime executable build dependencies (configure regression, not a build test)'

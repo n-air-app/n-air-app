@@ -19,29 +19,9 @@ if (-not $BuildDirectory) {
   Write-Host "OBS configuration: $($selection.supplier) $($selection.version) ($($selection.presetName))"
 }
 $BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
-$runtimeFile = Join-Path $BuildDirectory 'bridge-runtime-path.txt'
-if (-not (Test-Path -LiteralPath $runtimeFile -PathType Leaf)) {
-  throw "Configured runtime is missing: $runtimeFile. Run pnpm run native:setup, then pnpm run native:compile first."
-}
-$runtime = [IO.File]::ReadAllText($runtimeFile).Trim()
-if (-not [IO.Path]::IsPathRooted($runtime)) { throw 'Configured bridge runtime must be absolute' }
 $variables = @{
-  NAIR_OBS_BACKEND = 'bridge'
-  NAIR_OBS_BRIDGE_ADDON = Join-Path $BuildDirectory 'obs_bridge.node'
-  NAIR_OBS_BRIDGE_BACKEND = Join-Path $BuildDirectory 'obs_backend.exe'
-  NAIR_OBS_BRIDGE_RUNTIME = $runtime
-  NAIR_WINDOWS_ADDON = if ($WindowsNative) { Join-Path $BuildDirectory 'nair_windows.node' } else { $null }
   NAIR_CACHE_DIR = if ($ProfilePath) { $ProfilePath } else { $null }
 }
-foreach ($name in @('NAIR_OBS_BRIDGE_ADDON', 'NAIR_OBS_BRIDGE_BACKEND', 'NAIR_OBS_BRIDGE_RUNTIME')) {
-  if (-not (Test-Path -LiteralPath $variables[$name])) {
-    throw "Required bridge resource is missing: $($variables[$name])"
-  }
-}
-if ($WindowsNative -and -not (Test-Path -LiteralPath $variables.NAIR_WINDOWS_ADDON -PathType Leaf)) {
-  throw "Windows addon is missing: $($variables.NAIR_WINDOWS_ADDON). Rebuild the native targets first."
-}
-
 $previous = @{}
 foreach ($name in $variables.Keys) {
   $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -67,10 +47,9 @@ try {
     Write-Host 'Profile: normal N Air saved data (settings changes will be saved there)'
   }
   if ($CheckOnly) {
-    Write-Host 'Startup prerequisites checked. Application was not launched.'
-    return
+    Write-Host 'Startup prerequisites will be verified without launching.'
   }
-  if ($ProfilePath -and -not (Test-Path -LiteralPath $ProfilePath)) {
+  if (-not $CheckOnly -and $ProfilePath -and -not (Test-Path -LiteralPath $ProfilePath)) {
     New-Item -ItemType Directory -Path $ProfilePath -Force | Out-Null
   }
   foreach ($name in $variables.Keys) {
@@ -78,7 +57,10 @@ try {
   }
   Push-Location $root
   try {
-    & pnpm start
+    $operation = if ($CheckOnly) { 'development-check' } else { 'development-start' }
+    $arguments = @((Join-Path $root 'bin\obs-bridge-package-cli.js'), $operation, $BuildDirectory)
+    if ($WindowsNative) { $arguments += '--windows-native' }
+    & node @arguments
     if ($LASTEXITCODE -ne 0) {
       throw "N Air exited with code $LASTEXITCODE"
     }

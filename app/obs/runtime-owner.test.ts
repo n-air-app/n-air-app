@@ -1,16 +1,15 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
 import { NativeTransportAddon } from './native-transport';
-import { BridgeRuntimePaths, createRuntimeOwner, validateBridgeRuntime } from './runtime-owner';
+import { BridgeRuntimePaths, createRuntimeOwner, validateBridgePackage, validateBridgeRuntime } from './runtime-owner';
 
 let directory: string;
 let paths: BridgeRuntimePaths;
 
 beforeEach(() => {
-  directory = mkdtempSync(path.join(tmpdir(), 'nair-runtime-'));
+  directory = mkdtempSync(path.join(process.cwd(), '.nair-runtime-test-'));
   paths = { addon: path.join(directory, 'bridge.node'), backend: path.join(directory, 'backend.exe'),
     runtime: path.join(directory, 'runtime') };
   for (const folder of ['data\\libobs', 'obs-plugins\\64bit', 'resources']) {
@@ -45,17 +44,17 @@ function upstreamPaths(): BridgeRuntimePaths {
   for (const plugin of ['image-source', 'obs-browser', 'obs-ffmpeg', 'obs-filters',
     'obs-outputs', 'obs-x264', 'obs-text', 'obs-transitions', 'win-capture',
     'win-dshow', 'win-wasapi', 'rtmp-services']) {
-    const folder = path.join(directory, 'upstream', 'core', plugin);
+    const folder = path.join(directory, 'upstream', 'obs-plugins', '64bit');
     mkdirSync(folder, { recursive: true });
     writeFileSync(path.join(folder, `${plugin}.dll`), 'fixture');
   }
   for (const name of ['obs-browser-page.exe', 'libcef.dll']) {
-    writeFileSync(path.join(directory, 'upstream', 'core', 'obs-browser', name), 'fixture');
+    writeFileSync(path.join(directory, 'upstream', 'obs-plugins', '64bit', name), 'fixture');
   }
   for (const name of ['obs.dll', 'obs-ffmpeg-mux.exe']) writeFileSync(path.join(runtime, name), 'fixture');
   const hash = createHash('sha256').update('fixture').digest('hex');
   writeFileSync(path.join(runtime, 'upstream-runtime-provenance.json'), '\uFEFF' + JSON.stringify({
-    version: '33.0.1', commit: '65c320b46e1af5c7a555161aea6182cdf7a8c524',
+    version: '30.2.3', commit: '144599fbff18e348652ccadfc3ca08794a03d970',
     obsSha256: hash, muxHelperSha256: hash,
   }));
   return { ...paths, runtime };
@@ -75,7 +74,7 @@ test('rejects upstream missing modules and malformed provenance before loading a
   writeFileSync(manifest, '{}');
   const load = jest.fn();
   expect(() => createRuntimeOwner(upstream, load, jest.fn())).toThrow('provenance');
-  rmSync(path.join(directory, 'upstream', 'core', 'obs-browser', 'obs-browser-page.exe'));
+  rmSync(path.join(directory, 'upstream', 'obs-plugins', '64bit', 'obs-browser-page.exe'));
   expect(() => createRuntimeOwner(upstream, load, jest.fn())).toThrow('missing');
   expect(load).not.toHaveBeenCalled();
 });
@@ -116,4 +115,30 @@ test('revalidates runtime before every fresh backend spawn', () => {
   writeFileSync(path.join(paths.runtime, 'obs-ffmpeg-mux.exe'), 'changed');
   expect(() => owner.IPC.host('main')).toThrow('provenance');
   expect(addon.create).not.toHaveBeenCalled();
+});
+
+test('revalidates every staged asset and rejects manifest or layout changes', () => {
+  const { readdirSync, readFileSync } = require('node:fs');
+  const packagePaths = { ...paths, addon: path.join(directory, 'obs_bridge.node'), backend: path.join(paths.runtime, 'obs_backend.exe') };
+  writeFileSync(packagePaths.addon, 'fixture');
+  writeFileSync(packagePaths.backend, 'fixture');
+  const files: { path: string; sha256: string }[] = [];
+  const walk = (folder: string): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const target = path.join(folder, entry.name);
+      if (entry.isDirectory()) walk(target);
+      else files.push({ path: path.relative(directory, target), sha256: createHash('sha256').update(readFileSync(target)).digest('hex') });
+    }
+  };
+  walk(directory);
+  const manifest = JSON.stringify({ version: 1, backend: 'bridge', files });
+  writeFileSync(path.join(directory, 'package-manifest.json'), manifest);
+  const manifestSha256 = createHash('sha256').update(manifest).digest('hex');
+  expect(() => validateBridgePackage(packagePaths, manifestSha256)).not.toThrow();
+  expect(() => validateBridgePackage(packagePaths)).toThrow('manifest');
+  expect(() => validateBridgePackage({ ...packagePaths, backend: paths.backend }, manifestSha256)).toThrow('manifest');
+  writeFileSync(path.join(paths.runtime, 'resources', 'roboto.png'), 'changed');
+  const load = jest.fn();
+  expect(() => createRuntimeOwner(packagePaths, load, jest.fn(), { NAIR_OBS_BRIDGE_PACKAGE_SHA256: manifestSha256 })).toThrow('manifest');
+  expect(load).not.toHaveBeenCalled();
 });

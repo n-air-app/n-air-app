@@ -5,7 +5,7 @@
 #include "backend-error.hpp"
 #include <vector>
 
-// NAIR_OBS_UPSTREAM=1 selects the unmodified OBS 33 API; undefined/0 uses
+// NAIR_OBS_UPSTREAM=1 selects the unmodified OBS 30.2.3 API; undefined/0 uses
 // Streamlabs 30.2.4sl41. This is a source contract, not a runtime ABI switch.
 // Experimental upstream support is limited to the main canvas and common visibility.
 // Separate canvases/masks, silent scene previews, cache/custom-font plugin extensions
@@ -19,10 +19,10 @@ inline void ValidateSourceSettings(const nlohmann::json& settings) {
 #if NAIR_OBS_UPSTREAM
   const auto font = settings.find("custom_font");
   if (font != settings.end() && !font->is_null() && *font != "")
-    throw bridge_backend::Error("unsupported_feature", "Stock OBS 33 plugins do not support custom_font files");
+    throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 plugins do not support custom_font files");
   const auto cache = settings.find("caching");
   if (cache != settings.end() && *cache != false && !cache->is_null())
-    throw bridge_backend::Error("unsupported_feature", "Stock OBS 33 ffmpeg_source does not support media caching");
+    throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 ffmpeg_source does not support media caching");
 #endif
 }
 #if NAIR_OBS_UPSTREAM
@@ -32,28 +32,22 @@ struct VideoInfo : obs_video_info {
 enum RenderingMode { OBS_MAIN_VIDEO_RENDERING, OBS_STREAMING_VIDEO_RENDERING, OBS_RECORDING_VIDEO_RENDERING };
 enum ReplayMode { OBS_STREAMING_REPLAY_BUFFER_RENDERING, OBS_RECORDING_REPLAY_BUFFER_RENDERING };
 inline VideoInfo* mainVideo = nullptr;
-inline obs_canvas_t* mainCanvas = nullptr;
 inline ReplayMode replayMode = OBS_RECORDING_REPLAY_BUFFER_RENDERING;
 inline void Unsupported(const char* message) { throw bridge_backend::Error("unsupported_feature", message); }
 inline VideoInfo* CreateVideo() {
-  if (mainVideo) Unsupported("OBS 33 adapter supports only the single horizontal main canvas");
-  mainCanvas = obs_get_main_canvas(); // API returns an owned strong reference.
-  if (!mainCanvas) return nullptr;
-  try { mainVideo = new VideoInfo{}; }
-  catch (...) { obs_canvas_release(mainCanvas); mainCanvas = nullptr; throw; }
-  obs_canvas_get_video_info(mainCanvas, mainVideo);
+  if (mainVideo) Unsupported("OBS 30 adapter supports only the single horizontal main canvas");
+  mainVideo = new VideoInfo{};
+  obs_get_video_info(mainVideo);
   return mainVideo;
 }
 inline int RemoveVideo(VideoInfo* canvas) {
-  if (mainCanvas && obs_canvas_video_active(mainCanvas)) return OBS_VIDEO_CURRENTLY_ACTIVE;
-  if (canvas != mainVideo) return OBS_VIDEO_INVALID_PARAM;
+  if (!canvas || canvas != mainVideo) return OBS_VIDEO_INVALID_PARAM;
+  if (obs_video_active()) return OBS_VIDEO_CURRENTLY_ACTIVE;
   delete mainVideo; mainVideo = nullptr;
-  obs_canvas_release(mainCanvas); mainCanvas = nullptr;
   return OBS_VIDEO_SUCCESS;
 }
 inline void ReleaseVideos() {
   delete mainVideo; mainVideo = nullptr;
-  obs_canvas_release(mainCanvas); mainCanvas = nullptr;
 }
 inline int ResetVideo(VideoInfo* info) {
   const int result = obs_reset_video(info);
@@ -61,7 +55,7 @@ inline int ResetVideo(VideoInfo* info) {
   return result;
 }
 inline int SetVideo(VideoInfo* canvas, VideoInfo* info) {
-  if (canvas != mainVideo) Unsupported("OBS 33 cannot route a separate scene-item canvas");
+  if (!canvas || canvas != mainVideo) Unsupported("OBS 30 cannot route a separate scene-item canvas");
   return ResetVideo(info);
 }
 inline bool GetVideoInfo(VideoInfo* info) {
@@ -73,14 +67,14 @@ inline VideoInfo* RenderingCanvas() { return mainVideo; }
 inline RenderingMode GetRenderingMode() { return OBS_MAIN_VIDEO_RENDERING; }
 inline void SetRenderingMode(RenderingMode) {} // Independent visibility masks are rejected below.
 inline void SetRenderingCanvas(VideoInfo* canvas) {
-  if (canvas && canvas != mainVideo) Unsupported("OBS 33 supports only the main preview canvas");
+  if (canvas && canvas != mainVideo) Unsupported("OBS 30 supports only the main preview canvas");
 }
 inline bool MultipleRendering() { return false; }
 inline ReplayMode GetReplayMode() { return replayMode; }
 inline void SetReplayMode(ReplayMode value) { replayMode = value; }
 inline video_t* VideoMix(VideoInfo* canvas, RenderingMode) {
-  if (canvas != mainVideo || !mainCanvas) return nullptr;
-  return obs_canvas_get_video(mainCanvas);
+  if (!canvas || canvas != mainVideo) return nullptr;
+  return obs_get_video();
 }
 inline video_t* MixVideo(video_t* video) { return video; }
 inline void EncoderVideo(obs_encoder_t* encoder, video_t* video) {
@@ -88,37 +82,27 @@ inline void EncoderVideo(obs_encoder_t* encoder, video_t* video) {
   if (obs_encoder_get_type(encoder) == OBS_ENCODER_VIDEO) obs_encoder_set_video(encoder, video);
 }
 inline VideoInfo* ItemCanvas(obs_sceneitem_t* item) {
-  auto* scene = obs_sceneitem_get_scene(item);
-  if (!scene) return nullptr;
-  auto* canvas = obs_source_get_canvas(obs_scene_get_source(scene));
-  const bool main = canvas && canvas == mainCanvas;
-  obs_canvas_release(canvas);
-  return main ? mainVideo : nullptr;
+  return obs_sceneitem_get_scene(item) ? mainVideo : nullptr;
 }
 inline void ValidateSceneCanvas(obs_scene_t* scene, VideoInfo* canvas) {
-  if (!canvas) return; // Releasing the bridge handle does not remove the upstream main canvas.
-  auto* actual = obs_source_get_canvas(obs_scene_get_source(scene));
-  const bool matches = canvas == mainVideo && actual == mainCanvas;
-  obs_canvas_release(actual);
-  if (!matches) Unsupported("OBS 33 cannot route scene items between canvases");
+  if (!canvas) return; // OBS 30 has one global video output, not canvas objects.
+  if (!scene || canvas != mainVideo) Unsupported("OBS 30 cannot route scene items between canvases");
 }
 inline void SetItemCanvas(obs_sceneitem_t* item, VideoInfo* canvas) {
   if (!canvas) return; // Releasing the bridge handle does not remove the upstream main canvas.
   if (canvas != mainVideo || ItemCanvas(item) != mainVideo)
-    Unsupported("OBS 33 cannot route scene items between canvases");
+    Unsupported("OBS 30 cannot route scene items between canvases");
 }
 inline bool StreamVisible(obs_sceneitem_t*) { return true; }
 inline bool RecordingVisible(obs_sceneitem_t*) { return true; }
 inline void ValidateVisibility(bool stream, bool record) {
-  if (!stream || !record) Unsupported("OBS 33 lacks independent stream/record scene-item visibility masks");
+  if (!stream || !record) Unsupported("OBS 30 lacks independent stream/record scene-item visibility masks");
 }
 inline void SetStreamVisible(obs_sceneitem_t*, bool value) { ValidateVisibility(value, true); }
 inline void SetRecordingVisible(obs_sceneitem_t*, bool value) { ValidateVisibility(true, value); }
 inline void RenderTexture(VideoInfo* canvas, RenderingMode) {
-  if (canvas && canvas != mainVideo) Unsupported("OBS 33 supports only the main preview canvas");
-  auto* target = mainCanvas ? obs_canvas_get_ref(mainCanvas) : obs_get_main_canvas();
-  obs_render_canvas_texture(target);
-  obs_canvas_release(target);
+  if (canvas && canvas != mainVideo) Unsupported("OBS 30 supports only the main preview canvas");
+  obs_render_main_texture();
 }
 inline char* Filename(const char* extension, bool space, const char* format, VideoInfo*) {
   return os_generate_formatted_filename(extension, space, format);
@@ -133,7 +117,7 @@ inline void OrderItems(obs_scene_t* scene, int64_t* ids, int count) {
 }
 inline void ValidateSourcePreview(obs_source_t* source) {
   if (obs_source_get_type(source) == OBS_SOURCE_TYPE_SCENE)
-    Unsupported("Stock OBS 33 lacks silent backstage scene preview; source scene previews require a separate view adapter");
+    Unsupported("Stock OBS 30 lacks silent backstage scene preview; source scene previews require a separate view adapter");
 }
 inline void ActivateBackstage(obs_source_t* source) { ValidateSourcePreview(source); }
 inline void DeactivateBackstage(obs_source_t*) {}

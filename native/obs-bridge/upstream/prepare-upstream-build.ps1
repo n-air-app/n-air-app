@@ -16,7 +16,7 @@ $BinaryDirectory = $upstreamBinaryArgument
 $manifest = Get-Content -LiteralPath (Join-Path $root 'scripts\obs-upstream-inputs.json') -Raw | ConvertFrom-Json
 $inputs = [IO.Path]::GetFullPath($InputsDirectory)
 $binary = [IO.Path]::GetFullPath($BinaryDirectory)
-if ([IO.Path]::GetFileName($inputs) -ne 'obs-upstream-inputs' -or [IO.Path]::GetFileName($binary) -ne 'build-upstream') { throw 'Upstream build must use dedicated upstream input/build namespaces' }
+if ([IO.Path]::GetFileName($inputs) -ne 'obs-upstream-30.2.3-inputs' -or [IO.Path]::GetFileName($binary) -ne 'build-upstream-30.2.3-ninja') { throw 'Upstream build must use dedicated upstream input/build namespaces' }
 Assert-NoReparsePoint $inputs
 Assert-NoReparsePoint $binary
 $identity = Get-Content -LiteralPath (Join-Path $inputs 'setup-owner.json') -Raw | ConvertFrom-Json

@@ -4,7 +4,7 @@ const path = require('node:path');
 
 jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
 const { execFileSync } = require('node:child_process');
-const { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment } = require('./obs-bridge-package');
+const { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment, withDevelopmentStage } = require('./obs-bridge-package');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const root = path.resolve(__dirname, '..');
 const inputs = require('../native/obs-bridge/patches/mux-sdk-inputs.json');
@@ -67,6 +67,12 @@ test('copies complete assets outside asar and resolves relocated main environmen
   expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime'));
   expect(environment.PATH).toBe('untouched');
   expect(() => copyBridgePackage(plan, resources)).toThrow(/already exists/);
+});
+
+test('omits Git metadata files and directories when collecting SDK assets', () => {
+  put(path.join(source, '.git', 'COPYING'), 'private Git metadata');
+  put(path.join(source, 'deps', 'test', '.git'), 'gitdir: excluded');
+  expect(prepare().assets.some(asset => asset.path.split(path.sep).includes('.git'))).toBe(false);
 });
 
 test('uses the CMake-selected runtime unless explicitly overridden', () => {
@@ -205,4 +211,75 @@ test('config keeps OSN default and disables publishing only for bridge', () => {
     jest.dontMock('./obs-bridge-package');
     jest.resetModules();
   }
+});
+
+test('development stage refreshes assets, removes obsolete files and leases during launch', () => {
+  const options = { build, runtime, source, resources };
+  withDevelopmentStage(options, result => {
+    expect(result.environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(result.directory, 'runtime', 'obs_backend.exe'));
+    expect(() => withDevelopmentStage(options, () => {})).toThrow();
+    put(path.join(result.directory, 'obsolete.dll'), 'obsolete');
+  });
+  put(path.join(build, 'nair_windows.node'), 'windows addon');
+  withDevelopmentStage(options, result => {
+    expect(fs.existsSync(path.join(result.directory, 'obsolete.dll'))).toBe(false);
+    expect(fs.readFileSync(path.join(result.directory, 'nair_windows.node'), 'utf8')).toBe('windows addon');
+  });
+  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+test('failed development preparation never calls launch or destroys existing stage', () => {
+  const options = { build, runtime, source, resources };
+  withDevelopmentStage(options, () => {});
+  const before = fs.readFileSync(path.join(resources, 'obs-bridge', 'obs_bridge.node'));
+  fs.unlinkSync(path.join(build, 'obs_bridge.node'));
+  const launch = jest.fn();
+  expect(() => withDevelopmentStage(options, launch)).toThrow();
+  expect(launch).not.toHaveBeenCalled();
+  expect(fs.readFileSync(path.join(resources, 'obs-bridge', 'obs_bridge.node'))).toEqual(before);
+});
+
+test('upstream packaged layout resolves backend beside obs.dll after relocation', () => {
+  const plan = prepare();
+  plan.assets = plan.assets.map(asset => ({ ...asset, path: asset.path.startsWith('runtime' + path.sep)
+    ? path.join('runtime', 'bin', '64bit', path.relative('runtime', asset.path)) : asset.path }));
+  const provenance = plan.assets.find(asset => asset.path.endsWith('mux-sdk-provenance.json'));
+  provenance.path = path.join('runtime', 'bin', '64bit', 'upstream-runtime-provenance.json');
+  plan.manifest.runtimeDirectory = 'runtime/bin/64bit';
+  plan.manifest.files = plan.assets.map(({ path, sha256 }) => ({ path, sha256 }));
+  plan.manifestBytes = Buffer.from(JSON.stringify(plan.manifest));
+  plan.manifestSha256 = hash(plan.manifestBytes);
+  const directory = copyBridgePackage(plan, resources);
+  const environment = {};
+  configurePackagedBridgeEnvironment(resources, metadata(plan), environment);
+  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime', 'bin', '64bit'));
+  expect(environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(environment.NAIR_OBS_BRIDGE_RUNTIME, 'obs_backend.exe'));
+});
+
+test('stage interruption leaves launch disabled and requires inspection before retry', () => {
+  const options = { build, runtime, source, resources };
+  const launch = jest.fn();
+  put(path.join(resources, '.obs-bridge-pending', 'partial'), 'partial');
+  expect(() => withDevelopmentStage(options, launch)).toThrow(/incomplete/);
+  expect(launch).not.toHaveBeenCalled();
+  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+test('packaged Windows native opt-in always uses verified staged addon', () => {
+  put(path.join(build, 'nair_windows.node'), 'native');
+  const plan = prepare();
+  const directory = copyBridgePackage(plan, resources);
+  const environment = { NAIR_WINDOWS_ADDON: 'build-path-override' };
+  configurePackagedBridgeEnvironment(resources, metadata(plan), environment);
+  expect(environment.NAIR_WINDOWS_ADDON).toBe(path.join(directory, 'nair_windows.node'));
+  put(environment.NAIR_WINDOWS_ADDON, 'modified');
+  expect(() => configurePackagedBridgeEnvironment(resources, metadata(plan), environment)).toThrow(/hash/);
+});
+
+test('stage refuses junction roots rather than replacing files outside the stage', () => {
+  const link = path.join(fixture, 'linked');
+  fs.mkdirSync(resources, { recursive: true });
+  fs.symlinkSync(resources, link, 'junction');
+  expect(() => withDevelopmentStage({ build, runtime, source, resources: link }, jest.fn())).toThrow(/symlink/);
+  expect(fs.readdirSync(resources)).toEqual([]);
 });

@@ -11,14 +11,14 @@ int main() {
   const auto layout = LocateRuntime(runtime, true);
   assert(layout.root == LR"(C:\selected\upstream-runtime)");
   assert(layout.data == layout.root / "data" / "libobs");
-  assert(layout.modules == layout.root / "core");
-  const auto binary = ModuleBinary(layout.modules / "obs-ffmpeg", true);
-  assert(binary == layout.root / "core" / "obs-ffmpeg" / "obs-ffmpeg.dll");
-  assert(ModuleData(layout, binary, true) == layout.root / "core" / "obs-ffmpeg" / "data");
-  assert(!HeadlessModule(layout.modules / "frontend-tools" / "frontend-tools.dll", true));
+  assert(layout.modules == layout.root / "obs-plugins" / "64bit");
+  const auto binary = ModuleBinary(layout.modules / "obs-ffmpeg.dll", true);
+  assert(binary == layout.root / "obs-plugins" / "64bit" / "obs-ffmpeg.dll");
+  assert(ModuleData(layout, binary, true) == layout.root / "data" / "obs-plugins" / "obs-ffmpeg");
+  assert(!HeadlessModule(layout.modules / "frontend-tools.dll", true));
   assert(HeadlessModule(binary, true));
-  assert(HeadlessModule(layout.modules / "obs-browser" / "obs-browser.dll", true));
-  assert(HeadlessModule(layout.modules / "rtmp-services" / "rtmp-services.dll", true));
+  assert(HeadlessModule(layout.modules / "obs-browser.dll", true));
+  assert(HeadlessModule(layout.modules / "rtmp-services.dll", true));
   }
   {
   const std::filesystem::path runtime = LR"(C:\selected\fork-runtime)";

@@ -29,7 +29,7 @@ pnpm start          # Run application
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
 pnpm run native:setup # Prepare/select the primary Streamlabs portable configuration (Windows x64)
-pnpm run native:setup:upstream # Prepare/select unmodified OBS 33.0.1 (experimental)
+pnpm run native:setup:upstream # Prepare/select unmodified OBS 30.2.3 (experimental)
 pnpm run native:compile # Build native bridge, then compile app assets
 pnpm run native:start # Opt-in bridge using the CMake-selected runtime
 pnpm run native:test # Run CTest against the built native bridge (no build/download)
@@ -40,10 +40,15 @@ Setup acquires/reuses verified inputs and generates local presets, without build
 Setup selects a preset and binary directory in `.local/obs-bridge-selection.json` only after succeeding.
 Streamlabs remains the primary `native:setup` / `obs-bridge-local` / `build-portable` configuration;
 experimental upstream uses separate input and build directories. A failed setup leaves the previous selection unchanged.
-Compile configures/builds the selected preset and runs `pnpm run compile`.
-Compile/start/test do not branch on the supplier; without a selection file they retain the original portable defaults.
+Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
+using the same verified deployment as electron-builder, and runs `pnpm run compile`.
+Start refreshes and verifies that stage again before launching, never loading from the build directory.
+`-BuildDirectory` selects the input build; `-CheckOnly` refreshes/verifies without launching or creating a profile.
+A lease prevents stage replacement during `native:start`; failed staging/verification never falls back.
+After an abnormal launcher exit, inspect the lease PID before manually removing a stale lease/pending directory.
+Compile/start/test use the selection; without a selection file they retain the original portable defaults.
 Upstream parity and runtime acceptance are not yet verified; do not use it as a release replacement.
-Start only launches the app and uses normal N Air saved data by default (including writes).
+Start stages existing build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
 Pass `-WindowsNative` to explicitly try the separate `nair_windows.node` hotkey addon
