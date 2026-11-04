@@ -59,8 +59,9 @@ function verifyMedia(file) {
   assert.ok(result.streams.some(stream => stream.codec_type === 'audio'));
   assert.ok(Number(result.format.duration) > 0.5);
   execFileSync(path.join(runtime, 'ffmpeg.exe'), [
-    '-v', 'error', '-xerror', '-i', file, '-f', 'null', '-',
+    '-v', 'error', '-xerror', '-i', file, '-map', '0', '-f', 'null', '-',
   ], { timeout: 15000, stdio: 'pipe' });
+  return result;
 }
 
 test('Failed stream connection reports stop, permits retry and preserves concurrent recording', { timeout: 60000 }, async () => {
@@ -160,20 +161,28 @@ test('Failed stream connection reports stop, permits retry and preserves concurr
   }
 });
 
-for (const { recordFirst, lifecycle } of [
+for (const { recordFirst, lifecycle, container = 'mkv', concurrent = false, advanced = false } of [
   { recordFirst: true, lifecycle: 'repeated saves' },
   { recordFirst: false, lifecycle: 'repeated saves' },
   { recordFirst: true, lifecycle: 'stop while saving and restart' },
   { recordFirst: false, lifecycle: 'destroy while saving and close session' },
   { recordFirst: false, lifecycle: 'failed save then destroy' },
+  { recordFirst: true, concurrent: true, container: 'mp4', lifecycle: 'repeated saves' },
+  { recordFirst: false, advanced: true, lifecycle: 'repeated saves' },
 ]) {
-  test(`${recordFirst ? 'Recording then replay' : 'Replay only'}: ${lifecycle}`, { timeout: 90000 }, async () => {
+  test(`${recordFirst ? 'Recording then replay' : 'Replay only'}: ${lifecycle} (${container}${concurrent ? ', concurrent' : ''}${advanced ? ', multitrack' : ''})`, { timeout: 90000 }, async () => {
     const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
     mkdirSync(fixtureRoot, { recursive: true });
     const directory = mkdtempSync(path.join(fixtureRoot, 'output-'));
     const mediaDirectory = path.join(directory, 'media');
     mkdirSync(mediaDirectory);
     writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\nFilenameFormatting=%CCYY-%MM-%DD %hh-%mm-%ss\nOverwriteIfExists=false\n\n[SimpleOutput]\nFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nStreamEncoder=x264\nStreamAudioEncoder=aac\nVBitrate=1000\nABitrate=160\nPreset=veryfast\nProfile=main\nUseAdvanced=false\nRecRBTime=10\nRecRBSize=64\nRecRBPrefix=Replay\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+    let config = readFileSync(path.join(directory, 'basic.ini'), 'utf8').replace('RecFormat=mkv', `RecFormat=${container}`);
+    if (advanced) {
+      config = config.replace('Mode=Simple', 'Mode=Advanced');
+      config += `\n[AdvOut]\nRecType=Standard\nRecFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecEncoder=obs_x264\nRecAEncoder=ffmpeg_aac\nRecTracks=3\nTrack1Bitrate=160\nTrack2Bitrate=192\nRecRBTime=3\nRecRBSize=64\n`;
+    }
+    writeFileSync(path.join(directory, 'basic.ini'), config);
     const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
     const callbackErrors = [];
     const session = new BridgeSession(randomUUID(),
@@ -210,6 +219,10 @@ for (const { recordFirst, lifecycle } of [
         await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'recording stop');
         verifyMedia(outputs.OBS_service_getLastRecording());
       }
+      if (concurrent) {
+        outputs.OBS_service_startRecording();
+        await waitFor(() => signals.filter(info => info.type === 'recording' && info.signal === 'start').length === 2, 'concurrent recording start');
+      }
       outputs.OBS_service_startReplayBuffer();
       await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'start'), 'replay start');
       const replayFiles = new Set();
@@ -224,6 +237,13 @@ for (const { recordFirst, lifecycle } of [
           && (info.signal === 'writing_error' || (info.signal === 'stop' && info.code !== 0))), 'save failure');
         assert.ok(signals.some(info => info.type === 'replay-buffer' && info.signal === 'writing'));
         assert.ok(!signals.some(info => info.type === 'replay-buffer' && info.signal === 'wrote'));
+        if (process.env.OBS_BRIDGE_SUPPLIER === 'upstream')
+          assert.equal(outputs.OBS_service_getLastReplay(), '', 'A failed save must not expose a nonexistent file');
+        rmSync(mediaDirectory);
+        mkdirSync(mediaDirectory);
+        outputs.OBS_service_processReplayBufferHotkey();
+        await waitFor(() => signals.some(info => info.type === 'replay-buffer' && info.signal === 'wrote'), 'save retry after failure');
+        verifyMedia(outputs.OBS_service_getLastReplay());
         const started = Date.now();
         session.request('backend.destroy', []);
         assert.ok(Date.now() - started < 45000, 'Failed save cleanup must finish within the shutdown budget');
@@ -282,11 +302,25 @@ for (const { recordFirst, lifecycle } of [
         replayFiles.add(replayFile);
         const wrote = signals.filter(info => info.type === 'replay-buffer' && info.signal === 'wrote').at(-1);
         console.log('Replay diagnostics', JSON.stringify({ size: statSync(replayFile).size, diagnostics: wrote.diagnostics }));
-        verifyMedia(replayFile);
+        const media = verifyMedia(replayFile);
+        assert.equal(path.extname(replayFile), `.${container}`);
+        if (advanced) {
+          assert.equal(media.streams.filter(stream => stream.codec_type === 'audio').length, 2);
+          assert.ok(Number(media.format.duration) < 6, 'Replay must purge old GOPs at the configured time limit');
+        }
+        const videoStart = Number(media.streams.find(stream => stream.codec_type === 'video').start_time);
+        for (const audio of media.streams.filter(stream => stream.codec_type === 'audio'))
+          assert.ok(Math.abs(Number(audio.start_time) - videoStart) < 0.1, 'Audio and video must retain a common timeline');
       }
       const previousStops = signals.filter(info => info.type === 'replay-buffer' && info.signal === 'stop').length;
       outputs.OBS_service_stopReplayBuffer(false);
       await waitFor(() => signals.filter(info => info.type === 'replay-buffer' && info.signal === 'stop').length > previousStops, 'replay stop');
+      if (concurrent) {
+        assert.equal(session.request('output.isActive', []), true, 'Recording must survive replay stop');
+        outputs.OBS_service_stopRecording();
+        await waitFor(() => signals.filter(info => info.type === 'recording' && info.signal === 'stop').length === 2, 'concurrent recording stop');
+        verifyMedia(outputs.OBS_service_getLastRecording());
+      }
       await waitFor(() => session.request('output.isActive', []) === false, 'final outputs idle');
       assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
       assert.deepEqual(callbackErrors, []);

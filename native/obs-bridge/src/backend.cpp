@@ -1,4 +1,5 @@
 #include "obs-adapter.hpp"
+#include "replay-output.hpp"
 #include "runtime-layout.hpp"
 #include <windows.h>
 #include <obs.h>
@@ -701,6 +702,9 @@ class Backend {
       }
     }
     obs_post_load_modules();
+#if NAIR_OBS_UPSTREAM
+    bridge_replay::Register();
+#endif
     auto audio = ConfigAudio();
     if (!obs_reset_audio2(&audio)) {
       Stop();
@@ -720,8 +724,8 @@ class Backend {
     sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
 #if NAIR_OBS_UPSTREAM
     sourceCache->Reevaluate(false);
-    blog(LOG_WARNING, "OBS 33 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview, replay buffer, custom_font files and media caching are unsupported");
-    blog(LOG_WARNING, "OBS 33 media playback uses the stock uncached plugin (saved cache preference unchanged)");
+    blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview, custom_font files and media caching are unsupported; replay uses the bridge-owned output");
+    blog(LOG_WARNING, "OBS 30 media playback uses the stock uncached plugin (saved cache preference unchanged)");
 #else
     sourceCache->Reevaluate(config_get_bool(global, "General", "fileCaching"));
 #endif

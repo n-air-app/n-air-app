@@ -3,6 +3,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (-not $BinaryDirectory) { $BinaryDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) 'build-upstream-30.2.3-ninja' }
 $child = Join-Path $BinaryDirectory 'obs-build'
+$cache = Get-Content -LiteralPath (Join-Path $child 'CMakeCache.txt') -Raw
+if ($cache -notmatch '(?m)^CMAKE_GENERATOR_PLATFORM:INTERNAL=\r?$' -or
+    $cache -notmatch '(?m)^CMAKE_HAVE_LIBC_PTHREAD:INTERNAL=') {
+  throw 'Ninja compiler checks must complete without a Visual Studio generator platform'
+}
 $install = Get-Content -LiteralPath (Join-Path $child 'UI\cmake_install.cmake') -Raw
 if ($install.Contains('frontend-tools/cmake_install.cmake')) { throw 'Frontend tools remains in official install traversal' }
 $graph = Get-Content -LiteralPath (Join-Path $child 'build.ninja') -Raw

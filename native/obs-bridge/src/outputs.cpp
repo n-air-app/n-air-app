@@ -128,6 +128,11 @@ struct Outputs::Impl {
   bool Saving(Entry& entry) const {
     if (entry.saving.load()) return true;
     if (!entry.saveNeedsDrain.load()) return false;
+#if NAIR_OBS_UPSTREAM
+    // The dedicated output signals failures only after mux resources are closed.
+    entry.saveNeedsDrain.store(false);
+    return false;
+#endif
     calldata_t data;
     calldata_init(&data);
     const bool called = proc_handler_call(obs_output_get_proc_handler(entry.output), "get_last_file", &data);
@@ -443,10 +448,6 @@ struct Outputs::Impl {
     StartOutput(std::move(entry), 2);
   }
   void Start(const std::string& type, int index) {
-#if NAIR_OBS_UPSTREAM
-    if (type == "replay-buffer")
-      throw Failure("unsupported_feature", "Experimental OBS 33 adapter does not implement stock replay-buffer save/shutdown lifecycle");
-#endif
     Check();
     const auto slot = Slot(type, index);
     if (entries[slot] && Active(*entries[slot])) return;
@@ -468,6 +469,9 @@ struct Outputs::Impl {
     auto entry = std::make_unique<Entry>();
     entry->owner = this; entry->type = type; entry->index = index;
     std::string outputId = type == "streaming" ? "rtmp_output" : type == "recording" ? "ffmpeg_muxer" : "replay_buffer";
+#if NAIR_OBS_UPSTREAM
+    if (type == "replay-buffer") outputId = "nair_replay_buffer";
+#endif
     if (type == "streaming") {
       const auto& description = services[index];
       if (!description.contains("type") || !description.contains("settings"))
@@ -778,10 +782,6 @@ Outputs::Json Outputs::Operation(const std::string& operation, const Json& args,
     if (type == "streaming") throw Failure("invalid_argument", "Streaming has no local file");
     return impl_->LastFile(type);
   }
-#if NAIR_OBS_UPSTREAM
-  if (operation == "output.saveReplay")
-    throw Failure("unsupported_feature", "Experimental OBS 33 adapter does not implement stock replay-buffer save/shutdown lifecycle");
-#endif
   if (operation == "output.saveReplay" || operation == "output.splitFile") {
     auto& entry = impl_->entries[operation == "output.saveReplay" ? 3 : 2];
     if (!entry || !impl_->Active(*entry)) throw Failure("output_inactive", "Output is not active");

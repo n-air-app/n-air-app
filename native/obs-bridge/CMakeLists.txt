@@ -105,6 +105,12 @@ if(OBS_SDK_ROOT OR OBS_BUILD_UPSTREAM)
   target_link_libraries(obs_backend PRIVATE ${OBS_BRIDGE_LIBRARY} ole32 oleaut32 strmiids user32)
   if(OBS_BUILD_UPSTREAM)
     target_compile_definitions(obs_backend PRIVATE NAIR_OBS_UPSTREAM=1)
+    target_sources(obs_backend PRIVATE src/replay-output.cpp)
+    target_include_directories(obs_backend PRIVATE "${OBS_UPSTREAM_DEPS_DIR}/include")
+    target_link_libraries(obs_backend PRIVATE
+      "${OBS_UPSTREAM_DEPS_DIR}/lib/avformat.lib"
+      "${OBS_UPSTREAM_DEPS_DIR}/lib/avcodec.lib"
+      "${OBS_UPSTREAM_DEPS_DIR}/lib/avutil.lib")
     add_dependencies(obs_backend obs_upstream_runtime)
   endif()
   if(EXISTS "${OBS_RUNTIME_DIR}/obs-amf-test.exe")
@@ -285,7 +291,7 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
     set_tests_properties(source-libobs source-facade-libobs source-events-libobs video-facade-libobs audio-facade-libobs settings-libobs PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60)
     if(OBS_BUILD_UPSTREAM)
-      set_property(TEST video-facade-libobs APPEND PROPERTY ENVIRONMENT "OBS_BRIDGE_SUPPLIER=upstream")
+      set_property(TEST video-facade-libobs outputs-libobs outputs-transition-libobs APPEND PROPERTY ENVIRONMENT "OBS_BRIDGE_SUPPLIER=upstream")
     endif()
   endif()
   set(ELECTRON_EXECUTABLE "" CACHE FILEPATH "Optional Electron executable for main/renderer transport tests")

@@ -9,7 +9,7 @@
 // Streamlabs 30.2.4sl41. This is a source contract, not a runtime ABI switch.
 // Experimental upstream support is limited to the main canvas and common visibility.
 // Separate canvases/masks, silent scene previews, cache/custom-font plugin extensions
-// and the fork replay-buffer lifecycle must be rejected at operation boundaries.
+// must be rejected at operation boundaries. Replay uses a bridge-owned output.
 #ifndef NAIR_OBS_UPSTREAM
 #define NAIR_OBS_UPSTREAM 0
 #endif

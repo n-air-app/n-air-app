@@ -65,3 +65,15 @@ else()
   set(CMAKE_GENERATOR_PLATFORM x64)
 endif()
 cmake_language(DEFER CALL unset CMAKE_GENERATOR_PLATFORM)
+
+# Compiler checks create separate Ninja projects which must not inherit the
+# Visual Studio platform used by OBS's plugin guards.
+macro(try_compile)
+  unset(CMAKE_GENERATOR_PLATFORM)
+  _try_compile(${ARGV})
+  if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set(CMAKE_GENERATOR_PLATFORM Win32)
+  else()
+    set(CMAKE_GENERATOR_PLATFORM x64)
+  endif()
+endmacro()

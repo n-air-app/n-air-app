@@ -54,13 +54,27 @@ setup の成功後だけ `.local\obs-bridge-selection.json` に選択を保存�
 33 の入力・ビルドは保持し、30 の setup と namespace/ownership のオフライン検査は成功しています。
 ホスト VS 2026 の MSBuild では v143 PlatformToolsets が未登録のため MSB8020 となりましたが、
 Ninja とインストール済みの MSVC 14.44 / Windows SDK 10.0.26100.0 を固定して解消しました。
+クリーン configure では、plugin 判定用の Visual Studio platform が Ninja の `try_compile` に
+渡る問題があったため、コンパイラ検査中だけ互換変数を解除します。取得した原典ソースは変更しません。
 30.2.3 の CMake Tools 全 default target ビルドと `pnpm run compile` は終了コード 0、
 setup・runtime 関連ガード、upstream-adapter / video-facade CTest、
 `-WindowsNative -CheckOnly` は成功しています。
 全 CTest では substream が失敗しましたが、関連修正後のビルドと substream-libobs の再テストは成功しました。
 2026-11-04 のコミット前確認で runtime-layout / upstream-adapter / substream-libobs は成功しました。
 outputs-libobs は8件中3件（接続失敗後の再試行・録画の音声維持・トランジション）が成功し、
-リプレイバッファの5件は本家 adapter の明示的な未対応エラーで失敗しました。全テスト成功ではありません。
+リプレイバッファの5件は本家 adapter の明示的な未対応エラーで失敗しました（専用出力実装前の結果）。
+その後、本家ソースを変更せず、backend 内に `nair_replay_buffer` 出力を追加しました。
+エンコード済みパケットを先頭キーフレームから時間・容量制限で保持し、同梱 FFmpeg ライブラリで
+非同期保存します。削除は GOP 単位なので、次のキーフレームまでは時間・容量上限を一時的に超え得ます。
+既存の `save` / `get_last_file` と `writing` / `wrote` / `writing_error` 契約を維持します。
+保存中の停止・終了は mux 完了を待ち、失敗したファイルは除去し、最後に成功した保存先だけを返します。
+FFmpeg の割り込み期限は35秒で、backend の45秒終了予算を超えた場合の強制終了経路は維持します。
+本家の既存 `replay_buffer` や Streamlabs 構成の出力は変更しません。
+専用出力追加後の CMake Tools default ビルドと outputs-libobs（10ケース）は成功しました。
+連続保存、保存中の停止・再開／backend 終了、失敗後の再保存、MP4での録画同時実行、
+複数音声トラック、時間制限、音声同期を確認し、保存ファイルを ffprobe / ffmpeg で検証しています。
+substream-libobs / outputs-transition-libobs / upstream-adapter / runtime-layout も成功しました。
+これは全 CTest、全コンテナ／ハードウェアエンコーダ、実アプリのリプレイ操作の受入確認を代替しません。
 30.2.3＋WindowsNative は隔離プロファイルで N Air ウィンドウの応答、backend の起動、
 ビルドした本家 `obs.dll`（ファイルバージョン 30.2.3）のロードを確認しました。
 アプリ側に残っていた 33 用の配置・provenance 検証を 30.2.3 に揃え、
