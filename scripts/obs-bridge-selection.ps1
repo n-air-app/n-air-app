@@ -14,7 +14,7 @@ function Assert-ObsBridgeSelection($Selection, [string]$Path) {
   if ($selection.schemaVersion -ne 1 -or $selection.owner -ne 'setup-obs-bridge.ps1' -or
       $selection.presetName -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or
       -not [IO.Path]::IsPathRooted($selection.binaryDirectory) -or
-      $selection.supplier -notin @('current', 'streamlabs', 'upstream') -or -not $selection.version) {
+      $selection.supplier -notin @('current', 'streamlabs', 'upstream', 'official') -or -not $selection.version) {
     throw "Invalid bridge selection: $path. Run native:setup again."
   }
 }

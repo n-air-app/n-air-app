@@ -8,8 +8,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const inputs = require('../patches/rtvc-inputs.json');
 const runtime = process.env.OBS_BRIDGE_RUNTIME;
+const official = process.env.OBS_BRIDGE_SUPPLIER === 'official';
 const upstream = process.env.OBS_BRIDGE_SUPPLIER === 'upstream';
-const runtimeRoot = upstream && runtime ? path.resolve(runtime, '..', '..') : runtime;
+const runtimeRoot = (upstream || official) && runtime ? path.resolve(runtime, '..', '..') : runtime;
 const installed = file => path.join(file.startsWith('obs-plugins\\') ? runtimeRoot : runtime, file);
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -66,7 +67,8 @@ function pe(file) {
 test('deployed RTVC assets match fixed provenance and libobs imports', { skip: !runtime }, () => {
   const provenance = JSON.parse(readFileSync(path.join(runtime, 'rtvc-provenance.json'), 'utf8').replace(/^\uFEFF/, ''));
   assert.equal(provenance.inputsSha256, digest(path.join(__dirname, '../patches/rtvc-inputs.json')));
-  assert.equal(provenance.deployScriptSha256, digest(path.join(__dirname, '../patches/deploy-mux-rtvc.ps1')));
+  assert.equal(provenance.deployScriptSha256, digest(path.join(__dirname,
+    official ? '../official/deploy-official-rtvc.ps1' : '../patches/deploy-mux-rtvc.ps1')));
   assert.equal(provenance.builtObsSha256, digest(path.join(runtime, 'obs.dll')));
   assert.deepEqual(provenance.files, inputs.files);
   for (const file of inputs.files) {

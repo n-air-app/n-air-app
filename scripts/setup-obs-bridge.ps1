@@ -4,7 +4,7 @@ param(
   [string]$RtvcBaselinePackage,
   [string]$PresetName,
   [string]$BinaryDirectory,
-  [ValidateSet('current', 'streamlabs', 'upstream')]
+  [ValidateSet('current', 'streamlabs', 'upstream', 'official')]
   [string]$Supplier = 'current'
 )
 $ErrorActionPreference = 'Stop'
@@ -477,9 +477,13 @@ function Invoke-SelectedObsBridgeSetup {
   $root = Split-Path $PSScriptRoot -Parent
   if (-not $PresetName) { $script:PresetName = if ($Supplier -eq 'current') { 'obs-bridge-local' } else { "obs-bridge-$Supplier" } }
   if (-not $BinaryDirectory) {
-    $script:BinaryDirectory = Join-Path $root $(if ($Supplier -eq 'current') { 'native\obs-bridge\build-portable' } elseif ($Supplier -eq 'upstream') { 'native\obs-bridge\build-upstream-30.2.3-ninja' } else { "native\obs-bridge\build-$Supplier" })
+    $script:BinaryDirectory = Join-Path $root $(if ($Supplier -eq 'current') { 'native\obs-bridge\build-portable' } elseif ($Supplier -in @('upstream', 'official')) { "native\obs-bridge\build-${Supplier}-30.2.3-ninja" } else { "native\obs-bridge\build-$Supplier" })
   }
-  if ($Supplier -eq 'upstream') {
+  if ($Supplier -eq 'official') {
+    . (Join-Path $PSScriptRoot 'setup-obs-official.ps1') -InputsDirectory $InputsDirectory -PresetName $PresetName -BinaryDirectory $BinaryDirectory
+    $ready = Invoke-ObsOfficialSetup -InputsDirectory $InputsDirectory -PresetName $PresetName -BinaryDirectory $BinaryDirectory
+    Write-ObsBridgeSelection $root $ready.presetName $ready.binaryDirectory $ready.supplier $ready.version
+  } elseif ($Supplier -eq 'upstream') {
     . (Join-Path $PSScriptRoot 'setup-obs-upstream.ps1')
     $ready = Invoke-ObsUpstreamSetup -InputsDirectory $InputsDirectory -PresetName $PresetName -BinaryDirectory $BinaryDirectory
     Write-ObsBridgeSelection $root $ready.presetName $ready.binaryDirectory $ready.supplier $ready.version

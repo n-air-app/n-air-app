@@ -39,6 +39,73 @@ function loadModules() {
 }
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+// Sample each quadrant away from edges to tolerate H.264/YUV conversion.
+const quadrantSamples = [
+  [72, 37, [255, 0, 0]], [232, 37, [0, 255, 0]],
+  [72, 127, [0, 0, 255]], [232, 127, [255, 255, 0]],
+];
+
+function verifyQuadrantPixels(file, states = [quadrantSamples.map(sample => sample[2])]) {
+  const samples = quadrantSamples.map(([x, y]) => execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+    '-v', 'error', '-xerror', '-i', file, '-map', '0:v:0',
+    '-vf', `crop=16:16:${x}:${y},scale=1:1`, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+  ], { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true }));
+  assert.ok(samples[0].length > 0, 'Expected decoded video frames');
+  assert.equal(samples[0].length % 3, 0);
+  for (const bytes of samples) assert.equal(bytes.length, samples[0].length);
+  let consecutive = 0;
+  let longest = 0;
+  let state = 0;
+  for (let offset = 0; offset < samples[0].length; offset += 3) {
+    const expectedColors = states[state];
+    const matches = samples.every((bytes, index) => expectedColors[index].every(
+      (expected, channel) => Math.abs(bytes[offset + channel] - expected) <= 30,
+    ));
+    consecutive = matches ? consecutive + 1 : 0;
+    longest = Math.max(longest, consecutive);
+    if (consecutive >= 15 && state < states.length - 1) {
+      state++;
+      consecutive = 0;
+      longest = 0;
+    }
+  }
+  assert.ok(state === states.length - 1 && longest >= 15,
+    `Expected ordered colors for 15 consecutive frames; state=${state}/${states.length}, longest=${longest}; last samples: ${JSON.stringify(samples.map(bytes => [...bytes.subarray(-3)]))}`);
+}
+
+function verifyTextPixels(file) {
+  const pixels = execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+    '-v', 'error', '-xerror', '-i', file, '-map', '0:v:0', '-vf', 'fps=5',
+    '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+  ], { timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
+  const frameSize = 320 * 180 * 3;
+  assert.equal(pixels.length % frameSize, 0);
+  let state = 0;
+  let consecutive = 0;
+  for (let frame = 0; frame < pixels.length; frame += frameSize) {
+    let glyphPixels = 0;
+    for (let y = 25; y < 155; y++) {
+      for (let x = 20; x < 300; x++) {
+        const offset = frame + (y * 320 + x) * 3;
+        const [r, g, b] = pixels.subarray(offset, offset + 3);
+        if (b < 40 && (state === 0 ? r > 200 && g < 40 : g > 200 && r < 40)) glyphPixels++;
+      }
+    }
+    const cornersBlue = [[8, 8], [311, 8], [8, 171], [311, 171]].every(([x, y]) => {
+      const offset = frame + (y * 320 + x) * 3;
+      const [r, g, b] = pixels.subarray(offset, offset + 3);
+      return r < 30 && g < 30 && b > 220;
+    });
+    consecutive = glyphPixels >= 500 && cornersBlue ? consecutive + 1 : 0;
+    if (consecutive >= 3) {
+      if (state === 1) return;
+      state = 1;
+      consecutive = 0;
+    }
+  }
+  assert.fail(`Expected red then green glyphs on blue background; reached state ${state}`);
+}
+
 async function waitFor(predicate, label) {
   const end = Date.now() + 15000;
   while (!predicate()) {
@@ -413,6 +480,170 @@ test('Repeated recording retains audio across three fresh backends and three sta
     rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+for (const kind of ['browser', 'image', 'media', 'browser-dynamic', 'text', 'filter']) {
+  test(`DLL pixels: ${kind} renders offline quadrant colors`, { timeout: 60000 }, async () => {
+    const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
+    mkdirSync(fixtureRoot, { recursive: true });
+    const directory = mkdtempSync(path.join(fixtureRoot, `${kind}-pixels-`));
+    const mediaDirectory = path.join(directory, 'recordings');
+    mkdirSync(mediaDirectory);
+    let session;
+    try {
+      writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\n\n[SimpleOutput]\nFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nPreset=veryfast\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
+      let sourceType;
+      let settings;
+      if (kind.startsWith('browser')) {
+        const html = path.join(directory, 'colors.html');
+        if (kind === 'browser-dynamic') {
+          const wav = path.join(directory, 'tone.wav');
+          execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+            '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=2',
+            '-ac', '2', wav,
+          ], { timeout: 15000, stdio: 'pipe', windowsHide: true });
+          writeFileSync(html, `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src data:">
+<style>html,body{margin:0;width:100%;height:100%;background:red}</style>
+<audio autoplay loop src="data:audio/wav;base64,${readFileSync(wav).toString('base64')}"></audio>
+<script>const colors=['red','lime','blue'];let index=0;
+setInterval(()=>{document.body.style.background=colors[++index%3]},1500);</script>`);
+        } else writeFileSync(html, `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}
+body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}</style>
+<div style="background:#ff0000"></div><div style="background:#00ff00"></div>
+<div style="background:#0000ff"></div><div style="background:#ffff00"></div>`);
+        sourceType = 'browser_source';
+        settings = { is_local_file: true, local_file: html, width: 320, height: 180,
+          fps_custom: true, fps: 30, shutdown: false, restart_when_active: false,
+          reroute_audio: true, webpage_control_level: 0, css: '' };
+      } else if (kind === 'text') {
+        sourceType = 'text_gdiplus_v3';
+        settings = { font: { face: 'Arial', size: 64, flags: 0 }, text: 'HHHH', read_from_file: false,
+          color: 0x000000ff, opacity: 100, bk_color: 0x00ff0000, bk_opacity: 100,
+          gradient: false, vertical: false, outline: false, chatlog: false,
+          extents: true, extents_wrap: false, extents_cx: 320, extents_cy: 180,
+          align: 'center', valign: 'center', transform: 0, antialiasing: true };
+      } else {
+        // Hand-written PPM fixture: no device capture or external resources.
+        const rgb = Buffer.alloc(320 * 180 * 3);
+        for (let y = 0; y < 180; y++) {
+          for (let x = 0; x < 320; x++) {
+            const color = quadrantSamples[(y >= 90 ? 2 : 0) + (x >= 160 ? 1 : 0)][2];
+            for (let channel = 0; channel < 3; channel++) rgb[(y * 320 + x) * 3 + channel] = color[channel];
+          }
+        }
+        const ppm = path.join(directory, 'colors.ppm');
+        const png = path.join(directory, 'colors.png');
+        writeFileSync(ppm, Buffer.concat([Buffer.from('P6\n320 180\n255\n'), rgb]));
+        execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+          '-v', 'error', '-i', ppm, '-frames:v', '1', png,
+        ], { timeout: 15000, stdio: 'pipe', windowsHide: true });
+        sourceType = 'image_source';
+        settings = { file: png, unload: false };
+        if (kind === 'media') {
+          const video = path.join(directory, 'colors.mp4');
+          execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+            '-v', 'error', '-loop', '1', '-framerate', '30', '-i', png,
+            '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000',
+            '-t', '2', '-vf', 'scale=out_color_matrix=bt709:out_range=tv',
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
+            '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
+            '-c:a', 'aac', '-ac', '2', video,
+          ], { timeout: 15000, stdio: 'pipe', windowsHide: true });
+          sourceType = 'ffmpeg_source';
+          settings = { is_local_file: true, local_file: video, looping: true,
+            restart_on_activate: true, close_when_inactive: false };
+        }
+      }
+      const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
+      const callbackErrors = [];
+      session = new BridgeSession(randomUUID(),
+        new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 60000),
+        error => callbackErrors.push(error));
+      session.request('backend.init', ['ja-JP', directory, runtime]);
+      const canvas = createVideoFacade(session).VideoFactory.create();
+      canvas.video = {
+        fpsNum: 30, fpsDen: 1, fpsType: 2, baseWidth: 320, baseHeight: 180,
+        outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
+      };
+      assert.ok(session.request('source.types', []).includes(sourceType), `${sourceType} plugin must be loaded`);
+      const source = session.request('source.create', [sourceType, `${kind}-pixels`, settings]);
+      if (kind === 'browser-dynamic') {
+        session.request('source.set', [source.id, 'monitoringType', 0]);
+        session.request('source.set', [source.id, 'audioMixers', 1]);
+      }
+      session.request('global.setOutputSource', [0, source.id]);
+      const outputs = createOutputFacade(session);
+      const signals = [];
+      outputs.OBS_service_setVideoInfo(canvas, 'default');
+      if (kind === 'media') {
+        session.request('source.mediaControl', [source.id, 'restart']);
+        await waitFor(() => session.request('source.mediaGet', [source.id, 'duration']) > 0, 'media fixture loaded');
+        assert.equal(session.request('source.mediaGet', [source.id, 'state']), 1);
+      }
+      outputs.OBS_service_connectOutputSignals(info => signals.push(info));
+      const neutralFilter = { gamma: 0, contrast: 0, brightness: 0, saturation: 0,
+        hue_shift: 0, opacity: 1, color_multiply: 0x00ffffff, color_add: 0 };
+      let filter;
+      if (kind === 'filter') {
+        filter = session.request('filter.create', ['color_filter_v2', 'pixel-filter', neutralFilter]);
+        session.request('source.addFilter', [source.id, filter.id]);
+      }
+      outputs.OBS_service_startRecording();
+      await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'DLL pixel recording start');
+      if (kind === 'filter') {
+        await delay(1000);
+        session.request('source.update', [filter.id, { ...neutralFilter, color_multiply: 0x000000ff }]);
+        await delay(1000);
+        session.request('source.set', [filter.id, 'enabled', false]);
+        await delay(1000);
+        session.request('source.set', [filter.id, 'enabled', true]);
+        await delay(1000);
+        session.request('source.removeFilter', [source.id, filter.id]);
+        await delay(1000);
+      } else if (kind === 'text') {
+        await delay(1500);
+        session.request('source.update', [source.id, { ...settings, color: 0x0000ff00 }]);
+        await delay(1500);
+      } else await delay(kind === 'browser' ? 8000 : kind === 'browser-dynamic' ? 10000 : 2500);
+      outputs.OBS_service_stopRecording();
+      await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'DLL pixel recording stop');
+      await waitFor(() => !session.request('output.isActive', []), 'DLL pixel recording idle');
+      const file = outputs.OBS_service_getLastRecording();
+      verifyMedia(file);
+      if (kind === 'text') verifyTextPixels(file);
+      else if (kind === 'browser-dynamic') {
+        verifyQuadrantPixels(file, [[255, 0, 0], [0, 255, 0], [0, 0, 255]].map(color => [color, color, color, color]));
+      } else if (kind === 'filter') {
+        const normal = quadrantSamples.map(sample => sample[2]);
+        const redOnly = [[255, 0, 0], [0, 0, 0], [0, 0, 0], [255, 0, 0]];
+        verifyQuadrantPixels(file, [normal, redOnly, normal, redOnly, normal]);
+      } else verifyQuadrantPixels(file);
+      if (kind === 'media' || kind === 'browser-dynamic') {
+        const pcm = execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+          '-v', 'error', '-xerror', '-i', file, '-map', '0:a:0',
+          '-f', 'f32le', '-acodec', 'pcm_f32le', '-',
+        ], { timeout: 15000, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
+        assert.ok(pcm.length > 48000 * 4);
+        let squares = 0;
+        for (let offset = 0; offset < pcm.length; offset += 4) {
+          const sample = pcm.readFloatLE(offset);
+          assert.ok(Number.isFinite(sample));
+          squares += sample * sample;
+        }
+        assert.ok(Math.sqrt(squares / (pcm.length / 4)) > 0.01, `${kind} source must output synthetic audio`);
+      }
+      assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
+      assert.deepEqual(callbackErrors, []);
+      outputs.OBS_service_removeCallback();
+      session.request('backend.destroy', []);
+    } finally {
+      if (session) session.close();
+      rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+}
 
 test('Fade renders intermediate pixels and cut switches without blended frames', { timeout: 30000 }, async () => {
   const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');

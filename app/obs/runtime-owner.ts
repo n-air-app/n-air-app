@@ -80,7 +80,12 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
   requirePath(paths.backend, false);
   requirePath(paths.runtime, true);
   const upstreamManifest = path.join(paths.runtime, 'upstream-runtime-provenance.json');
-  if (existsSync(upstreamManifest)) {
+  const officialManifest = path.join(paths.runtime, 'official-runtime-provenance.json');
+  const official = existsSync(officialManifest);
+  if (official && existsSync(upstreamManifest)) {
+    throw new BridgeError('invalid_runtime', 'Bridge runtime provenance is ambiguous');
+  }
+  if (official || existsSync(upstreamManifest)) {
     const root = path.resolve(paths.runtime, '..', '..');
     requirePath(path.join(root, 'data', 'libobs', 'default.effect'), false);
     for (const plugin of ['image-source', 'obs-browser', 'obs-ffmpeg', 'obs-filters',
@@ -95,10 +100,24 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
     requirePath(dll, false);
     requirePath(mux, false);
     try {
-      const provenance = JSON.parse(readFileSync(upstreamManifest, 'utf8').replace(/^\uFEFF/, ''));
+      const provenance = JSON.parse(readFileSync(official ? officialManifest : upstreamManifest, 'utf8').replace(/^\uFEFF/, ''));
       if (provenance.version !== '30.2.3'
-        || provenance.commit !== '144599fbff18e348652ccadfc3ca08794a03d970'
         || provenance.obsSha256 !== digest(dll) || provenance.muxHelperSha256 !== digest(mux)) {
+        throw new Error('Runtime provenance mismatch');
+      }
+      if (official) {
+        const excludedModules = ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
+          'aja', 'decklink', 'decklink-captions', 'obs-websocket', 'obs-vst'];
+        if (provenance.schemaVersion !== 1 || provenance.supplier !== 'official'
+          || provenance.sdkSourceCommit !== '144599fbff18e348652ccadfc3ca08794a03d970'
+          || provenance.runtimeArchiveSha256 !== 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b'
+          || provenance.releaseReady !== false
+          || JSON.stringify(provenance.excludedModules) !== JSON.stringify(excludedModules)
+          || excludedModules.some(name => ['dll', 'pdb'].some(extension =>
+            existsSync(path.join(root, 'obs-plugins', '64bit', `${name}.${extension}`))))) {
+          throw new Error('Official runtime provenance mismatch');
+        }
+      } else if (provenance.commit !== '144599fbff18e348652ccadfc3ca08794a03d970') {
         throw new Error('Runtime provenance mismatch');
       }
     } catch {

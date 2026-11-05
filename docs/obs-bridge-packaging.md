@@ -1,3 +1,96 @@
+# Official OBS 30.2.3 runtime experiment
+
+`pnpm run native:setup:official` prepares/selects supplier `official`, preset
+`obs-bridge-official`, inputs `.local/obs-official-30.2.3-inputs`, and build
+`native/obs-bridge/build-official-30.2.3-ninja`. Setup does not configure/build OBS.
+Use CMake Tools to configure/build that preset and run its tests, then the normal
+stage/start workflow. Streamlabs remains the default; source-built upstream is
+unchanged. Failed setup never changes the selected supplier. Setup is explicit:
+compile/start/package never acquire missing inputs.
+
+Only the bridge/backend and Windows addon are compiled. libobs/plugins/browser/
+graphics come from the complete fixed official ZIP (SHA256 in
+`scripts/obs-official-inputs.json`); import libraries and stock SDK headers are
+prepared separately from the clean pinned 30.2.3 source. `sdkSourceCommit` is the
+SDK identity, **not a claim about the official binary's compiler/source commit**.
+The bridge toolchain pin is likewise not a claim about the official build tools.
+
+The immutable extraction `official-original` stays separate from
+`official-runtime`. Only the eight explicitly listed UI/disabled plugin modules
+and their PDBs are removed; associated data, other binaries, notices and symbols
+are preserved. Overlays are limited to pinned dependency ffmpeg/ffprobe,
+preview assets/licenses, SDK/dependency notices and pinned RTVC/VVFX/oneMKL.
+`official-runtime-provenance.json` is distinct from upstream provenance.
+RTVC uses the stock deployment layout through a separate official deployment
+script and this explicit marker. Existing Streamlabs/upstream deployment scripts
+and their receipts are unchanged.
+
+Setup/configure/package verify input inventories, clean source pins, pinned
+archive sizes/hashes, and re-extract both official/dependency archives into
+private temporary directories for a complete origin comparison. Mutable receipts
+are never the sole authority for runtime bytes. FFmpeg SDK correspondence is
+checked across the entire x64 PE byte stream, ignoring only the checksum/security
+directory and a valid terminal Authenticode certificate table. Runtime DLL bytes
+are never rewritten. Unexpected files, overlay collisions, altered sections,
+malformed certificates and linked paths fail closed. This costs additional disk
+I/O at configure/package time. A partial runtime stage is preserved for inspection
+and is never silently merged/deleted. Setup may reuse only fixed, fully verified
+local cache archives, never arbitrary extracted trees.
+
+**Experimental / releaseReady: false.** Stock API limitations and missing
+Streamlabs extensions remain; upstream parity, browser/plugin startup, RTVC ABI,
+recording/replay/streaming, shutdown and installed output still require native
+and manual acceptance. Official archive notices are preserved, but complete
+corresponding sources and redistribution review are not claimed complete.
+Do not use this supplier as a release replacement or downgrade saved profiles.
+
+## ローカル検証結果
+
+Windows x64 の公式構成で、次を確認済みです。
+
+- 固定公式ZIP／対応SDKの取得検証、N Air独自部分のビルド、ステージ整合性チェック。
+- ネイティブCTest 22件が成功（初回失敗した source-facade は公式receiptの識別を修正し、再実行で成功）。
+- 一時プロファイルで実アプリを起動するE2E 5件が成功：スプラッシュ／メイン画面、初期シーン、シーン操作、色ソース操作、ローカル録画API。
+- 追加E2E 9件が成功：フィルター追加・削除、音声ソース追加・削除、ネストしたシーンのミキサー表示、音量・ミュート、ローカルHTML／画像／動画／テキストの取り込み、コレクション間のノード／フィルター／シーンコピー、コレクション選択メニュー。
+- `outputs-transition-libobs` の再実行が成功：赤／緑の合成映像を録画し、フェードの中間画素とカットの切り替えをFFmpegで検証。
+- `outputs-dll-pixels-libobs` の6件が成功：CEFのローカルHTML、PNG画像、H.264動画を実際に描画・録画し、4象限の色が連続15フレーム以上一致することを復号後に検証。動画は合成660Hz音声の非無音も確認。
+- 追加画素検証では、JavaScriptによる赤→緑→青の変化とブラウザーの合成音声取り込み、GDI+文字の赤→緑の変更、色補正フィルターの効果／無効化／再有効化／取り外しを録画・復号で確認。
+- 公式構成の回帰15件が再実行で成功：レイアウト、プレビュー資産、stock adapter、通信、ソース／イベント、映像／音声／設定、サブストリーム、録画、トランジション、性能API、RTVCのロード。追加6画素テストを含む `outputs-libobs` 全体は173.73秒で成功。メディア操作、音声メーター、録画／再開等の既存回帰も確認。性能APIの成功は性能比較を意味せず、RTVCのロードは実音声変換の確認ではありません。
+- 公式入力／パッケージの回帰テスト57件、起動所有者の回帰テスト35件、型チェックが成功。
+- 明示許可の実機テストで、専用色変化ウィンドウ（BitBlt）、デスクトップ全体（GDI互換）、リダイレクトされたStudio Displayカメラ、リモートマイク／デスクトップ音声を各約6秒録画し、H.264／全体復号、映像の非黒・フレーム変化、音声の有限PCM・非無音を確認。外部配信／アップロードはせず、録画・一時設定・backendログを削除し、専用プロセスの残存がないことを確認。音声品質、物理接続機器、WGC／DXGIの実機受入とは区別する。
+
+実機ハーネス `capture-hardware-libobs` は、通常はskipします。
+未追跡の `.local/obs-capture-acceptance.json` に `consent: "local-record-delete"` と
+`mode: "enumerate"` または `mode: "record"`、明示する機器IDの `targets` がある場合だけ実行します。
+許可設定は検証後に削除し、常設しないでください。`enumerate` もソースを作るため、実機アクセスの許可が必要です。
+stock OBS構成では、保存済み映像設定でD3D11を初期化してからwin-captureをロードし、
+`monitor_capture` のDXGI／WGC版を登録します。既定は自動（`method: 0`）で、
+通常のソース設定UIからDXGI（`1`）／WGC（`2`）を選択できます。非対応候補は選択肢から除外します。
+既存の文字列 `monitor_id` と保存済み方式は保持し、旧GDIの整数 `monitor` のみある設定は
+Windowsの同じ列挙位置の画面IDに移行します。無効な番号は未選択（`DUMMY`）にし、
+別画面を自動取得しません。Streamlabs構成の初期化順序は変更しません。
+初回の実機画面成功は修正前のGDI版です。初期化順序修正後の明示許可テストでは、
+同じRDP環境の3840×2560画面を自動／DXGI／WGCで各約6秒、640×360のH.264に録画し、
+全体復号・非黒・テストウィンドウによるフレーム変化を確認しました。
+ソースの診断ログでは、自動がDXGI、DXGI指定がDXGI、WGC指定がWGCでした。
+録画・一時設定・backendログ・許可設定を削除し、専用プロセスの残存がないことも確認しました。
+この結果は当該環境の取得成功であり、方式間の性能比較や物理GPU／機器の網羅的保証ではありません。
+
+追加E2Eのブラウザー確認自体はソース登録ですが、別のネイティブ画素テストで
+`obs-browser.dll`／CEF、`image-source.dll`、`obs-ffmpeg.dll`、`obs-text.dll`（GDI+）、`obs-filters.dll`、D3D11、x264／録画出力の経路を確認しています。
+画素テストは外部資源なしのHTMLと合成素材、一時的なbackendプロファイルのみを使用します。
+合成MP4はBT.709を明示し、H.264／YUV変換を考慮したRGB許容差30で比較します。
+ミキサーE2Eは表示と設定の検証です。メディアとブラウザーの合成音声は録画・復号で非無音を確認しましたが、
+実デバイスの音声出力、音声品質は検証していません。ブラウザー音声はOBSへ迂回し、スピーカー監視を無効にしています。
+実配信と外部URLのブラウザー作成テストは除外していますが、共通の起動処理では
+既定の音声・カメラデバイスにアクセスする可能性があります。
+E2Eの集計には対象名に一致しない空のテストファイルも含まれるため、上記件数は実行した名前付きテストのみです。
+
+この確認は性能比較、実際の配信、外部Webページ、
+物理接続機器／DXGI・WGCキャプチャの網羅確認、RTVCの実利用、
+自然終了の厳密な保証、インストール済み配布物の受入検証を代替しません。
+既存のStreamlabs／ソースビルドupstream構成は残してあります。
+
 # OBS bridge の opt-in 配布資産
 
 通常の `package:*` は従来の obs-studio-node を使用します。bridge へ暗黙に切り替えません。
@@ -411,19 +504,19 @@ recorder は入力再照合、必須 core / graphics / plugins / x64 helpers、b
 
 Windows 対象の未初期化 gitlink は11件です。commit は準備 report に固定値で保存します:
 
-| source | 固定 commit |
-| --- | --- |
-| mediasoup-connector | `55a3aaeaeed4e8bc7849de0022ed304a4774ae0d` |
-| motion-effect | `5e83933a2454ed74b601c03575f5edc2e9938f10` |
-| obs-browser | `1e56b6b49ca0ea3fb6c539d03e925a063207cd58` |
-| obs-ndi | `cb4d3776f81f58a99fc327f56261e2813b2ee902` |
-| obs-openvr | `830a9f003db04eeb8d8459613ee748f15320691a` |
-| obs-outputs/ftl-sdk | `d0c8469f66806b5ea738d607f7d2b000af8b1129` |
-| obs-websocket | `56865bb928f92dc7c85dee9772b06e03f5e38bec` |
-| sl-vst | `87e337a70a7ee3e3fdc6f21fb740004a5f306577` |
-| slobs-virtual-cam | `705be3ee724f1a34f03d1c8527a5c7320603a569` |
+| source                    | 固定 commit                                |
+| ------------------------- | ------------------------------------------ |
+| mediasoup-connector       | `55a3aaeaeed4e8bc7849de0022ed304a4774ae0d` |
+| motion-effect             | `5e83933a2454ed74b601c03575f5edc2e9938f10` |
+| obs-browser               | `1e56b6b49ca0ea3fb6c539d03e925a063207cd58` |
+| obs-ndi                   | `cb4d3776f81f58a99fc327f56261e2813b2ee902` |
+| obs-openvr                | `830a9f003db04eeb8d8459613ee748f15320691a` |
+| obs-outputs/ftl-sdk       | `d0c8469f66806b5ea738d607f7d2b000af8b1129` |
+| obs-websocket             | `56865bb928f92dc7c85dee9772b06e03f5e38bec` |
+| sl-vst                    | `87e337a70a7ee3e3fdc6f21fb740004a5f306577` |
+| slobs-virtual-cam         | `705be3ee724f1a34f03d1c8527a5c7320603a569` |
 | win-dshow/libdshowcapture | `792892659bdc55eaca85aad1c87ef484d737e7af` |
-| win-spout | `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22` |
+| win-spout                 | `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22` |
 
 固定 deps には Qt6Config.cmake / cef_version.h / libcef.lib / libvlc.lib / libfdk-aac.lib がありません。
 buildspec の Windows-x64 archive pins は prebuilt `2024-09-10v4`:
@@ -463,8 +556,10 @@ backend は `runtime\obs_backend.exe` として配置します。固定 libobs �
 main は window 作成前に次を呼びます（main 接続はこの module の呼び出し側の責務）:
 
 ```js
-require('./bin/obs-bridge-package').configurePackagedBridgeEnvironment(
-  process.resourcesPath, require('./package.json'), process.env,
+require("./bin/obs-bridge-package").configurePackagedBridgeEnvironment(
+  process.resourcesPath,
+  require("./package.json"),
+  process.env,
 );
 ```
 
@@ -532,23 +627,23 @@ UTF-16 の DLL import 一覧であり、license 本文ではありません。�
 
 ### 公開阻止要因（告知補完後も未受入）
 
-| 配布対象 / ローカル証拠 | 不足 / 必要な受入 |
-| --- | --- |
+| 配布対象 / ローカル証拠                                                                                                 | 不足 / 必要な受入                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ffmpeg.exe`/`ffprobe.exe`, avcodec-61 / avdevice-61 / avfilter-10 / avformat-61 / avutil-59 / swscale-8 / swresample-5 | `ffmpeg -version` は n7.0、MSVC 19.41.34120、`--enable-gpl --enable-version3 --enable-shared --disable-static`。`ffmpeg -L` は GPLv3-or-later。deps には GPLv2 と MAINTAINERS だけで GPLv3本文が欠落（本体 GPLv3 は別途保持）。FFmpeg固有の完全な告知・変更履歴・対応ソース・再現可能な build scripts を提供すること。 |
-| FFmpeg 有効 codec/transport | configure は libaom、libsvtav1、libtheora、libmp3lame、libx264、libopus、libvorbis、libvpx、librist、libsrt、zlib を有効化。runtime に独立 DLL のない codec も静的組込みを含め exact revision/config と対応ソースが未取得。PATENTS保持は特許許諾確認を意味しない。 |
-| `libx264-164.dll` | PE version `0.164.3106 eaa68fa`。COPYING/AUTHORS は保持済み。対応 commit の完全なソースと build/config、GPL条件履行が不足。 |
-| `libcurl.dll`, `librist.dll`, `srt.dll`, `zlib.dll`, `datachannel.dll` | 原典告知を保持済みだが exact source revision/build・TLS/crypto 等の静的推移依存が未確認。libdatachannel の MPL 条件、SRT の追加条件、mbedtls等の組込み有無もレビューが必要。 |
-| `text-freetype2.dll` 等 | FreeType LICENSE.TXT が参照する `FTL.TXT`、BDF/PCF README 等は deps 内にない。GPLv2 は保持するが選択条件/静的依存/ソース不足。plugin と deps の対応は binary hash で証明していない。 |
-| `libcef.dll`, `chrome_elf.dll`, `libEGL.dll`, `libGLESv2.dll`, `obs-browser.dll`/page.exe | PE は CEF `103.0.0-5060-shared-textures.2594+gc69ad37` / Chromium `103.0.5060.134`、ANGLE `2.1.18629`, commit `53e1711046b8`。CEF/Chromium/ANGLE の完全な第三者 notice と対応 source/build は取得済み SDK/deps/runtime にない。 |
-| `openvr_api.dll`, `win-openvr.dll` | PE OpenVR `2.12.14`。Valve OpenVR の原典告知/対応source、plugin条件が不足。 |
-| `Spout.dll`, `SpoutDX.dll`, `SpoutLibrary.dll`, `win-spout.dll` | runtime に存在するが exact version、Spout SDK と plugin の告知/対応source が不足。 |
-| `obs-ndi.dll`, `decklink.dll`, `coreaudio-encoder.dll`, `vlc-video.dll`, `obs-vst.dll`/win-streamlabs-vst.exe | NDI SDK、DeckLink、CoreAudio、VLC、VST の再配布/第三者SDK条件・実際のリンク版数/ソースを未確認。DeckLink原典表示だけでは他SDKを満たさない。SDK buildspec の VLC 3.0.8 は現binary版数の証明ではない。 |
-| `mediasoup-connector.dll`, `obs-webrtc.dll` | buildspec は libmediasoupclient 3.4.3 / WebRTC m120（OpenSSL 1.1.1c / gRPC v1.47.0 も指定）。各 exact binary 対応の complete notices、BoringSSL等推移依存、対応source が不足。指定があるだけでは現binaryに含まれると断定しない。 |
-| `obs-qsv11.dll`, obs-amf-test.exe / obs-nvenc-test.exe / obs-qsv-test.exe | QSV/AMF/NV/VPL告知は保持するが各実binary対応の版数/ソース/SDK条件が不足。 |
-| SDK submodules / plugins | `git submodule status` は11項目が未初期化（`-`）: mediasoup-connector, motion-effect, obs-browser, obs-ndi, obs-openvr, ftl-sdk, obs-websocket, sl-vst, slobs-virtual-cam, libdshowcapture, win-spout。`.gitmodules` と固定SDK gitlinkだけでは対応source提供にならない。 |
-| resources | 現runtimeは `roboto.png`, `overflow-day-mode.png`, `overflow-night-mode.png`。元OSNのPSD等も含め作者・原典・再配布/変更条件が不明。Robotoフォントの告知も現runtimeにはない。 |
-| bridge addon/backend, 修正版 libobs, 全plugins | 通信専用N-APIと別exeでもライセンス履行を免除しない。SDK原典はローカルにあるが完全ソースをpackageしておらず、patch/wrapperのみでは不十分。submodules、依存source、toolchain/build設定、配布版に対応したsource提供方法と真正性の受入が必要。 |
-| 製品配布 | signed / installed package、空環境再構築、startup / sources / recording / streaming / shutdown は未受入。 |
+| FFmpeg 有効 codec/transport                                                                                             | configure は libaom、libsvtav1、libtheora、libmp3lame、libx264、libopus、libvorbis、libvpx、librist、libsrt、zlib を有効化。runtime に独立 DLL のない codec も静的組込みを含め exact revision/config と対応ソースが未取得。PATENTS保持は特許許諾確認を意味しない。                                                     |
+| `libx264-164.dll`                                                                                                       | PE version `0.164.3106 eaa68fa`。COPYING/AUTHORS は保持済み。対応 commit の完全なソースと build/config、GPL条件履行が不足。                                                                                                                                                                                            |
+| `libcurl.dll`, `librist.dll`, `srt.dll`, `zlib.dll`, `datachannel.dll`                                                  | 原典告知を保持済みだが exact source revision/build・TLS/crypto 等の静的推移依存が未確認。libdatachannel の MPL 条件、SRT の追加条件、mbedtls等の組込み有無もレビューが必要。                                                                                                                                           |
+| `text-freetype2.dll` 等                                                                                                 | FreeType LICENSE.TXT が参照する `FTL.TXT`、BDF/PCF README 等は deps 内にない。GPLv2 は保持するが選択条件/静的依存/ソース不足。plugin と deps の対応は binary hash で証明していない。                                                                                                                                   |
+| `libcef.dll`, `chrome_elf.dll`, `libEGL.dll`, `libGLESv2.dll`, `obs-browser.dll`/page.exe                               | PE は CEF `103.0.0-5060-shared-textures.2594+gc69ad37` / Chromium `103.0.5060.134`、ANGLE `2.1.18629`, commit `53e1711046b8`。CEF/Chromium/ANGLE の完全な第三者 notice と対応 source/build は取得済み SDK/deps/runtime にない。                                                                                        |
+| `openvr_api.dll`, `win-openvr.dll`                                                                                      | PE OpenVR `2.12.14`。Valve OpenVR の原典告知/対応source、plugin条件が不足。                                                                                                                                                                                                                                            |
+| `Spout.dll`, `SpoutDX.dll`, `SpoutLibrary.dll`, `win-spout.dll`                                                         | runtime に存在するが exact version、Spout SDK と plugin の告知/対応source が不足。                                                                                                                                                                                                                                     |
+| `obs-ndi.dll`, `decklink.dll`, `coreaudio-encoder.dll`, `vlc-video.dll`, `obs-vst.dll`/win-streamlabs-vst.exe           | NDI SDK、DeckLink、CoreAudio、VLC、VST の再配布/第三者SDK条件・実際のリンク版数/ソースを未確認。DeckLink原典表示だけでは他SDKを満たさない。SDK buildspec の VLC 3.0.8 は現binary版数の証明ではない。                                                                                                                   |
+| `mediasoup-connector.dll`, `obs-webrtc.dll`                                                                             | buildspec は libmediasoupclient 3.4.3 / WebRTC m120（OpenSSL 1.1.1c / gRPC v1.47.0 も指定）。各 exact binary 対応の complete notices、BoringSSL等推移依存、対応source が不足。指定があるだけでは現binaryに含まれると断定しない。                                                                                       |
+| `obs-qsv11.dll`, obs-amf-test.exe / obs-nvenc-test.exe / obs-qsv-test.exe                                               | QSV/AMF/NV/VPL告知は保持するが各実binary対応の版数/ソース/SDK条件が不足。                                                                                                                                                                                                                                              |
+| SDK submodules / plugins                                                                                                | `git submodule status` は11項目が未初期化（`-`）: mediasoup-connector, motion-effect, obs-browser, obs-ndi, obs-openvr, ftl-sdk, obs-websocket, sl-vst, slobs-virtual-cam, libdshowcapture, win-spout。`.gitmodules` と固定SDK gitlinkだけでは対応source提供にならない。                                               |
+| resources                                                                                                               | 現runtimeは `roboto.png`, `overflow-day-mode.png`, `overflow-night-mode.png`。元OSNのPSD等も含め作者・原典・再配布/変更条件が不明。Robotoフォントの告知も現runtimeにはない。                                                                                                                                           |
+| bridge addon/backend, 修正版 libobs, 全plugins                                                                          | 通信専用N-APIと別exeでもライセンス履行を免除しない。SDK原典はローカルにあるが完全ソースをpackageしておらず、patch/wrapperのみでは不十分。submodules、依存source、toolchain/build設定、配布版に対応したsource提供方法と真正性の受入が必要。                                                                             |
+| 製品配布                                                                                                                | signed / installed package、空環境再構築、startup / sources / recording / streaming / shutdown は未受入。                                                                                                                                                                                                              |
 
 `licenses\dependency-headers` は完全な対応ソースではありません。
 告知が見つかったことと許諾条件が満たされたことを分離し、manifest は

@@ -35,30 +35,121 @@ test('validates generated runtime provenance and rejects changed binaries', () =
   expect(() => validateBridgeRuntime(paths)).toThrow('provenance');
 });
 
-function upstreamPaths(): BridgeRuntimePaths {
-  const runtime = path.join(directory, 'upstream', 'bin', '64bit');
+function upstreamPaths(supplier: 'upstream' | 'official' = 'upstream'): BridgeRuntimePaths {
+  const root = path.join(directory, supplier);
+  const runtime = path.join(root, 'bin', '64bit');
   mkdirSync(runtime, { recursive: true });
-  const data = path.join(directory, 'upstream', 'data', 'libobs');
+  const data = path.join(root, 'data', 'libobs');
   mkdirSync(data, { recursive: true });
   writeFileSync(path.join(data, 'default.effect'), 'fixture');
   for (const plugin of ['image-source', 'obs-browser', 'obs-ffmpeg', 'obs-filters',
     'obs-outputs', 'obs-x264', 'obs-text', 'obs-transitions', 'win-capture',
     'win-dshow', 'win-wasapi', 'rtmp-services']) {
-    const folder = path.join(directory, 'upstream', 'obs-plugins', '64bit');
+    const folder = path.join(root, 'obs-plugins', '64bit');
     mkdirSync(folder, { recursive: true });
     writeFileSync(path.join(folder, `${plugin}.dll`), 'fixture');
   }
   for (const name of ['obs-browser-page.exe', 'libcef.dll']) {
-    writeFileSync(path.join(directory, 'upstream', 'obs-plugins', '64bit', name), 'fixture');
+    writeFileSync(path.join(root, 'obs-plugins', '64bit', name), 'fixture');
   }
   for (const name of ['obs.dll', 'obs-ffmpeg-mux.exe']) writeFileSync(path.join(runtime, name), 'fixture');
   const hash = createHash('sha256').update('fixture').digest('hex');
-  writeFileSync(path.join(runtime, 'upstream-runtime-provenance.json'), '\uFEFF' + JSON.stringify({
-    version: '30.2.3', commit: '144599fbff18e348652ccadfc3ca08794a03d970',
+  writeFileSync(path.join(runtime, `${supplier}-runtime-provenance.json`), '\uFEFF' + JSON.stringify({
+    version: '30.2.3',
+    ...(supplier === 'official' ? {
+      schemaVersion: 1, supplier: 'official', sdkSourceCommit: '144599fbff18e348652ccadfc3ca08794a03d970',
+      runtimeArchiveSha256: 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b',
+      excludedModules: ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
+        'aja', 'decklink', 'decklink-captions', 'obs-websocket', 'obs-vst'],
+      releaseReady: false,
+    } : { commit: '144599fbff18e348652ccadfc3ca08794a03d970' }),
     obsSha256: hash, muxHelperSha256: hash,
   }));
   return { ...paths, runtime };
 }
+
+test('creates an official runtime owner without an upstream marker and restores PATH on spawn', () => {
+  const official = upstreamPaths('official');
+  const environment = { PATH: 'original-path' };
+  const addon: NativeTransportAddon = { create: jest.fn(() => {
+    expect(environment.PATH).toBe(`${official.runtime};original-path`);
+    return { request: jest.fn(), close: jest.fn() };
+  }) };
+  const load = jest.fn(() => addon);
+  const owner = createRuntimeOwner(official, load, jest.fn(), environment);
+  expect(load).toHaveBeenCalledWith(official.addon);
+  owner.IPC.host('official');
+  expect(environment.PATH).toBe('original-path');
+  expect(addon.create).toHaveBeenCalledTimes(1);
+  expect(() => validateBridgeRuntime(paths)).not.toThrow();
+});
+
+test.each(['obs.dll', 'obs-ffmpeg-mux.exe'])('rejects changed official binary %s before loading an addon', file => {
+  const official = upstreamPaths('official');
+  writeFileSync(path.join(official.runtime, file), 'changed');
+  const load = jest.fn();
+  expect(() => createRuntimeOwner(official, load, jest.fn())).toThrow('provenance');
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['schemaVersion', 2], ['supplier', 'upstream'], ['version', '30.2.4'],
+  ['sdkSourceCommit', 'wrong'], ['runtimeArchiveSha256', 'wrong'],
+  ['releaseReady', true], ['excludedModules', []],
+  ['obsSha256', 'wrong'], ['muxHelperSha256', 'wrong'],
+])('rejects invalid official receipt field %s', (field, value) => {
+  const official = upstreamPaths('official');
+  const { readFileSync } = require('node:fs');
+  const manifest = path.join(official.runtime, 'official-runtime-provenance.json');
+  const receipt = JSON.parse(readFileSync(manifest, 'utf8').replace(/^\uFEFF/, ''));
+  writeFileSync(manifest, JSON.stringify({ ...receipt, [field as string]: value }));
+  const load = jest.fn();
+  expect(() => createRuntimeOwner(official, load, jest.fn())).toThrow('provenance');
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each([
+  'data/libobs/default.effect', 'obs-plugins/64bit/obs-text.dll',
+  'obs-plugins/64bit/obs-browser-page.exe', 'obs-plugins/64bit/libcef.dll',
+  'bin/64bit/obs.dll', 'bin/64bit/obs-ffmpeg-mux.exe', 'bin/64bit/official-runtime-provenance.json',
+])('rejects missing official asset %s before loading an addon', file => {
+  const official = upstreamPaths('official');
+  rmSync(path.join(directory, 'official', file));
+  const load = jest.fn();
+  expect(() => createRuntimeOwner(official, load, jest.fn())).toThrow('missing');
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each(['', '{}', '{invalid'])('rejects malformed official provenance without falling back: %s', receipt => {
+  const official = upstreamPaths('official');
+  writeFileSync(path.join(official.runtime, 'official-runtime-provenance.json'), receipt);
+  const load = jest.fn();
+  expect(() => createRuntimeOwner(official, load, jest.fn())).toThrow('provenance');
+  expect(load).not.toHaveBeenCalled();
+});
+
+test('rejects conflicting official and upstream markers', () => {
+  const official = upstreamPaths('official');
+  writeFileSync(path.join(official.runtime, 'upstream-runtime-provenance.json'), '{}');
+  const load = jest.fn();
+  expect(() => createRuntimeOwner(official, load, jest.fn())).toThrow('ambiguous');
+  expect(load).not.toHaveBeenCalled();
+});
+
+test.each(['dll', 'pdb'])('rejects excluded official modules: %s', extension => {
+  const official = upstreamPaths('official');
+  writeFileSync(path.join(directory, 'official', 'obs-plugins', '64bit', `frontend-tools.${extension}`), 'fixture');
+  expect(() => validateBridgeRuntime(official)).toThrow('provenance');
+});
+
+test('revalidates official runtime before spawning the backend', () => {
+  const official = upstreamPaths('official');
+  const addon: NativeTransportAddon = { create: jest.fn() };
+  const owner = createRuntimeOwner(official, () => addon, jest.fn());
+  writeFileSync(path.join(official.runtime, 'obs-ffmpeg-mux.exe'), 'changed');
+  expect(() => owner.IPC.host('official')).toThrow('provenance');
+  expect(addon.create).not.toHaveBeenCalled();
+});
 
 test('validates upstream layout and rejects modified binaries without weakening fork validation', () => {
   const upstream = upstreamPaths();

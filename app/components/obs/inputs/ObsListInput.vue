@@ -13,7 +13,7 @@
         :data-test="testingAnchor"
         :value="currentValue"
         :disabled="value.enabled === false"
-        :options="value.options"
+        :options="selectableOptions"
         label="description"
         track-by="value"
         :placeholder="placeholder || $t('settings.listPlaceholder')"

@@ -296,6 +296,27 @@ test('upstream packaged layout resolves backend beside obs.dll after relocation'
   expect(environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(environment.NAIR_OBS_BRIDGE_RUNTIME, 'obs_backend.exe'));
 });
 
+test('official packaged layout requires its own supplier marker after relocation', () => {
+  const plan = prepare();
+  plan.assets = plan.assets.map(asset => ({ ...asset, path: asset.path.startsWith('runtime' + path.sep)
+    ? path.join('runtime', 'bin', '64bit', path.relative('runtime', asset.path)) : asset.path }));
+  const provenance = plan.assets.find(asset => asset.path.endsWith('mux-sdk-provenance.json'));
+  provenance.path = path.join('runtime', 'bin', '64bit', 'official-runtime-provenance.json');
+  plan.manifest.supplier = 'official';
+  plan.manifest.runtimeDirectory = 'runtime/bin/64bit';
+  plan.manifest.files = plan.assets.map(({ path, sha256 }) => ({ path, sha256 }));
+  plan.manifestBytes = Buffer.from(JSON.stringify(plan.manifest));
+  plan.manifestSha256 = hash(plan.manifestBytes);
+  const directory = copyBridgePackage(plan, resources);
+  const environment = {};
+  configurePackagedBridgeEnvironment(resources, metadata(plan), environment);
+  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime', 'bin', '64bit'));
+  delete plan.manifest.supplier;
+  plan.manifestBytes = Buffer.from(JSON.stringify(plan.manifest));
+  put(path.join(directory, 'package-manifest.json'), plan.manifestBytes);
+  expect(() => verifyPackagedBridge(directory, hash(plan.manifestBytes))).toThrow(/missing manifest asset/);
+});
+
 test('stage interruption leaves launch disabled and requires inspection before retry', () => {
   const options = { build, runtime, source, resources };
   const launch = jest.fn();

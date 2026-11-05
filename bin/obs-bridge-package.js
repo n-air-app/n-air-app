@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { verifyUpstreamRtvc } = require('./obs-bridge-rtvc');
+const { verifyOfficialRuntime, matchesManifestHash } = require('./obs-bridge-official');
 
 const root = path.resolve(__dirname, '..');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -58,6 +59,9 @@ function prepareBridgePackage(options = {}) {
     throw new Error('Bridge package: configured runtime must be absolute');
   }
   const runtime = path.resolve(options.runtime || process.env.NAIR_OBS_BRIDGE_RUNTIME || configuredRuntime || path.join(build, 'mux-runtime'));
+  if (fs.existsSync(path.join(runtime, 'official-runtime-provenance.json'))) {
+    return prepareOfficialPackage(build, runtime, options);
+  }
   if (fs.existsSync(path.join(runtime, 'upstream-runtime-provenance.json'))) {
     return prepareUpstreamPackage(build, runtime, options);
   }
@@ -175,6 +179,36 @@ function prepareBridgePackage(options = {}) {
     licenseReview: { releaseReady: false, notice: 'licenses/PACKAGING-NOTICES.md', dependencies: dependencyReview },
     files: assets.map(({ path: file, sha256 }) => ({ path: file, sha256 })),
   };
+  const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+  return { assets, manifest, manifestBytes, manifestSha256: hash(manifestBytes) };
+}
+
+function prepareOfficialPackage(build, runtime, options) {
+  const inputsDirectory = path.dirname(path.resolve(options.source || process.env.NAIR_OBS_BRIDGE_SDK_SOURCE
+    || path.join(root, '.local', 'obs-official-30.2.3-inputs', 'obs-source')));
+  const runtimeRoot = path.join(build, 'official-runtime');
+  if (runtime !== path.join(runtimeRoot, 'bin', '64bit')) throw new Error('Bridge package: invalid official runtime layout');
+  const inputsFile = path.join(root, 'scripts', 'obs-official-inputs.json');
+  const ownerHash = fs.readFileSync(requireFile(path.join(build, 'obs-official-build-owner.txt')), 'utf8').trim();
+  if (!matchesManifestHash(inputsFile, ownerHash)) throw new Error('Bridge package: official build ownership mismatch');
+  const verified = verifyOfficialRuntime(inputsDirectory, runtimeRoot);
+  const assets = [];
+  const add = (from, to) => assets.push({ from: requireFile(from), path: to, sha256: hash(fs.readFileSync(from)) });
+  add(path.join(build, 'obs_bridge.node'), 'obs_bridge.node');
+  add(path.join(build, 'obs_backend.exe'), path.join('runtime', 'bin', '64bit', 'obs_backend.exe'));
+  if (fs.existsSync(path.join(build, 'nair_windows.node'))) add(path.join(build, 'nair_windows.node'), 'nair_windows.node');
+  for (const file of verified.files) add(file.from, path.join('runtime', file.path));
+  for (const file of ['obs-official-inputs.json', 'obs-upstream-preview-inputs.json']) {
+    add(path.join(root, 'scripts', file), path.join('licenses', 'build-inputs', file));
+  }
+  add(path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json'), path.join('licenses', 'build-inputs', 'rtvc-inputs.json'));
+  add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
+  add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
+  const manifest = { version: 1, backend: 'bridge', supplier: 'official', runtimeDirectory: 'runtime/bin/64bit',
+    sdk: { repository: verified.pins.source.repository, tag: verified.pins.source.tag,
+      sdkSourceCommit: verified.pins.source.commit, provenance: verified.provenance },
+    licenseReview: { releaseReady: false, notice: 'licenses/PACKAGING-NOTICES.md' },
+    files: assets.map(({ path: file, sha256 }) => ({ path: file, sha256 })) };
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
   return { assets, manifest, manifestBytes, manifestSha256: hash(manifestBytes) };
 }
@@ -348,8 +382,12 @@ function verifyPackagedBridge(directory, manifestSha256) {
     throw new Error('Bridge package: invalid runtime directory');
   }
   const runtime = manifest.runtimeDirectory || 'runtime';
+  if (manifest.supplier !== undefined && manifest.supplier !== 'official') throw new Error('Bridge package: invalid explicit supplier');
+  if (manifest.supplier === 'official' && !manifest.runtimeDirectory) throw new Error('Bridge package: official runtime directory required');
+  const marker = manifest.supplier === 'official' ? 'official-runtime-provenance.json'
+    : manifest.runtimeDirectory ? 'upstream-runtime-provenance.json' : 'mux-sdk-provenance.json';
   for (const file of ['obs_bridge.node', path.join(runtime, 'obs_backend.exe'), path.join(runtime, 'obs.dll'),
-    path.join(runtime, manifest.runtimeDirectory ? 'upstream-runtime-provenance.json' : 'mux-sdk-provenance.json')]) {
+    path.join(runtime, marker)]) {
     if (!names.has(file)) throw new Error(`Bridge package: missing manifest asset ${file}`);
   }
   const actual = walk(directory).filter(file => file !== 'package-manifest.json');

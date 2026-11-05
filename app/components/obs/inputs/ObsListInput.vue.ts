@@ -21,6 +21,9 @@ const ObsListInput = defineComponent({
     };
   },
   computed: {
+    selectableOptions(): IObsListOption<TObsValue>[] {
+      return this.value.options.filter(option => option.enabled !== false);
+    },
     currentValue(): IObsListOption<TObsValue> | string {
       const option = this.value.options.find((opt: IObsListOption<TObsValue>) => this.value.value === opt.value);
       if (option) return option;
@@ -33,6 +36,7 @@ const ObsListInput = defineComponent({
       this.$emit('input', eventData);
     },
     onInputHandler(option: IObsListOption<string>) {
+      if (option?.enabled === false) return;
       this.emitInput({ ...this.value, value: option ? option.value : undefined });
     },
   },

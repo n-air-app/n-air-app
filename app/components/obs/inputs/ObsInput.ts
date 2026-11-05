@@ -69,6 +69,7 @@ export interface IObsListInput<TValue> extends IObsInput<TValue> {
 export interface IObsListOption<TValue> {
   description: string;
   value: TValue;
+  enabled?: boolean;
 }
 
 export interface IObsPathInputValue extends IObsInput<string> {
@@ -401,6 +402,7 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
       (formItem as IObsListInput<TObsValue>).options = obsProp.details.items.map((option) => {
         return {
           value: option.value,
+          enabled: (option as typeof option & { enabled?: boolean }).enabled,
           description: $t(`source-props.${sourceType}['${name}']['${option.value}']`, {
             fallback: option.name,
           }),

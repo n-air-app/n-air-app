@@ -13,7 +13,7 @@ const addon = require(process.env.OBS_BRIDGE_ADDON);
 
 test('real libobs input lifecycle uses framed synchronous transport', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'nair-libobs-'));
-  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n[Video]\nBaseCX=640\nBaseCY=360\nOutputCX=320\nOutputCY=180\nFPSType=2\nFPSNum=30000\nFPSDen=1001\n');
   const connection = addon.create(process.env.OBS_BRIDGE_BACKEND, [], () => {});
   let sequence = 0;
   function request(operation, args = []) {
@@ -66,7 +66,46 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
     assert.throws(() => request('source.propertyClicked', [source.id, 'missing']), { code: 'invalid_property' });
     request('source.release', [initializedAudioFilter.id]);
     assert.throws(() => request('source.properties', [initializedAudioFilter.id]), { code: 'invalid_reference' });
-    assert.throws(() => request('filter.create', ['color_filter_v2', '映像未初期化', {}]), { code: 'not_initialized' });
+    if (process.env.OBS_BRIDGE_SUPPLIER === 'upstream') {
+      const initial = request('backend.contextInfo').video;
+      assert.equal(initial.baseWidth, 640);
+      assert.equal(initial.baseHeight, 360);
+      assert.equal(initial.outputWidth, 320);
+      assert.equal(initial.outputHeight, 180);
+      assert.equal(initial.fpsNum, 30000);
+      assert.equal(initial.fpsDen, 1001);
+      assert.equal(initial.fpsType, 2);
+      const canvas = request('video.create');
+      assert.deepEqual(request('video.get', [canvas.id, 'video']), initial);
+      request('video.destroy', [canvas.id]);
+      const videoFilter = request('filter.create', ['color_filter_v2', '初期化済み映像', {}]);
+      request('source.release', [videoFilter.id]);
+      const monitor = request('source.create', ['monitor_capture', '方式設定のみ', { monitor_id: 'DUMMY' }]);
+      assert.equal(request('source.get', [monitor.id, 'showing']), false);
+      const properties = request('source.properties', [monitor.id]);
+      const method = properties.find(property => property.name === 'method');
+      assert.ok(method, 'Modern DXGI/WGC implementation must be registered at startup');
+      assert.equal(method.value, 0);
+      assert.deepEqual(method.details.items.map(item => item.value), [0, 1, 2]);
+      assert.ok(properties.some(property => property.name === 'monitor_id'));
+      for (const value of [1, 2, 0]) {
+        request('source.update', [monitor.id, { method: value }]);
+        assert.equal(request('source.get', [monitor.id, 'settings']).method, value);
+        assert.equal(request('source.get', [monitor.id, 'showing']), false);
+      }
+      request('source.update', [monitor.id, { monitor: 0, monitor_id: 'explicit-missing-id', method: 2 }]);
+      assert.equal(request('source.get', [monitor.id, 'settings']).monitor_id, 'explicit-missing-id');
+      request('source.update', [monitor.id, { monitor: -1 }]);
+      assert.equal(request('source.get', [monitor.id, 'settings']).monitor_id, 'DUMMY');
+      assert.equal(request('source.get', [monitor.id, 'settings']).method, 2);
+      request('source.release', [monitor.id]);
+      const legacy = request('source.createPrivate', ['monitor_capture', '無効な旧画面番号', { monitor: 2147483647 }]);
+      assert.equal(request('source.get', [legacy.id, 'settings']).monitor_id, 'DUMMY');
+      assert.equal(request('source.properties', [legacy.id]).find(property => property.name === 'method').value, 0);
+      request('source.release', [legacy.id]);
+    } else {
+      assert.throws(() => request('filter.create', ['color_filter_v2', '映像未初期化', {}]), { code: 'not_initialized' });
+    }
     assert.throws(() => request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 7 }]), { code: 'invalid_argument' });
     assert.equal(request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 2 }]), true);
     assert.equal(request('backend.resetVideo', [{

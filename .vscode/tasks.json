@@ -2,6 +2,13 @@
   "tasks": [
     {
       "type": "cmake",
+      "label": "CMake: configure official",
+      "command": "configure",
+      "preset": "obs-bridge-official",
+      "problemMatcher": []
+    },
+    {
+      "type": "cmake",
       "label": "CMake: configure upstream",
       "command": "configure",
       "preset": "obs-bridge-upstream",

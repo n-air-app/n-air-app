@@ -56,7 +56,11 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(facade.Global.locale, 'ja-JP');
     assert.throws(() => facade.NodeObs.SetWorkingDirectory(runtime), { code: 'already_initialized' });
     for (const property of ['laggedFrames', 'totalFrames']) {
-      assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
+      if (process.env.OBS_BRIDGE_SUPPLIER === 'upstream') {
+        assert.equal(typeof session.request('global.get', [property]), 'number');
+      } else {
+        assert.throws(() => session.request('global.get', [property]), { code: 'not_initialized' });
+      }
     }
     for (const channel of [-1, 0.5, 4294967296]) {
       assert.throws(() => session.request('global.setOutputSource', [channel, null]), { code: 'out_of_bounds' });
@@ -129,7 +133,11 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(typeof source.configurable, 'boolean');
     assert.equal(source.settings.width, 320);
     assert.equal(source.slowUncachedSettings.height, 180);
-    assert.throws(() => FilterFactory.create('color_filter_v2', '映像未初期化'), { code: 'not_initialized' });
+    if (process.env.OBS_BRIDGE_SUPPLIER === 'upstream') {
+      FilterFactory.create('color_filter_v2', '初期化済み映像').release();
+    } else {
+      assert.throws(() => FilterFactory.create('color_filter_v2', '映像未初期化'), { code: 'not_initialized' });
+    }
     assert.equal(session.request('backend.resetVideo', [{
       graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
       baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
