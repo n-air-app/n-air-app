@@ -19,7 +19,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host', 'runtime-owner']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host', 'runtime-owner']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -283,6 +283,16 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.deepEqual(slideshow.properties.get('files').value, slideFiles);
     slideshow.release();
     assert.throws(() => filesProperty.modified({ files: [] }), { code: 'invalid_reference' });
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const name = `slideshow lifecycle ${attempt}`;
+      const repeated = InputFactory.create('slideshow', name, { files: slideFiles, transition: 'fade' });
+      repeated.update({ files: [], transition: 'cut' });
+      repeated.update({ files: slideFiles, transition: 'fade' });
+      repeated.release();
+      assert.throws(() => repeated.name, { code: 'invalid_handle' });
+      await delay(100);
+      assert.equal(InputFactory.fromName(name), null);
+    }
 
     const textType = InputFactory.types().find(type => /^text_gdiplus(?:_v\d+)?$/.test(type));
     assert.ok(textType, 'Windows runtime must expose a text_gdiplus source');
@@ -371,94 +381,105 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.deepEqual(scene.getItems().map(value => value.id), [sibling.id, item.id]);
     const { resolveVideoContext } = require(path.join(directory, 'video-facade.js'));
     const { VideoFactory } = facade;
-    const firstCanvas = VideoFactory.create();
-    const secondCanvas = VideoFactory.create();
-    const canvasSettings = {
-      fpsNum: 30, fpsDen: 1, baseWidth: 320, baseHeight: 180,
-      outputWidth: 320, outputHeight: 180, outputFormat: 2,
-      colorspace: 2, range: 1, scaleType: 2, fpsType: 2,
-    };
-    firstCanvas.video = canvasSettings;
-    secondCanvas.video = canvasSettings;
-    const firstCanvasId = resolveVideoContext(session, firstCanvas);
-    const secondCanvasId = resolveVideoContext(session, secondCanvas);
-    assert.equal(item.streamVisible, true);
-    assert.equal(item.recordingVisible, true);
-    assert.throws(() => item.video, { code: 'invalid_reference' });
     const initial = {
       name: 'Ignored', scaleX: -1, scaleY: 2, visible: false, x: 12, y: -24, rotation: 90,
       crop: { left: 1, top: 2, right: 3, bottom: 4 }, streamVisible: false, recordingVisible: true,
       scaleFilter: 2, blendingMode: 2, blendingMethod: 1,
     };
-    const canvasItem = scene.add(retained, initial, firstCanvas);
-    assert.ok(canvasItem);
-    assert.deepEqual(canvasItem.position, { x: 12, y: -24 });
-    assert.deepEqual(canvasItem.scale, { x: -1, y: 2 });
-    assert.equal(canvasItem.rotation, 90);
-    assert.deepEqual(canvasItem.crop, initial.crop);
-    assert.equal(canvasItem.visible, false);
-    assert.equal(canvasItem.streamVisible, false);
-    assert.equal(canvasItem.recordingVisible, true);
-    assert.equal(canvasItem.scaleFilter, 2);
-    assert.equal(canvasItem.blendingMode, 2);
-    assert.equal(canvasItem.blendingMethod, 1);
-    assert.equal(resolveVideoContext(session, canvasItem.video), firstCanvasId);
-    assert.notEqual(canvasItem.video, firstCanvas);
-    const plainTransformItem = scene.add(retained, initial);
-    assert.ok(plainTransformItem);
-    assert.equal(plainTransformItem.streamVisible, false);
-    assert.throws(() => plainTransformItem.video, { code: 'invalid_reference' });
-    plainTransformItem.remove();
+    if (process.env.OBS_BRIDGE_SUPPLIER !== 'upstream') {
+      const firstCanvas = VideoFactory.create();
+      const secondCanvas = VideoFactory.create();
+      const canvasSettings = {
+        fpsNum: 30, fpsDen: 1, baseWidth: 320, baseHeight: 180,
+        outputWidth: 320, outputHeight: 180, outputFormat: 2,
+        colorspace: 2, range: 1, scaleType: 2, fpsType: 2,
+      };
+      firstCanvas.video = canvasSettings;
+      secondCanvas.video = canvasSettings;
+      const firstCanvasId = resolveVideoContext(session, firstCanvas);
+      const secondCanvasId = resolveVideoContext(session, secondCanvas);
+      assert.equal(item.streamVisible, true);
+      assert.equal(item.recordingVisible, true);
+      assert.throws(() => item.video, { code: 'invalid_reference' });
+      const canvasItem = scene.add(retained, initial, firstCanvas);
+      assert.ok(canvasItem);
+      assert.deepEqual(canvasItem.position, { x: 12, y: -24 });
+      assert.deepEqual(canvasItem.scale, { x: -1, y: 2 });
+      assert.equal(canvasItem.rotation, 90);
+      assert.deepEqual(canvasItem.crop, initial.crop);
+      assert.equal(canvasItem.visible, false);
+      assert.equal(canvasItem.streamVisible, false);
+      assert.equal(canvasItem.recordingVisible, true);
+      assert.equal(canvasItem.scaleFilter, 2);
+      assert.equal(canvasItem.blendingMode, 2);
+      assert.equal(canvasItem.blendingMethod, 1);
+      assert.equal(resolveVideoContext(session, canvasItem.video), firstCanvasId);
+      assert.notEqual(canvasItem.video, firstCanvas);
+      const plainTransformItem = scene.add(retained, initial);
+      assert.ok(plainTransformItem);
+      assert.equal(plainTransformItem.streamVisible, false);
+      assert.throws(() => plainTransformItem.video, { code: 'invalid_reference' });
+      plainTransformItem.remove();
 
-    canvasItem.streamVisible = true;
-    canvasItem.recordingVisible = false;
-    assert.equal(canvasItem.streamVisible, true);
-    assert.equal(canvasItem.recordingVisible, false);
-    canvasItem.streamVisible = false;
-    canvasItem.recordingVisible = true;
-    assert.equal(canvasItem.streamVisible, false);
-    assert.equal(canvasItem.recordingVisible, true);
-    canvasItem.video = secondCanvas;
-    assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
-    assert.throws(() => { canvasItem.video = null; }, { code: 'invalid_handle' });
-    const canvasItemUid = session.request('scene.items', [resolveInputSourceUid(scene.source)])
-      .find(descriptor => session.request('item.get', [descriptor.id, 'id']) === canvasItem.id).id;
-    for (const [value, code] of [[null, 'invalid_argument'], ['unknown-canvas', 'invalid_reference']]) {
-      assert.throws(() => session.request('item.set', [canvasItemUid, 'video', value]), { code });
+      canvasItem.streamVisible = true;
+      canvasItem.recordingVisible = false;
+      assert.equal(canvasItem.streamVisible, true);
+      assert.equal(canvasItem.recordingVisible, false);
+      canvasItem.streamVisible = false;
+      canvasItem.recordingVisible = true;
+      assert.equal(canvasItem.streamVisible, false);
+      assert.equal(canvasItem.recordingVisible, true);
+      canvasItem.video = secondCanvas;
       assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
-    }
-    for (const property of ['streamVisible', 'recordingVisible']) {
-      assert.throws(() => session.request('item.set', [canvasItemUid, property, 1]), { code: 'invalid_argument' });
-    }
+      assert.throws(() => { canvasItem.video = null; }, { code: 'invalid_handle' });
+      const canvasItemUid = session.request('scene.items', [resolveInputSourceUid(scene.source)])
+        .find(descriptor => session.request('item.get', [descriptor.id, 'id']) === canvasItem.id).id;
+      for (const [value, code] of [[null, 'invalid_argument'], ['unknown-canvas', 'invalid_reference']]) {
+        assert.throws(() => session.request('item.set', [canvasItemUid, 'video', value]), { code });
+        assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
+      }
+      for (const property of ['streamVisible', 'recordingVisible']) {
+        assert.throws(() => session.request('item.set', [canvasItemUid, property, 1]), { code: 'invalid_argument' });
+      }
 
-    const otherScene = SceneFactory.create('canvas cleanup');
-    const borrowed = otherScene.add(retained, initial, firstCanvas);
-    const sameCanvas = scene.add(retained, initial, firstCanvas);
-    const stale = borrowed.video;
-    firstCanvas.destroy();
-    for (const removedCanvasItem of [borrowed, sameCanvas]) {
-      assert.throws(() => removedCanvasItem.video, { code: 'invalid_reference' });
-      assert.equal(removedCanvasItem.source.name, retained.name);
-    }
-    assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
-    assert.throws(() => { canvasItem.video = stale; }, { code: 'invalid_reference' });
-    assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
-    assert.throws(() => session.request('item.set', [canvasItemUid, 'video', firstCanvasId]), { code: 'invalid_reference' });
-    const beforeInvalidAdd = scene.getItems().map(value => value.id);
-    assert.throws(() => scene.add(retained, initial, stale), { code: 'invalid_reference' });
-    assert.deepEqual(scene.getItems().map(value => value.id), beforeInvalidAdd);
-    for (const [value, code] of [[null, 'invalid_argument'], ['unknown-canvas', 'invalid_reference']]) {
-      assert.throws(() => session.request('scene.add', [resolveInputSourceUid(scene.source),
-        resolveInputSourceUid(retained), initial, value]), { code });
+      const otherScene = SceneFactory.create('canvas cleanup');
+      const borrowed = otherScene.add(retained, initial, firstCanvas);
+      const sameCanvas = scene.add(retained, initial, firstCanvas);
+      const stale = borrowed.video;
+      firstCanvas.destroy();
+      for (const removedCanvasItem of [borrowed, sameCanvas]) {
+        assert.throws(() => removedCanvasItem.video, { code: 'invalid_reference' });
+        assert.equal(removedCanvasItem.source.name, retained.name);
+      }
+      assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
+      assert.throws(() => { canvasItem.video = stale; }, { code: 'invalid_reference' });
+      assert.equal(resolveVideoContext(session, canvasItem.video), secondCanvasId);
+      assert.throws(() => session.request('item.set', [canvasItemUid, 'video', firstCanvasId]), { code: 'invalid_reference' });
+      const beforeInvalidAdd = scene.getItems().map(value => value.id);
+      assert.throws(() => scene.add(retained, initial, stale), { code: 'invalid_reference' });
       assert.deepEqual(scene.getItems().map(value => value.id), beforeInvalidAdd);
+      for (const [value, code] of [[null, 'invalid_argument'], ['unknown-canvas', 'invalid_reference']]) {
+        assert.throws(() => session.request('scene.add', [resolveInputSourceUid(scene.source),
+          resolveInputSourceUid(retained), initial, value]), { code });
+        assert.deepEqual(scene.getItems().map(value => value.id), beforeInvalidAdd);
+      }
+      sameCanvas.remove();
+      otherScene.release();
+      assert.throws(() => borrowed.video, { code: 'invalid_reference' });
+      const surviving = canvasItem.video;
+      canvasItem.remove();
+      assert.ok(surviving.video.baseWidth > 0);
+      secondCanvas.destroy();
+    } else {
+      const canvas = VideoFactory.create();
+      canvas.video = {
+        fpsNum: 30, fpsDen: 1, baseWidth: 320, baseHeight: 180,
+        outputWidth: 320, outputHeight: 180, outputFormat: 2,
+        colorspace: 2, range: 1, scaleType: 2, fpsType: 2,
+      };
+      assert.throws(() => VideoFactory.create(), { code: 'unsupported_feature' });
+      canvas.destroy();
     }
-    sameCanvas.remove();
-    otherScene.release();
-    assert.throws(() => borrowed.video, { code: 'invalid_reference' });
-    const surviving = canvasItem.video;
-    canvasItem.remove();
-    assert.ok(surviving.video.baseWidth > 0);
-    secondCanvas.destroy();
 
     const { TransitionFactory, Global } = facade;
     assert.equal(Global.locale, 'ja-JP');
@@ -532,6 +553,15 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(Global.getOutputSource(0).name, 'cut renamed');
     Global.setOutputSource(0, null);
     assert.equal(Global.getOutputSource(0), undefined);
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const repeated = TransitionFactory.createPrivate('fade_transition', `transition lifecycle ${attempt}`);
+      repeated.set(scene.source);
+      assert.equal(repeated.start(100, retained), true);
+      repeated.clear();
+      assert.throws(() => repeated.getActiveSource(), { code: 'invalid_reference' });
+      repeated.release();
+      assert.throws(() => repeated.name, { code: 'invalid_reference' });
+    }
     const removedTransition = TransitionFactory.createPrivate('cut_transition', 'remove wrapper');
     removedTransition.remove();
     assert.throws(() => removedTransition.name, { code: 'invalid_handle' });
@@ -653,7 +683,13 @@ test('OSN source, filter and scene facades run synchronously against the real li
         name: 'helper-source', width: 96, height: 48, outputFlags: created[0].outputFlags,
       }]);
       const helperScene = api.SceneFactory.create('helper-scene');
-      const helperItems = api.addItems(helperScene, [{ ...initial, name: 'helper-source' }]);
+      const helperInitial = { ...initial, name: 'helper-source' };
+      if (process.env.OBS_BRIDGE_SUPPLIER === 'upstream') {
+        assert.throws(() => api.addItems(helperScene, [helperInitial]), { code: 'unsupported_feature' });
+        helperInitial.streamVisible = true;
+        helperInitial.recordingVisible = true;
+      }
+      const helperItems = api.addItems(helperScene, [helperInitial]);
       assert.equal(helperItems.length, 1);
       assert.equal(helperItems[0].source.name, 'helper-source');
       helperItems[0].remove();

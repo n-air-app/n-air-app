@@ -294,7 +294,7 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
       add_test(NAME rtvc-upstream-runtime COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtvc-runtime.test.cjs")
       set_tests_properties(rtvc-upstream-runtime PROPERTIES ENVIRONMENT
         "OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR};OBS_BRIDGE_SUPPLIER=upstream;RTVC_MICROPHONE_TEST=0;RTVC_POWERSHELL=${UPSTREAM_POWERSHELL}" TIMEOUT 60)
-      set_property(TEST source-libobs video-facade-libobs outputs-libobs outputs-transition-libobs APPEND PROPERTY ENVIRONMENT "OBS_BRIDGE_SUPPLIER=upstream")
+      set_property(TEST source-libobs source-facade-libobs video-facade-libobs settings-libobs outputs-libobs outputs-transition-libobs APPEND PROPERTY ENVIRONMENT "OBS_BRIDGE_SUPPLIER=upstream")
     endif()
   endif()
   set(ELECTRON_EXECUTABLE "" CACHE FILEPATH "Optional Electron executable for main/renderer transport tests")

@@ -91,8 +91,12 @@ test('Settings preserve General/Audio values across fresh backend processes and 
       outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
     };
     session.request('video.set', [canvas.id, 'video', canvasSettings]);
-    const secondaryCanvas = session.request('video.create', []);
-    session.request('video.set', [secondaryCanvas.id, 'video', { ...canvasSettings, baseWidth: 640, outputWidth: 640 }]);
+    const upstream = process.env.OBS_BRIDGE_SUPPLIER === 'upstream';
+    const secondaryCanvas = upstream ? null : session.request('video.create', []);
+    if (upstream) assert.throws(() => session.request('video.create', []), { code: 'unsupported_feature' });
+    if (secondaryCanvas) {
+      session.request('video.set', [secondaryCanvas.id, 'video', { ...canvasSettings, baseWidth: 640, outputWidth: 640 }]);
+    }
     const advanced = get('Advanced');
     parameter(advanced, 'ColorSpace').currentValue = '601';
     assert.equal(parameter(advanced, 'DisableAudioDucking').currentValue, false);
@@ -100,9 +104,11 @@ test('Settings preserve General/Audio values across fresh backend processes and 
     parameter(advanced, 'DisableAudioDucking').currentValue = false;
     assert.equal(save('Advanced', advanced), undefined);
     assert.deepEqual(session.request('video.get', [canvas.id, 'video']), { ...canvasSettings, colorspace: 1 });
-    assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
-      ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
-    });
+    if (secondaryCanvas) {
+      assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
+        ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
+      });
+    }
     assert.equal(parameter(get('Advanced'), 'ColorSpace').currentValue, '601');
     assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -110,15 +116,17 @@ test('Settings preserve General/Audio values across fresh backend processes and 
       const main = session.request('backend.contextInfo', []).video;
       assert.equal(main.colorspace, 1);
       assert.deepEqual(session.request('video.get', [canvas.id, 'video']), main);
-      assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
-        ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
-      });
+      if (secondaryCanvas) {
+        assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
+          ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
+        });
+      }
       session.request('backend.resetAudioContext', []);
       assert.deepEqual(session.request('backend.contextInfo', []).audio, { samplesPerSec: 48000, speakers: 2 });
       assert.equal(parameter(get('General'), 'SnapDistance').currentValue, 17);
       assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
     }
-    session.request('video.destroy', [secondaryCanvas.id]);
+    if (secondaryCanvas) session.request('video.destroy', [secondaryCanvas.id]);
     session.request('video.destroy', [canvas.id]);
     const video = get('Video');
     assert.equal(video.type, 0);

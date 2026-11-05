@@ -112,9 +112,12 @@ for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
       $env:NAIR_WINDOWS_ADDON='previous-windows-addon';
       $originalPath=$env:PATH;
       $originalCwd=(Get-Location).Path;
-      function node { '26.12.1'; $global:LASTEXITCODE=0 };
-      function pnpm {
-        Write-Json (Join-Path $fixture 'launch.json') @{cache=$env:NAIR_CACHE_DIR;backend=$env:NAIR_OBS_BACKEND;windowsAddon=$env:NAIR_WINDOWS_ADDON;cwd=(Get-Location).Path};
+      function node {
+        if ($args[0] -eq '-p') { '26.12.1'; $global:LASTEXITCODE=0; return };
+        Write-Json (Join-Path $fixture 'call.json') @{arguments=@($args)};
+        if ($args[1] -eq 'development-start') {
+          Write-Json (Join-Path $fixture 'launch.json') @{cache=$env:NAIR_CACHE_DIR;arguments=@($args);cwd=(Get-Location).Path}
+        };
         $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
       };
       try {
@@ -126,13 +129,14 @@ for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
       if ($env:NAIR_CACHE_DIR -ne 'inherited-profile' -or $env:NAIR_OBS_BACKEND -ne 'previous-backend' -or $env:NAIR_WINDOWS_ADDON -ne 'previous-windows-addon' -or $env:PATH -ne $originalPath -or (Get-Location).Path -ne $originalCwd) { throw 'Environment was not restored' }`));
     const launchFile = path.join(directory, 'launch.json');
     if (mode === 'check-only') {
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'call.json'), 'utf8')).arguments,
+        [path.join(root, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build]);
       assert.ok(!fs.existsSync(launchFile));
       assert.ok(!fs.existsSync(profile));
     } else {
       const launch = JSON.parse(fs.readFileSync(launchFile, 'utf8'));
       assert.equal(launch.cache, mode === 'isolated' ? profile : null);
-      assert.equal(launch.backend, 'bridge');
-      assert.equal(launch.windowsAddon, null);
+      assert.deepEqual(launch.arguments, [path.join(root, 'bin', 'obs-bridge-package-cli.js'), 'development-start', build]);
       assert.equal(launch.cwd.toLowerCase(), root.toLowerCase());
       assert.equal(fs.existsSync(profile), mode === 'isolated');
     }
@@ -149,9 +153,13 @@ for (const mode of ['enabled', 'missing', 'failure', 'check-only']) {
     if (mode !== 'missing') fs.writeFileSync(addon, 'fixture');
     passed(ps(directory, `
       $env:NAIR_WINDOWS_ADDON='previous-windows-addon';
-      function node { '24.22.1'; $global:LASTEXITCODE=0 };
-      function pnpm {
-        Write-Json (Join-Path $fixture 'launch.json') @{addon=$env:NAIR_WINDOWS_ADDON};
+      function node {
+        if ($args[0] -eq '-p') { '24.22.1'; $global:LASTEXITCODE=0; return };
+        ${mode === 'missing' ? "throw 'Windows addon is missing'" : ''};
+        Write-Json (Join-Path $fixture 'call.json') @{arguments=@($args)};
+        if ($args[1] -eq 'development-start') {
+          Write-Json (Join-Path $fixture 'launch.json') @{arguments=@($args)}
+        };
         $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
       };
       try {
@@ -163,8 +171,13 @@ for (const mode of ['enabled', 'missing', 'failure', 'check-only']) {
       if ($env:NAIR_WINDOWS_ADDON -ne 'previous-windows-addon') { throw 'Addon environment was not restored' };
       exit 0`));
     const launchFile = path.join(directory, 'launch.json');
+    if (mode === 'check-only') {
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'call.json'), 'utf8')).arguments,
+        [path.join(root, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build, '--windows-native']);
+    }
     if (mode === 'missing' || mode === 'check-only') assert.ok(!fs.existsSync(launchFile));
-    else assert.equal(JSON.parse(fs.readFileSync(launchFile, 'utf8')).addon, addon);
+    else assert.deepEqual(JSON.parse(fs.readFileSync(launchFile, 'utf8')).arguments,
+      [path.join(root, 'bin', 'obs-bridge-package-cli.js'), 'development-start', build, '--windows-native']);
   }));
 }
 
@@ -281,21 +294,26 @@ test('compile builds the selected native preset before compiling application ass
   passed(ps(directory, `
     . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
     $script:calls=@();
+    function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
     function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) { $script:calls+=@{exe=$exe;arguments=$arguments;cwd=$cwd;stage=$stage} };
     Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset';
     Write-Json (Join-Path $fixture 'calls.json') $script:calls`));
   const calls = JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8'));
   assert.deepEqual(calls.map(call => call.arguments), [
-    ['--preset', 'fixture-preset'], ['--build', '--preset', 'fixture-preset'], ['run', 'compile'],
+    ['--preset', 'fixture-preset'], ['--build', '--preset', 'fixture-preset'],
+    [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-stage', path.join(directory, 'build')],
+    ['run', 'compile'],
   ]);
-  assert.deepEqual(calls.map(call => call.cwd), [path.join(directory, 'native', 'obs-bridge'), path.join(directory, 'native', 'obs-bridge'), directory]);
-  assert.equal(calls[2].exe, 'pnpm.cmd');
+  assert.deepEqual(calls.map(call => call.cwd), [path.join(directory, 'native', 'obs-bridge'), path.join(directory, 'native', 'obs-bridge'), directory, directory]);
+  assert.equal(calls[2].exe, 'node.exe');
+  assert.equal(calls[3].exe, 'pnpm.cmd');
 }));
 
-for (const failedStage of ['Native configure', 'Native build', 'Application compile']) {
+for (const failedStage of ['Native configure', 'Native build', 'Native stage', 'Application compile']) {
   test(`setup stops on ${failedStage} failure`, windows, () => fixture(directory => {
     const result = ps(directory, `
       . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
+      function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
       function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) {
         Add-Content -LiteralPath (Join-Path $fixture 'stages.txt') $stage;
         if ($stage -eq '${failedStage}') { throw 'fixture failure' }
@@ -303,7 +321,7 @@ for (const failedStage of ['Native configure', 'Native build', 'Application comp
       Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset'`);
     failed(result, /fixture failure/);
     const stages = fs.readFileSync(path.join(directory, 'stages.txt'), 'utf8').trim().split(/\r?\n/);
-    const expected = ['Native configure', 'Native build', 'Application compile'];
+    const expected = ['Native configure', 'Native build', 'Native stage', 'Application compile'];
     assert.deepEqual(stages, expected.slice(0, expected.indexOf(failedStage) + 1));
   }));
 }
