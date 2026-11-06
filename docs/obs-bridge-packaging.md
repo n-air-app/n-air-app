@@ -44,6 +44,35 @@ and manual acceptance. Official archive notices are preserved, but complete
 corresponding sources and redistribution review are not claimed complete.
 Do not use this supplier as a release replacement or downgrade saved profiles.
 
+## 性能差の是正（2026-11-05）
+
+- ブラウザーの `BrowserHWAccel` をモジュール初期化前にOBS private dataへ渡します。未設定は有効、保存済みの無効設定は保持します。保存済みプロセス優先度もbackend起動時に適用します。
+- 簡易出力は実際に登録されたエンコーダープロパティに合わせ、NVENCの `preset2`、QSVの `target_usage`、AMFの現行／旧キー・型を適用します。旧NVENCプリセットは新規既定値で隠さず、旧設定のフォーム表示・保存も維持します。詳細出力のJSONはそのまま渡します。
+- 独立した簡易NVENC録画はtexture版を優先し、実初期化に失敗した場合はFFmpeg版へ切り替えます。音声・コールバック接続前に候補を解放して切り替え、配信・明示ID・出力パス／mux失敗は再試行しません。stockの詳細出力リスケールではtextureエンコーダーのGPUスケールAPIも設定します。
+- stock起動時と同じ映像設定の再適用は、出力が非activeの場合のみnative resetを省略します。FPS形式のメタデータは更新し、設定変更やactive出力のガードは省略しません。
+- bridgeの性能ポーリングを同期IPC 5回から1回にまとめます。OSN経路は従来どおりです。Windows libobsの連続CPU計測で非有限値が出た場合は最後の有効値を保持します。
+- 自前の `.node`／backendはRelWithDebInfoで `/O2`・`/Ob2`、Release／RelWithDebInfoで非増分リンクと `/OPT:REF`・`/OPT:ICF` を使います。PDBは保持し、外部供給のOBS DLLは変更しません。
+
+設定／プロパティgetterの永続キャッシュは追加していません。OBSイベントだけでは外部更新・動的プロパティ・削除を完全に同期できず、古い値を返す危険があるためです。返却する設定は独立したJSONスナップショットにし、呼び出し側による破壊を防ぎます。
+
+**動画キャッシュの差は未解消です。** stockにも `ffmpeg_source` の内部 `full_decode` とstingerのRAMプリロードがありますが、全デコードした映像・音声を保持し、Streamlabs互換の自動予算管理ではありません。通常の動画へ一律に有効化するとメモリ上限・停止応答を保証できません。`caching: true` は引き続き明示的に拒否します。解消には上限・キャンセル・フォールバック・AV同期を備えた別実装が必要です。
+
+今回の検証では公式構成のビルド、アプリ型検査、関連Jest 5スイート222件、変更TSのESLintが成功しました。CTestは通信、adapter、エンコーダー設定、起動設定、ソース、イベント、映像、音声、設定、サブストリーム、トランジション、DLL画素／音声、性能APIの13対象が成功しました。NVENC実機初期化／GPUリスケールの性能比較は未実施です。NVIDIA非搭載環境では現行NVENCフォームが未登録エラーになることを確認し、旧設定のフォーム回帰はGPUなしで検証しました。
+
+`source-facade-libobs` は再実行で成功する場合もありますが、video-onlyの停止直後の再開で再現する失敗が残ります。公式media-playbackの停止完了前にrestartすると、遅れて到着する停止コールバックが再生状態を上書きできる経路があり、テストの待機・再送で隠していません。回帰全体の成功／OSNとの速度同等は未達です。
+
+### 停止完了待ちの調査（2026-11-06）
+
+OBS 30.2.3のソースで、公開APIによる通常のstop完了待ちが可能か確認しました。`obs_source_media_stop()` は操作をキューへ投入します。video tickがpluginのstop関数を呼んだ後に `media_stopped` signalを出しますが、pluginは内部workerへresetを要求して `STOPPED` にするだけで、workerの完了を待ちません。そのためAPI応答、`STOPPED`、`media_stopped` のいずれも内部停止完了の保証にはなりません。
+
+workerのreset末尾にある停止callbackは、状態が `STOPPED` のままなら `media_ended` を出しません。restartが先行して `PLAYING` になると、その古いcallbackが `ENDED` へ上書きできる経路があります。再生時刻やgraphics taskの完了もworkerの完了を保証しません。固定sleepや再送は同期保証の代用として採用しません。
+
+公式DLLを維持する別案として、ローカルファイル設定の一時更新で旧decoderを破棄し、workerのjoin後に出る `update` signalを待って設定を復元する方法はソース上の候補です。ただし通常のstop待ちではなくdecoderの再初期化であり、設定の一時変更、追加のファイル再オープン、初期化コスト、並行操作との競合を伴います。実装・実行検証はしておらず、透明な対処として採用していません。
+
+調査できたOSNソースもstop／restartをOBS APIへ渡すだけで、内部停止完了を待ちません。Streamlabs 30.2.4sl41の通常のmedia-playback経路にも同型の停止callback処理があります。ただし保存されたOSNソースと配布版0.25.56の完全一致、および配布OSNでの同条件の再現は未確認です。N Air側の実装不足や公式OBS固有の退行とは断定せず、現行の委譲方式を維持します。停止完了待ち、decoder再作成、DLL修正は追加しません。断続的なテスト失敗は未解決の検証事項として残します。
+
+この検証はビルドディレクトリを使用し、通常の `obs-bridge-stage` は更新していません。実アプリで変更を試す前に選択中の構成をcompile／再ステージしてください。
+
 ## ローカル検証結果
 
 Windows x64 の公式構成で、次を確認済みです。

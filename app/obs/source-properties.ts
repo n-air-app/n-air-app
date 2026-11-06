@@ -61,6 +61,8 @@ function validDescriptor(value: BridgeValue): value is SourcePropertyDescriptor 
 /** Wire snapshots are already OSN-shaped: groups flattened, color-alpha -> color, frame-rate -> list. */
 export function getSourceProperties(session: BridgeSession, handle: BridgeHandle): SourceProperties | undefined {
   const uid = session.resolveHandle(handle, handle.kind);
+  // Enumeration can run plugin callbacks and update native settings. Lists/devices are
+  // dynamic without a source event, so do not reuse descriptors across getter calls.
   const value = session.request('source.properties', [uid]);
   if (value === null) return undefined;
   if (!Array.isArray(value) || !value.every(validDescriptor)) return invalid(session);

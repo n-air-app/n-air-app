@@ -4,11 +4,12 @@
 #include <util/platform.h>
 #include "backend-error.hpp"
 #include <vector>
+#include <cstring>
 
 // NAIR_OBS_UPSTREAM=1 selects the unmodified OBS 30.2.3 API; undefined/0 uses
 // Streamlabs 30.2.4sl41. This is a source contract, not a runtime ABI switch.
 // Experimental upstream support is limited to the main canvas and common visibility.
-// Separate canvases/masks, silent scene previews and media caching must be rejected
+// Separate canvases/masks, silent scene previews and budget-managed media caching must be rejected
 // at operation boundaries. Replay and private GDI+ font registration are bridge-owned.
 #ifndef NAIR_OBS_UPSTREAM
 #define NAIR_OBS_UPSTREAM 0
@@ -24,7 +25,7 @@ namespace bridge_obs
       throw bridge_backend::Error("invalid_argument", "custom_font must be a string or null");
     const auto cache = settings.find("caching");
     if (cache != settings.end() && *cache != false && !cache->is_null())
-      throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 ffmpeg_source does not support media caching");
+      throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 does not support Streamlabs budget-managed media caching");
 #endif
   }
 #if NAIR_OBS_UPSTREAM
@@ -74,6 +75,18 @@ namespace bridge_obs
   }
   inline int ResetVideo(VideoInfo *info)
   {
+    // Keep bootstrap D3D11 alive when the renderer reapplies the same settings.
+    // Do not bypass libobs's active-output guard or a changed graphics device.
+    obs_video_info current{};
+    const auto sameModule = [](const char *left, const char *right)
+    { return left && right ? std::strcmp(left, right) == 0 : left == right; };
+    if (!obs_video_active() && obs_get_video_info(&current) && sameModule(current.graphics_module, info->graphics_module) && current.adapter == info->adapter && current.base_width == info->base_width && current.base_height == info->base_height && current.output_width == info->output_width && current.output_height == info->output_height && current.fps_num == info->fps_num && current.fps_den == info->fps_den && current.output_format == info->output_format && current.colorspace == info->colorspace && current.range == info->range && current.scale_type == info->scale_type && current.gpu_conversion == info->gpu_conversion)
+    {
+      configuredFpsType = info->fps_type;
+      if (mainVideo)
+        *mainVideo = *info;
+      return OBS_VIDEO_SUCCESS;
+    }
     const int result = obs_reset_video(info);
     if (result == OBS_VIDEO_SUCCESS)
     {

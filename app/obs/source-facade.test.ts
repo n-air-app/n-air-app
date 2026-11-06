@@ -1,14 +1,17 @@
 import { BridgeError, BridgeRequest, BridgeSession, BridgeValue } from './bridge-session';
+import { ChildBridgeReferenceRpc, MainBridgeReferenceRpc } from './reference-rpc';
 import { createSourceFacade, InputSource, resolveInputSource } from './source-facade';
 
 function setup() {
   let disconnected = () => {};
+  let receive = (_event: unknown) => {};
   const respond = jest.fn((_message: BridgeRequest): BridgeValue => null);
   const request = jest.fn((message: BridgeRequest) => ({ ...message, ok: true, value: respond(message) }));
   const close = jest.fn();
   const session = new BridgeSession('source-session', {
     request,
     subscribe: (_listener, onDisconnect) => {
+      receive = _listener;
       disconnected = onDisconnect;
       return () => {};
     },
@@ -19,7 +22,8 @@ function setup() {
     respond.mockReturnValueOnce({ id: '9007199254740993', kind: 'input' });
     return InputFactory.create('test_input', 'Original')!;
   }
-  return { session, InputFactory, respond, request, close, create, disconnect: () => disconnected() };
+  return { session, InputFactory, respond, request, close, create, disconnect: () => disconnected(),
+    emit: (value: BridgeValue) => receive({ version: 1, session: session.id, event: 'source', value }) };
 }
 
 function expectCode(action: () => unknown, code: string) {
@@ -143,6 +147,121 @@ test.each(getters)('getter %s always reads the backend', (property, value) => {
   expect(request.mock.calls.slice(1).map(([message]) => [message.operation, message.args])).toEqual([
     ['source.get', ['9007199254740993', property]], ['source.get', ['9007199254740993', property]],
   ]);
+});
+
+test.each(['input', 'filter'])('%s settings reads isolate nested transport snapshots without caching', kind => {
+  const { session, respond, request } = setup();
+  const factories = createSourceFacade(session);
+  respond.mockReturnValueOnce({ kind, id: 'same-uid' });
+  const source = kind === 'input' ? factories.InputFactory.create('test', 'name')!
+    : factories.FilterFactory.create('test', 'name')!;
+  const wire = { nested: { items: [{ value: 'original' }] } };
+  respond.mockReturnValue(wire);
+  const first = source.settings;
+  (first.nested as typeof wire.nested).items[0].value = 'caller mutation';
+  expect(wire.nested.items[0].value).toBe('original');
+  wire.nested.items[0].value = 'native mutation';
+  expect((first.nested as typeof wire.nested).items[0].value).toBe('caller mutation');
+  expect(source.settings).toEqual(wire);
+  const uncached = source.slowUncachedSettings;
+  (uncached.nested as typeof wire.nested).items[0].value = 'uncached caller mutation';
+  expect(source.slowUncachedSettings).toEqual(wire);
+  expect(request.mock.calls.slice(1).map(([message]) => message.args[1])).toEqual([
+    'settings', 'settings', 'slowUncachedSettings', 'slowUncachedSettings',
+  ]);
+});
+
+test('native changes are visible without events and before queued source callbacks or after callbacks stop', async () => {
+  const { session, create, respond, request, emit } = setup();
+  const source = create();
+  let name = 'original';
+  let settings = { text: 'original' };
+  respond.mockImplementation(message => message.args[1] === 'name' ? name : settings);
+  const callback = jest.fn();
+  session.subscribe('source', callback);
+  expect(source.name).toBe('original');
+  expect(source.settings).toEqual(settings);
+  name = 'native rename without dimensions changing';
+  settings = { text: 'plugin changed settings without an event' };
+  expect(source.name).toBe(name);
+  expect(source.settings).toEqual(settings);
+  emit({ generation: 'older-subscription', sources: [{ name, width: 2, height: 3, flags: 1 }] });
+  name = 'changed again before delivery';
+  expect(source.name).toBe(name);
+  expect(callback).not.toHaveBeenCalled();
+  await Promise.resolve();
+  expect(callback).toHaveBeenCalledTimes(1);
+  session.stopCallbacks();
+  settings = { text: 'changed with callbacks stopped' };
+  expect(source.settings).toEqual(settings);
+  expect(request.mock.calls.filter(([message]) => message.operation === 'source.get')).toHaveLength(6);
+});
+
+test.each(['input', 'filter'])('%s cross-renderer writes and plugin actions never leave cached source getters', kind => {
+  const { session, respond, request } = setup();
+  const facade = createSourceFacade(session);
+  respond.mockReturnValueOnce({ kind, id: 'shared' });
+  const source = kind === 'input' ? facade.InputFactory.create('test', 'name')!
+    : facade.FilterFactory.create('test', 'name')!;
+  let name = 'original';
+  let text = 'original';
+  respond.mockImplementation(message => {
+    if (message.operation === 'source.get') return message.args[1] === 'name' ? name : { nested: { text } };
+    if (message.operation === 'source.set') name = String(message.args[2]);
+    if (message.operation === 'source.update') text = 'plugin normalized update';
+    if (message.operation === 'source.save') text = 'plugin save';
+    if (message.operation === 'source.propertyClicked') { text = 'plugin button'; return false; }
+    if (message.operation === 'source.propertyModified') { text = 'plugin modified'; return false; }
+    if (message.operation === 'source.properties') return [{
+      name: 'action', description: '', longDescription: '', enabled: true, visible: true, type: 8, details: {},
+    }];
+    return null;
+  });
+  const owner = new MainBridgeReferenceRpc(() => facade);
+  const child = new ChildBridgeReferenceRpc(message => structuredClone(owner.execute(structuredClone(message))));
+  const otherChild = new ChildBridgeReferenceRpc(message => structuredClone(owner.execute(structuredClone(message))));
+  const remote = child.decode(structuredClone(owner.encode(source)));
+  const observer = otherChild.decode(structuredClone(owner.encode(source)));
+  expect(remote.name).toBe('original');
+  const snapshot = observer.settings;
+  remote.name = 'renamed in another renderer';
+  expect(observer.name).toBe('renamed in another renderer');
+  expect(source.name).toBe('renamed in another renderer');
+  remote.update({ text: 'requested value' });
+  expect(observer.settings).toEqual({ nested: { text: 'plugin normalized update' } });
+  remote.save();
+  expect(observer.settings).toEqual({ nested: { text: 'plugin save' } });
+  expect(remote.properties.first().buttonClicked()).toBe(true);
+  expect(observer.settings).toEqual({ nested: { text: 'plugin modified' } });
+  expect(snapshot).toEqual({ nested: { text: 'original' } });
+  text = 'native change without RPC';
+  expect(remote.settings).toEqual({ nested: { text } });
+  expect(request.mock.calls.filter(([message]) => message.operation === 'source.get')).toHaveLength(8);
+  const count = request.mock.calls.length;
+  if (kind === 'input') remote.release();
+  else remote.remove();
+  expectCode(() => observer.settings, 'invalid_handle');
+  expect(request).toHaveBeenCalledTimes(count + 1);
+});
+
+test('previously read getters reject closed generations and new sessions fetch the reused UID', () => {
+  const old = setup();
+  const source = old.create();
+  old.respond.mockReturnValue('old name');
+  expect(source.name).toBe('old name');
+  old.respond.mockReturnValue({ text: 'old settings' });
+  expect(source.settings).toEqual({ text: 'old settings' });
+  old.disconnect();
+  expectCode(() => source.name, 'session_closed');
+  expectCode(() => source.settings, 'session_closed');
+  expect(old.request).toHaveBeenCalledTimes(3);
+  const next = setup();
+  const replacement = next.create();
+  next.respond.mockReturnValue('new name');
+  expect(replacement.name).toBe('new name');
+  next.respond.mockReturnValue({ text: 'new settings' });
+  expect(replacement.settings).toEqual({ text: 'new settings' });
+  expect(next.request).toHaveBeenCalledTimes(3);
 });
 
 const setters = [

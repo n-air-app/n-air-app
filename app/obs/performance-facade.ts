@@ -1,4 +1,5 @@
 import { BridgeError, BridgeSession, BridgeValue } from './bridge-session';
+import { resolveVideoContext, VideoContext } from './video-facade';
 
 export interface PerformanceStatistics {
   CPU: number;
@@ -15,6 +16,19 @@ export interface PerformanceStatistics {
   streamingBandwidthSecond: number;
   streamingDataOutputSecond: number;
 }
+
+export interface PerformanceFrameCounters {
+  lagged: number;
+  rendered: number;
+  skipped: number;
+  encoded: number;
+}
+
+export interface PerformanceSnapshot extends PerformanceFrameCounters {
+  statistics: PerformanceStatistics;
+}
+
+const counterFields = ['lagged', 'rendered', 'skipped', 'encoded'] as const;
 
 const numericFields = [
   'CPU', 'numberDroppedFrames', 'percentageDroppedFrames', 'streamingBandwidth',
@@ -38,6 +52,20 @@ export function createPerformanceFacade(session: BridgeSession) {
   return {
     OBS_API_getPerformanceStatistics(): PerformanceStatistics {
       return statistics(session, session.request('performance.statistics'));
+    },
+    OBS_API_getPerformanceSnapshot(context?: VideoContext): PerformanceSnapshot {
+      const args = context === undefined ? [] : [resolveVideoContext(session, context)];
+      const value = session.request('performance.snapshot', args);
+      if (value === null || typeof value !== 'object' || Array.isArray(value)
+        || !counterFields.every(field => typeof value[field] === 'number'
+          && Number.isFinite(value[field]) && value[field] >= 0)) {
+        session.close();
+        throw new BridgeError('invalid_reply', 'Backend returned invalid performance counters');
+      }
+      return {
+        statistics: statistics(session, value.statistics),
+        ...Object.fromEntries(counterFields.map(field => [field, value[field]])),
+      } as PerformanceSnapshot;
     },
   };
 }

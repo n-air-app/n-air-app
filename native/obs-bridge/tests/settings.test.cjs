@@ -40,6 +40,171 @@ function parameter(settings, name) {
   return found;
 }
 
+test('Legacy NVENC forms remain truthful across reads, saves and fresh backends without shadow defaults', () => {
+  const directory = path.join(__dirname, `.settings-nvenc-${randomUUID()}`);
+  mkdirSync(directory);
+  const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
+  const callbackErrors = [];
+  let session;
+  function start() {
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+      error => callbackErrors.push(error));
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    return createSettingsFacade(session).NodeObs;
+  }
+  function stop() {
+    session.request('backend.destroy', []);
+    session.close();
+  }
+  function verify(settings, name, value) {
+    const form = settings.OBS_settings_getSettings('Output');
+    const preset = parameter(form, name);
+    assert.equal(preset.currentValue, value);
+    const choices = preset.values.flatMap(item => Object.values(item));
+    assert.ok(choices.includes(value), `Saved ${value} must not display the first choice`);
+    assert.deepEqual(choices, name === 'NVENCPreset'
+      ? ['mq', 'hq', 'hp', 'default', 'll', 'llhq', 'llhp']
+      : ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']);
+    const other = name === 'NVENCPreset' ? 'NVENCPreset2' : 'NVENCPreset';
+    assert.ok(!form.data.flatMap(group => group.parameters).some(p => p.name === other));
+    return form;
+  }
+  try {
+    const encoders = ['nvenc', 'jim_nvenc', 'ffmpeg_nvenc'];
+    const presets = ['mq', 'hq', 'hp', 'default', 'll', 'llhq', 'llhp'];
+    for (const [index, legacy] of presets.entries()) {
+      const encoder = encoders[index % encoders.length];
+      writeFileSync(path.join(directory, 'basic.ini'),
+        `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=${encoder}\nUseAdvanced=true\nNVENCPreset=${legacy}\n`);
+      let settings = start();
+      verify(settings, 'NVENCPreset', legacy);
+      const form = verify(settings, 'NVENCPreset', legacy);
+      settings.OBS_settings_saveSettings('Output', form.data);
+      const saved = readFileSync(path.join(directory, 'basic.ini'), 'utf8');
+      assert.match(saved, new RegExp(`^NVENCPreset=${legacy}\\r?$`, 'm'));
+      assert.doesNotMatch(saved, /^NVENCPreset2=/m);
+      stop();
+      settings = start();
+      const changed = verify(settings, 'NVENCPreset', legacy);
+      parameter(changed, 'NVENCPreset').currentValue = 'llhq';
+      settings.OBS_settings_saveSettings('Output', changed.data);
+      verify(settings, 'NVENCPreset', 'llhq');
+      assert.doesNotMatch(readFileSync(path.join(directory, 'basic.ini'), 'utf8'), /^NVENCPreset2=/m);
+      stop();
+    }
+    for (const [saved, expected] of [['', 'p5'], ['NVENCPreset2=p7\nNVENCPreset=hp\n', 'p7']]) {
+      writeFileSync(path.join(directory, 'basic.ini'),
+        `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=nvenc\nUseAdvanced=true\n${saved}`);
+      let settings = start();
+      let form;
+      try {
+        form = verify(settings, 'NVENCPreset2', expected);
+      } catch (error) {
+        // NVENC is not registered on machines without supported NVIDIA hardware.
+        if (error.code !== 'settings_dependency_unavailable' ||
+          error.message !== 'NVENC preset properties are unavailable') throw error;
+        assert.match(readFileSync(path.join(directory, 'basic.ini'), 'utf8'), /StreamEncoder=nvenc/);
+        stop();
+        continue;
+      }
+      settings.OBS_settings_saveSettings('Output', form.data);
+      stop();
+      settings = start();
+      verify(settings, 'NVENCPreset2', expected);
+      stop();
+    }
+    assert.deepEqual(callbackErrors, []);
+  } finally {
+    session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function backendPriority() {
+  // Observe the child from Windows, not from a new production/debug RPC.
+  const executable = path.basename(process.env.OBS_BRIDGE_BACKEND).replaceAll("'", "''");
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    `$ErrorActionPreference = 'Stop'; $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${process.pid}" | ` +
+    `Where-Object { $_.Name -eq '${executable}' }); ` +
+    `if ($children.Count -ne 1) { throw 'Expected exactly one owned backend' }; ` +
+    `(Get-Process -Id $children[0].ProcessId).PriorityClass.ToString()`,
+  ], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+test('Startup preserves browser acceleration preferences and applies saved process priority before settings.get', () => {
+  const directory = path.join(__dirname, `.settings-startup-${randomUUID()}`);
+  mkdirSync(directory);
+  writeFileSync(path.join(directory, 'basic.ini'), '[Audio]\nDisableAudioDucking=false\n');
+  writeFileSync(path.join(directory, 'global.ini'), '');
+  const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
+  const callbackErrors = [];
+  let session;
+  function start() {
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+      error => callbackErrors.push(error));
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    return createSettingsFacade(session).NodeObs;
+  }
+  function stop() {
+    session.request('backend.destroy', []);
+    session.close();
+  }
+  try {
+    let settings = start();
+    assert.equal(backendPriority(), 'Normal');
+    const advanced = settings.OBS_settings_getSettings('Advanced');
+    assert.equal(parameter(advanced, 'BrowserHWAccel').currentValue, true);
+    assert.equal(parameter(advanced, 'ProcessPriority').currentValue, 'Normal');
+    const invalid = structuredClone(advanced);
+    parameter(invalid, 'ProcessPriority').currentValue = 'Realtime';
+    const beforeInvalidSave = readFileSync(path.join(directory, 'global.ini'), 'utf8');
+    assert.throws(() => settings.OBS_settings_saveSettings('Advanced', invalid.data), { code: 'invalid_argument' });
+    assert.equal(readFileSync(path.join(directory, 'global.ini'), 'utf8'), beforeInvalidSave);
+    assert.equal(backendPriority(), 'Normal');
+    assert.equal(parameter(settings.OBS_settings_getSettings('Advanced'), 'ProcessPriority').currentValue, 'Normal');
+    parameter(advanced, 'BrowserHWAccel').currentValue = false;
+    parameter(advanced, 'ProcessPriority').currentValue = 'BelowNormal';
+    assert.equal(settings.OBS_settings_saveSettings('Advanced', advanced.data), undefined);
+    assert.equal(backendPriority(), 'BelowNormal');
+    assert.equal(parameter(settings.OBS_settings_getSettings('Advanced'), 'BrowserHWAccel').currentValue, false);
+    const saved = readFileSync(path.join(directory, 'global.ini'), 'utf8');
+    assert.match(saved, /^BrowserHWAccel=false\r?$/m);
+    assert.match(saved, /^ProcessPriority=BelowNormal\r?$/m);
+    stop();
+    settings = start();
+    assert.equal(backendPriority(), 'BelowNormal');
+    const restarted = settings.OBS_settings_getSettings('Advanced');
+    assert.equal(parameter(restarted, 'BrowserHWAccel').currentValue, false);
+    assert.equal(parameter(restarted, 'ProcessPriority').currentValue, 'BelowNormal');
+    parameter(restarted, 'BrowserHWAccel').currentValue = true;
+    parameter(restarted, 'ProcessPriority').currentValue = 'Normal';
+    settings.OBS_settings_saveSettings('Advanced', restarted.data);
+    assert.equal(backendPriority(), 'Normal');
+    stop();
+    settings = start();
+    assert.equal(backendPriority(), 'Normal');
+    assert.equal(parameter(settings.OBS_settings_getSettings('Advanced'), 'BrowserHWAccel').currentValue, true);
+    assert.deepEqual(callbackErrors, []);
+    stop();
+    // A saved unknown value must fail startup, not silently select another class.
+    for (const priority of ['Realtime', 'normal', '']) {
+      const global = `[General]\nProcessPriority=${priority}\nBrowserHWAccel=false\n`;
+      writeFileSync(path.join(directory, 'global.ini'), global);
+      assert.throws(() => start(), { code: 'invalid_argument' });
+      session.close();
+      assert.equal(readFileSync(path.join(directory, 'global.ini'), 'utf8'), global);
+    }
+  } finally {
+    session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('Settings preserve General/Audio values across fresh backend processes and expose devices/video metadata', () => {
   const directory = path.join(__dirname, `.settings-${randomUUID()}`);
   mkdirSync(directory);

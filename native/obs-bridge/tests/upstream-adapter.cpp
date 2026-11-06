@@ -83,6 +83,9 @@ int main()
   assert(GetVideoInfo(&initial) && initial.fps_type == 2 && initial.base_width == 640);
   auto *first = CreateVideo();
   assert(first && first->base_width == 640 && first->base_height == 360 && first->fps_type == 2);
+  bootstrap.fps_type = 1;
+  assert(SetVideo(first, &bootstrap) == OBS_VIDEO_SUCCESS && resets == 1);
+  assert(first->fps_type == 1 && configuredFpsType == 1);
   assert(RemoveVideo(nullptr) == OBS_VIDEO_INVALID_PARAM);
   Unsupported([]
               { CreateVideo(); });

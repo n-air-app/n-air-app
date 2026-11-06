@@ -98,6 +98,46 @@ test('snapshots and returned compound values are isolated; refreshing fetches ne
   expect(prop.value).toEqual([{ value: 'old' }]);
 });
 
+test('dynamic native lists and plugin actions require fresh property requests, even with a false refresh hint', () => {
+  const { properties, respond, request } = setup();
+  let device = 'first device';
+  respond.mockImplementation(message => {
+    if (message.operation === 'source.propertyModified') { device = 'modified device'; return false; }
+    if (message.operation === 'source.propertyClicked') { device = 'clicked device'; return false; }
+    return [descriptor(6, device, { type: 0, format: 3, items: [{ name: device, value: device, enabled: true }] })];
+  });
+  const first = properties().first()!;
+  expect(first.value).toBe('first device');
+  device = 'hotplug without an event';
+  expect(properties().first()!.value).toBe(device);
+  expect(first.modified({})).toBe(false);
+  expect(properties().first()!.value).toBe('modified device');
+  expect(first.buttonClicked()).toBe(true);
+  expect(properties().first()!.value).toBe('modified device');
+  expect(first.value).toBe('first device');
+  expect(request.mock.calls.map(([message]) => message.operation)).toEqual([
+    'source.properties', 'source.properties', 'source.propertyModified', 'source.properties',
+    'source.propertyClicked', 'source.propertyModified', 'source.properties',
+  ]);
+});
+
+test('property enumeration side effects are visible to subsequent settings reads', () => {
+  const { session, respond, request } = setup();
+  respond.mockReturnValueOnce({ kind: 'input', id: 'source-uid' });
+  const source = createSourceFacade(session).InputFactory.create('test', 'name')!;
+  let text = 'before enumeration';
+  respond.mockImplementation(message => {
+    if (message.operation === 'source.properties') { text = 'plugin enumeration update'; return []; }
+    return { text };
+  });
+  expect(source.settings).toEqual({ text: 'before enumeration' });
+  expect(source.properties!.count()).toBe(0);
+  expect(source.settings).toEqual({ text: 'plugin enumeration update' });
+  expect(request.mock.calls.slice(1).map(([message]) => message.operation)).toEqual([
+    'source.get', 'source.properties', 'source.get',
+  ]);
+});
+
 test('modified forwards settings and boolean refresh hint without updating source settings', () => {
   const { properties, respond, request } = setup([descriptor(1, true)]);
   const prop = properties().first()!;

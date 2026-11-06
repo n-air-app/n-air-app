@@ -32,6 +32,12 @@ function isSettings(value: BridgeValue): value is SourceSettings {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function settingsSnapshot(session: BridgeSession, value: BridgeValue): SourceSettings {
+  if (!isSettings(value)) return invalidValue(session);
+  // Never lend transport-owned mutable data to callers, even without a getter cache.
+  return JSON.parse(JSON.stringify(value));
+}
+
 function invalidValue(session: BridgeSession): never {
   session.close();
   throw new BridgeError('invalid_reply', 'Backend returned an invalid Source/Input value');
@@ -106,6 +112,8 @@ export class FilterSource {
 
   private uid(): string { return this.session.resolveHandle(this.handle, 'filter'); }
   private get(property: string): BridgeValue {
+    // Source callbacks report dimensions/flags, not settings, rename or destruction.
+    // Local writes and renderer RPC therefore cannot safely invalidate a getter cache.
     return this.session.request('source.get', [this.uid(), property]);
   }
   private set(property: string, value: BridgeValue): void {
@@ -124,8 +132,7 @@ export class FilterSource {
     return typeof value === 'boolean' ? value : invalidValue(this.session);
   }
   private getSettings(property: string): SourceSettings {
-    const value = this.get(property);
-    return isSettings(value) ? value : invalidValue(this.session);
+    return settingsSnapshot(this.session, this.get(property));
   }
 }
 
@@ -315,6 +322,8 @@ export class InputSource {
   }
 
   private get(property: string): BridgeValue {
+    // Native plugins and other renderers can change a source without a source callback.
+    // Keep every read authoritative, including reads before queued callbacks run.
     return this.session.request('source.get', [this.uid(), property]);
   }
 
@@ -338,8 +347,7 @@ export class InputSource {
   }
 
   private getSettings(property: string): SourceSettings {
-    const value = this.get(property);
-    return isSettings(value) ? value : invalidValue(this.session);
+    return settingsSnapshot(this.session, this.get(property));
   }
 }
 

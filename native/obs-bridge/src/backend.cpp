@@ -1019,6 +1019,15 @@ namespace
       }
       globalConfig.reset(global);
       InitializeContextDefaults(basic, global);
+      try
+      {
+        bridge_settings::ApplyStartupSettings(global);
+      }
+      catch (const bridge_settings::Failure &failure)
+      {
+        Stop();
+        throw Error(failure.code, failure.what());
+      }
       if (config_get_uint(basic, "Audio", "SampleRate") == 0)
         config_set_uint(basic, "Audio", "SampleRate", 44100);
       const auto data = Utf8(layout.data) + '/';
@@ -1082,7 +1091,7 @@ namespace
       sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
 #if NAIR_OBS_UPSTREAM
       sourceCache->Reevaluate(false);
-      blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview and media caching are unsupported; replay and private GDI+ fonts use bridge compatibility support");
+      blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview and budget-managed media caching are unsupported; replay and private GDI+ fonts use bridge compatibility support");
       blog(LOG_WARNING, "OBS 30 media playback uses the stock uncached plugin (saved cache preference unchanged)");
 #else
       sourceCache->Reevaluate(config_get_bool(global, "General", "fileCaching"));
@@ -1240,6 +1249,31 @@ namespace
         if (!args.is_array() || !args.empty())
           throw Error("invalid_argument", "Invalid performance arguments");
         return performance->Sample(*outputs, basicConfig.get());
+      }
+      if (operation == "performance.snapshot")
+      {
+        if (!args.is_array() || args.size() > 1 ||
+            (!args.empty() && (!args.at(0).is_string() || args.at(0).get<std::string>().empty())))
+          throw Error("invalid_argument", "Invalid performance snapshot arguments");
+        video_t *video = nullptr;
+        if (!args.empty())
+        {
+          const auto found = videos.find(Text(args.at(0)));
+          if (found == videos.end())
+            throw Error("invalid_reference", "Video canvas no longer exists");
+          auto *mix = bridge_obs::VideoMix(found->second, bridge_obs::GetRenderingMode());
+          video = mix ? bridge_obs::MixVideo(mix) : nullptr;
+          if (!video)
+            throw Error("not_initialized", "Video output is not initialized");
+        }
+        bridge_obs::VideoInfo info{};
+        if (!bridge_obs::GetVideoInfo(&info))
+          throw Error("not_initialized", "Video is not initialized");
+        return {{"statistics", performance->Sample(*outputs, basicConfig.get())},
+                {"lagged", obs_get_lagged_frames()},
+                {"rendered", obs_get_total_frames()},
+                {"skipped", video ? video_output_get_skipped_frames(video) : 0},
+                {"encoded", video ? video_output_get_total_frames(video) : 0}};
       }
       if (operation == "source.subscribe")
       {

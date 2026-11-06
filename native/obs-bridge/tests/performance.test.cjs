@@ -88,6 +88,18 @@ test('performance returns real libobs/process statistics and recording byte delt
       outputs.OBS_service_connectOutputSignals(info => signals.push(info));
       const idle = performance.OBS_API_getPerformanceStatistics();
       verifyShape(idle);
+      const snapshot = performance.OBS_API_getPerformanceSnapshot(canvas);
+      verifyShape(snapshot.statistics);
+      for (const key of ['lagged', 'rendered', 'skipped', 'encoded']) {
+        assert.ok(Number.isFinite(snapshot[key]) && snapshot[key] >= 0, key);
+      }
+      verifyShape(performance.OBS_API_getPerformanceSnapshot().statistics);
+      assert.throws(() => session.request('performance.snapshot', ['unknown-canvas', 'extra']), { code: 'invalid_argument' });
+      assert.throws(() => session.request('performance.snapshot', ['unknown-canvas']), { code: 'invalid_reference' });
+      for (let sample = 0; sample < 20; ++sample) {
+        verifyShape(performance.OBS_API_getPerformanceStatistics());
+        verifyShape(performance.OBS_API_getPerformanceSnapshot(canvas).statistics);
+      }
       assert.equal(idle.recordingBandwidth, 0);
       assert.equal(idle.recordingDataOutput, 0);
       assert.ok(idle.memoryUsage > 0);

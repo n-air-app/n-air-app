@@ -1,5 +1,6 @@
 import * as remote from '@electron/remote';
 import * as Sentry from '@sentry/vue';
+import type { PerformanceFrameCounters, PerformanceSnapshot } from 'obs/performance-facade';
 import { Subscription } from 'rxjs';
 import { Inject } from 'services/core/injector';
 import { mutation, StatefulService } from 'services/core/stateful-service';
@@ -35,6 +36,11 @@ interface IPerformanceState {
 }
 
 const STATS_UPDATE_INTERVAL = 2 * 1000;
+
+// Bridge-only extension; the legacy OSN declarations and statistics shape stay unchanged.
+type PerformanceNodeObs = typeof obs.NodeObs & {
+  OBS_API_getPerformanceSnapshot?(context?: obs.IVideo): PerformanceSnapshot;
+};
 
 // Keeps a store of up-to-date performance metrics
 export class PerformanceService extends StatefulService<IPerformanceState> {
@@ -110,7 +116,7 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
     });
   }
 
-  private getState(): IPerformanceState | null {
+  private getState(): (IPerformanceState & { frames?: PerformanceFrameCounters }) | null {
     if (!this.customizationService.pollingPerformanceStatistics) {
       return {
         CPU: 0,
@@ -128,10 +134,20 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
       };
     }
     try {
-      const stats = obs.NodeObs.OBS_API_getPerformanceStatistics();
+      const nodeObs = obs.NodeObs as PerformanceNodeObs;
+      const snapshot = typeof nodeObs.OBS_API_getPerformanceSnapshot === 'function'
+        ? nodeObs.OBS_API_getPerformanceSnapshot(this.videoSettingsService.contexts.horizontal ?? undefined)
+        : undefined;
+      const stats = snapshot ? snapshot.statistics : nodeObs.OBS_API_getPerformanceStatistics();
       // OBS API が返さないプロパティをデフォルト値で補完
       return {
         ...stats,
+        ...(snapshot ? { frames: {
+          lagged: snapshot.lagged,
+          rendered: snapshot.rendered,
+          skipped: snapshot.skipped,
+          encoded: snapshot.encoded,
+        } } : {}),
         numberLaggedFrames: this.state.numberLaggedFrames || 0,
         numberRenderedFrames: this.state.numberRenderedFrames || 0,
         numberSkippedFrames: this.state.numberSkippedFrames || 0,
@@ -171,8 +187,8 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
   }
 
   private update() {
-    const stats = this.getState();
-    if (!stats) {
+    const sample = this.getState();
+    if (!sample) {
       if (this.statsFailed) {
         // sentry送信削減
         return;
@@ -180,6 +196,7 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
       this.statsFailed = true;
       return; // stats が null の場合は処理を中断
     }
+    const { frames: snapshotFrames, ...stats } = sample;
 
     // 正常に取得できた場合はフラグをリセット
     this.statsFailed = false;
@@ -194,7 +211,7 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
 
     // OBS からフレーム統計を取得。取得できない場合は前回値を流用し、
     // 差分0として残りの統計（CPU / 帯域）の更新を継続する
-    const frames = this.readFrameStats() ?? {
+    const frames = snapshotFrames ?? this.readFrameStats() ?? {
       lagged: this.state.numberLaggedFrames,
       rendered: this.state.numberRenderedFrames,
       skipped: this.state.numberSkippedFrames,
@@ -312,12 +329,17 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
     encoded: number;
   } | null {
     try {
+      const horizontal = this.videoSettingsService.contexts.horizontal;
       const stats = {
         lagged: obs.Global.laggedFrames,
         rendered: obs.Global.totalFrames,
-        skipped: this.videoSettingsService.contexts.horizontal?.skippedFrames || 0,
-        encoded: this.videoSettingsService.contexts.horizontal?.encodedFrames || 0,
+        skipped: horizontal ? horizontal.skippedFrames : 0,
+        encoded: horizontal ? horizontal.encodedFrames : 0,
       };
+      if (!Object.values(stats).every(value => typeof value === 'number'
+        && Number.isFinite(value) && value >= 0)) {
+        throw new Error('OBS returned invalid performance counters');
+      }
       this.frameStatsFailed = false;
       return stats;
     } catch (e) {
