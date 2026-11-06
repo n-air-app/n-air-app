@@ -22,7 +22,7 @@ const ObsListInput = defineComponent({
   },
   computed: {
     selectableOptions(): IObsListOption<TObsValue>[] {
-      return this.value.options.filter(option => option.enabled !== false);
+      return this.value.options.filter((option: IObsListOption<TObsValue>) => option.enabled !== false);
     },
     currentValue(): IObsListOption<TObsValue> | string {
       const option = this.value.options.find((opt: IObsListOption<TObsValue>) => this.value.value === opt.value);

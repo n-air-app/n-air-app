@@ -38,7 +38,7 @@ test('Simple copy/paste', async (t) => {
   sceneBuilder.build(`
     Folder1
     Item1: color_source
-    Item2: image
+    Item2: image_source
   `);
 
   selectionService.select([getNodeId('Folder1'), getNodeId('Item2')]);
@@ -48,10 +48,10 @@ test('Simple copy/paste', async (t) => {
   t.true(
     sceneBuilder.isEqualTo(`
     Folder1
-    Item2: image
+    Item2: image_source
     Folder1
     Item1: color_source
-    Item2: image
+    Item2: image_source
   `),
   );
 });
