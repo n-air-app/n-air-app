@@ -8,13 +8,6 @@
       "problemMatcher": []
     },
     {
-      "type": "cmake",
-      "label": "CMake: configure upstream",
-      "command": "configure",
-      "preset": "obs-bridge-upstream",
-      "problemMatcher": []
-    },
-    {
       "type": "npm",
       "script": "compile",
       "group": {

@@ -1,17 +1,5 @@
 {
   "schemaVersion": 1,
-  "source": {
-    "repository": "https://github.com/streamlabs/obs-studio.git",
-    "tag": "30.2.4sl41",
-    "commit": "a14a0c90dd99ddc25d3079362bc18f2282560518"
-  },
-  "prebuiltManifest": "native/obs-bridge/patches/full-product-inputs.json",
-  "runtime": {
-    "file": "osn-0.25.56-release-win64.tar.gz",
-    "url": "https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/osn-0.25.56-release-win64.tar.gz",
-    "sha256": "c80983ea672dbb9cd80e7b09c5e4a562b4083b8208f26ddc123c07a007b50333",
-    "bytes": 217278681
-  },
   "json": {
     "file": "json-3.10.3.hpp",
     "url": "https://raw.githubusercontent.com/nlohmann/json/aa0e847e5b57a00696bdcb6a834b927231b81613/single_include/nlohmann/json.hpp",

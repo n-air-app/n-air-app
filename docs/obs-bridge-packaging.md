@@ -1,4 +1,19 @@
-# Official OBS 30.2.3 runtime experiment
+# OBS bridge の公式 prebuilt 構成と配布資産
+
+## 現行の対応構成
+
+通常の起動・テスト・bridge 非指定の配布は legacy OSN を使用します。
+実験 bridge の供給元は公式 prebuilt OBS 30.2.3 のみです。
+Streamlabs portable／mux／full SDK と source-built upstream は削除済みです。
+ソース経路を将来再導入するための参考資料は [本家 OBS ソースビルド経路の再導入ガイド](obs-source-build.md) にあります（現行で実行できる手順ではありません）。
+`native:setup` は公式入力を準備・選択する唯一の入口です。
+選択なし／旧 `current`・`streamlabs`・`upstream` 選択は setup 成功が必要です。
+compile/start/test/E2E/opt-in 配布に旧 supplier や OSN への暗黙の fallback はありません。
+
+公開受入は未完了で `licenseReview.releaseReady: false` を維持します。
+2026-11-09 の VST 制限撤去後、backend ビルドと関連 unit 158件は成功しましたが、
+CTest は configure の `derived source owner mismatch` で実行前に停止しています。
+実 editor／新配布物は未検証で、`dist` は制限撤去前の版です。
 
 ## 公式 VST 2.x と Qt ホスト（限定ネイティブ受入済み）
 
@@ -17,8 +32,8 @@ VST DLL／locale／Qt DLL／platform DLL のサイズと SHA256 は公式 proven
 RPC と plugin 更新は QApplication の所有スレッドで実行し、匿名 pipe の
 アイドル／部分 header／部分 body 待機中にも Qt イベントを処理します。
 終了は OBS destruction task を待ち、Qt の close/deleteLater を処理してから
-OBS module／audio を破棄します。Qt ホストのない source-built upstream では
-stock `obs-vst.dll` の読み込みを引き続き禁止します。Streamlabs の経路は変更しません。
+OBS module／audio を破棄します。Qt ホストを持たない旧source-built upstreamの
+bridge構成は削除済みです。通常のOSN経路は変更しません。
 
 **編集画面の独自制限はありません。** 開く／閉じるボタンと自動表示設定は
 stock plugin のプロパティに従い、環境変数による opt-in は不要です。
@@ -165,12 +180,12 @@ NSIS パッケージと `dist/win-unpacked` を作成しました。フロント
 再配布条件と完全な対応ソースの受入は未完了であり、manifest の
 `licenseReview.releaseReady` は引き続き `false` です。
 
-`pnpm run native:setup:official` prepares/selects supplier `official`, preset
+`pnpm run native:setup` prepares/selects supplier `official`, preset
 `obs-bridge-official`, inputs `.local/obs-official-30.2.3-inputs`, and build
 `native/obs-bridge/build-official-30.2.3-ninja`. Setup does not configure/build OBS.
 Use CMake Tools to configure/build that preset and run its tests, then the normal
-stage/start workflow. Streamlabs remains the default; source-built upstream is
-unchanged. Failed setup never changes the selected supplier. Setup is explicit:
+stage/start workflow. Official prebuilt is the only bridge supplier; legacy OSN
+remains the normal application default. Failed setup never changes the selection. Setup is explicit:
 compile/start/package never acquire missing inputs.
 
 The bridge/backend, Windows addon and Spout input plugin are compiled. libobs/stock plugins/browser/
@@ -188,8 +203,8 @@ preview assets/licenses, SDK/dependency notices, pinned RTVC/VVFX/oneMKL,
 and the pinned Spout2 plugin/SDK assets and license notices.
 `official-runtime-provenance.json` is distinct from upstream provenance.
 RTVC uses the stock deployment layout through a separate official deployment
-script and this explicit marker. Existing Streamlabs/upstream deployment scripts
-and their receipts are unchanged.
+script and this explicit marker. Old mux/source-built runtime markers are rejected;
+historical generated trees and receipts are preserved, not repaired.
 
 Spout2 uses `native/obs-bridge/official/spout-inputs.json` (schema 2).
 Setup clones plugin revision `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22`
@@ -307,7 +322,7 @@ stock OBS構成では、保存済み映像設定でD3D11を初期化してから
 通常のソース設定UIからDXGI（`1`）／WGC（`2`）を選択できます。非対応候補は選択肢から除外します。
 既存の文字列 `monitor_id` と保存済み方式は保持し、旧GDIの整数 `monitor` のみある設定は
 Windowsの同じ列挙位置の画面IDに移行します。無効な番号は未選択（`DUMMY`）にし、
-別画面を自動取得しません。Streamlabs構成の初期化順序は変更しません。
+別画面を自動取得しません。通常のOSN経路は変更しません。
 初回の実機画面成功は修正前のGDI版です。初期化順序修正後の明示許可テストでは、
 同じRDP環境の3840×2560画面を自動／DXGI／WGCで各約6秒、640×360のH.264に録画し、
 全体復号・非黒・テストウィンドウによるフレーム変化を確認しました。
@@ -328,7 +343,7 @@ E2Eの集計には対象名に一致しない空のテストファイルも含�
 この確認は性能比較、実際の配信、外部Webページ、
 物理接続機器／DXGI・WGCキャプチャの網羅確認、RTVCの実利用、
 自然終了の厳密な保証、インストール済み配布物の受入検証を代替しません。
-既存のStreamlabs／ソースビルドupstream構成は残してあります。
+Streamlabs portable／muxとソースビルドupstreamのbridge構成は削除済みです。
 
 # OBS bridge の opt-in 配布資産
 
@@ -378,157 +393,44 @@ WindowsNative はこの入口では有効にしません。
 
 ## 別PCでの開発ビルド
 
-Windows x64、Git、Node.js 24（24.14.0以降）または26 / pnpm、Visual Studio 2022以降の
-「C++によるデスクトップ開発」（Windows SDK、CMake、Ninja）と、個別のコンポーネントの
-**MSVC v143 14.44（VS 2022 17.14）x64/x86 ビルドツール**、
-VS Code の CMake Tools 拡張を準備します。認証や Visual Studio の導入はセットアップが変更しません。
-PowerShell 7 / pnpm から実行する場合も、native コマンドは Windows PowerShell 標準の
-モジュール検索パスを子プロセスに引き継ぎます（PC全体の環境変数は変更しません）。
+Windows x64、Git、Node.js 24（24.14.0以降、既定は24.22.1）または26 / pnpm、
+Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMake、Ninja）と
+**MSVC v143 14.44（VS 2022 17.14）x64/x86 ビルドツール**を準備します。
+認証やツールの導入は setup が変更しません。個別のビルド・CTest には VS Code の CMake Tools も使えます。
 
-```powershell
-pnpm install
-pnpm install --dir bin
-pnpm run native:setup
-pnpm run native:compile
-pnpm run native:start
-```
+開発手順は依存インストール → `pnpm run native:setup` → `pnpm run native:compile` →
+`pnpm run native:start` です。依存はルートと bin の両方に `pnpm install` / `pnpm install --dir bin` で準備します。
 
-`native:setup` はネットワーク取得を明示的に行う入口です。固定 OSN 公開配布物、
-固定 OBS 原典、対応 obs-deps、JSON / 固定 Node 24.22.1 SDK を検証して
-`.local\obs-bridge-inputs` に準備します。OSN の Node addon / client は bridge の実行には使いません。
-取得物や生成した絶対パスは Git 管理しません。既存の手作業 SDK や個人の会話セッション資産は不要です。
+- **供給元は公式配布済み OBS 30.2.3 のみ**です。準備には `native:setup` を使います。
+  旧 Streamlabs portable/mux と upstream ソースビルドの bridge 構成は使用しません。
+  setup は検証済み入力を取得・再利用してローカル preset を生成し、OBS 自体はビルドしません。
+  preset は `obs-bridge-official`、入力は `.local\obs-official-30.2.3-inputs`、
+  ビルド先は `native\obs-bridge\build-official-30.2.3-ninja` です。生成物は Git 管理しません。
+- setup 成功時だけ `.local\obs-bridge-selection.json` を更新し、失敗時は以前の選択を維持します。
+  compile/start/test は有効な公式選択を必須とし、未選択や旧 `current` / `streamlabs` / `upstream` 選択から
+  フォールバックしません。これらは `native:setup` の成功が必要です。
+  `-PresetName` / `-BuildDirectory` の指定も公式選択と一致させてください。
+- レシピや検証コードの変更により既存 provenance が無効になる場合があります。
+  **fresh setup の前に既存の入力・ビルドツリーを保全**してください。
+  ownership receipt の書き換えや runtime バイトの手動修復で検証を回避してはいけません。
+- `native:compile` は選択した bridge を configure/build し、配布時と共通の検証・配置処理で
+  `.local\obs-bridge-stage\resources\obs-bridge` を更新してからアプリ資産をコンパイルします。
+  `native:start` は検証済み stage を使い、取得・ビルドを行いません。
+  初回、receipt がない stage、ビルド先変更時は新規配置します。同じビルド先の更新は
+  `native:compile` または `native:start -RefreshStage` で反映します。
+  検証失敗時に旧 stage、ビルド直下、別供給元へフォールバックしません。
+  起動中は lease が stage 更新を防ぎます。異常終了後の手動除去前に lease の PID を確認してください。
+- `native:start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
+  隔離には `-ProfilePath .local\nair-obs\manual-profile` を指定します（保存先はその `nair-client` 配下）。
+  `NAIR_CACHE_DIR` は `-ProfilePath` なしでは無視します。`-CheckOnly` は起動・プロファイル作成なしの検証、
+  `-WindowsNative` は別 Windows addon の明示的な opt-in です。
+- ビルド後の `pnpm run native:test` は既存ビルドの CTest を直列実行し、取得・ビルドは行いません。
+  失敗・テスト0件はエラーとし、絞り込みは `-TestRegex '^transport$'` で指定できます。
+  通常の `pnpm start` / `pnpm test` と明示的な bridge opt-in のない配布は従来の OSN を維持します。
 
-取得済みの入力はハッシュ等を検証して再利用し、毎回ダウンロードしません。
-メインの Streamlabs 版は従来どおり `native:setup` / `obs-bridge-local` / `build-portable` を使います。
-入力は `.local\obs-bridge-inputs`、ビルド先は `native\obs-bridge\build-portable` です。
-本家の検証用入口は `native:setup:upstream` とし、入力を `.local\obs-upstream-30.2.3-inputs`、
-ビルド先を `native\obs-bridge\build-upstream-30.2.3-ninja` に分離します。
-setup の成功後だけ `.local\obs-bridge-selection.json` に選択を保存します。失敗時は以前の選択を維持します。
-共通の compile/start/test はこの preset / ビルド先を参照します。
-配置処理 `bin\obs-bridge-package.js` が供給元の配置を検証し、開発と electron-builder の両方へコピーします。
-選択ファイルがない場合のみ従来の portable 設定を使い、選択済み構成が未ビルドでも別構成にフォールバックしません。
-本家 30.2.3 は原典無改造での実験構成です。機能互換・配信・パッケージの受入検証は未完了です。
-本家 setup の manifest 照合は LF/CRLF のみを正規化し、以前の CRLF ハッシュも受け入れます。
-内容変更、取得バイナリやソースの改変は引き続き拒否します。
-
-以下の起動・CTest の証跡は以前の **OBS 33.0.1** 構成に対するもので、30.2.3 の検証結果ではありません。
-30.2.3 は Streamlabs 30.2.4sl41 が取り込んだ共通基盤（commit
-`144599fbff18e348652ccadfc3ca08794a03d970`）に揃え、版アップの影響を比較に混ぜないため選択しました。
-公式 `buildspec.json` の 2024-05-08 obs-deps / Qt6、CEF 5060 revision 3 を使用します。
-33 の入力・ビルドは保持し、30 の setup と namespace/ownership のオフライン検査は成功しています。
-ホスト VS 2026 の MSBuild では v143 PlatformToolsets が未登録のため MSB8020 となりましたが、
-Ninja とインストール済みの MSVC 14.44 / Windows SDK 10.0.26100.0 を固定して解消しました。
-クリーン configure では、plugin 判定用の Visual Studio platform が Ninja の `try_compile` に
-渡る問題があったため、コンパイラ検査中だけ互換変数を解除します。取得した原典ソースは変更しません。
-30.2.3 の CMake Tools 全 default target ビルドと `pnpm run compile` は終了コード 0、
-setup・runtime 関連ガード、upstream-adapter / video-facade CTest、
-`-WindowsNative -CheckOnly` は成功しています。
-全 CTest では substream が失敗しましたが、関連修正後のビルドと substream-libobs の再テストは成功しました。
-2026-11-04 のコミット前確認で runtime-layout / upstream-adapter / substream-libobs は成功しました。
-outputs-libobs は8件中3件（接続失敗後の再試行・録画の音声維持・トランジション）が成功し、
-リプレイバッファの5件は本家 adapter の明示的な未対応エラーで失敗しました（専用出力実装前の結果）。
-その後、本家ソースを変更せず、backend 内に `nair_replay_buffer` 出力を追加しました。
-エンコード済みパケットを先頭キーフレームから時間・容量制限で保持し、同梱 FFmpeg ライブラリで
-非同期保存します。削除は GOP 単位なので、次のキーフレームまでは時間・容量上限を一時的に超え得ます。
-既存の `save` / `get_last_file` と `writing` / `wrote` / `writing_error` 契約を維持します。
-保存中の停止・終了は mux 完了を待ち、失敗したファイルは除去し、最後に成功した保存先だけを返します。
-FFmpeg の割り込み期限は35秒で、backend の45秒終了予算を超えた場合の強制終了経路は維持します。
-本家の既存 `replay_buffer` や Streamlabs 構成の出力は変更しません。
-専用出力追加後の CMake Tools default ビルドと outputs-libobs（10ケース）は成功しました。
-連続保存、保存中の停止・再開／backend 終了、失敗後の再保存、MP4での録画同時実行、
-複数音声トラック、時間制限、音声同期を確認し、保存ファイルを ffprobe / ffmpeg で検証しています。
-substream-libobs / outputs-transition-libobs / upstream-adapter / runtime-layout も成功しました。
-これは全 CTest、全コンテナ／ハードウェアエンコーダ、実アプリのリプレイ操作の受入確認を代替しません。
-30.2.3＋WindowsNative は隔離プロファイルで N Air ウィンドウの応答、backend の起動、
-ビルドした本家 `obs.dll`（ファイルバージョン 30.2.3）のロードを確認しました。
-アプリ側に残っていた 33 用の配置・provenance 検証を 30.2.3 に揃え、
-型チェックと runtime-owner の関連テスト8件、アプリ再コンパイルは成功しています。
-通常のウィンドウ閉じる操作で shutdownComplete（約0.45秒）と終了コード0を確認し、
-終了後の Electron/backend 残留と backend クラッシュダンプはありませんでした。
-実素材のプレビュー描画、録画・配信、配布版の受入検証は未実施です。
-30 のランタイムは標準の `obs-plugins/64bit` と `data/obs-plugins` 配置で読み込みます。
-追加 DLL の同梱・配布受入検証は今回の版変更では完了扱いにしません。
-
-2026-11-04 に既存 OSN 側の RTVC plugin / VVFX / oneMKL 計21ファイルを本家のローカル runtime へコピーし、
-コピー元と stage の SHA256 一致、通常プロファイル起動で stage 配下からの実ロード、正常終了を確認しました。
-oneMKL は既存キャッシュ archive の19 DLL とコピー元の SHA256 一致も確認しています。
-その後、RTVC 資産の自動配置を本家構成にも実装しました。setup と CMake configure は
-`rtvc-inputs.json` に固定した OSN package の21資産のサイズ・SHA256を検証し、
-本家 runtime の install 後に共通 `deploy-mux-rtvc.ps1 -Upstream` で配置します。
-OBS core は無改造の本家のまま、RTVC plugin / VVFX のみ `obs-plugins\64bit` に追加し、
-oneMKL 19 DLL は `bin\64bit` に配置します。入力取得は既存 pnpm install に任せ、build はダウンロードしません。
-`rtvc-provenance.json` は本家 obs.dll、固定入力、配置スクリプトのハッシュを記録します。
-E2E・通常起動・electron-builder の共通配置処理は receipt と全21資産を必須として検証し、
-欠損・改変時は起動・配布処理を止めます。stage への手動コピーは不要です。
-本家 CTest `rtvc-upstream-runtime`（資産・libobs imports・入力拒否）と
-単独 E2E `rtvc Adding and removing source` は成功しました。
-clean rebuild、実マイクの音声変換、配布版の再受入は未検証です。
-追加資産の配布許諾・notice の最終確認は従来どおり未完了で、`releaseReady=false` を維持します。
-`pnpm run compile:production` と `NAIR_OBS_BACKEND=bridge` 指定の local electron-builder は終了コード0で、
-署名なし Windows x64 NSIS インストーラーを作成しました（既存依存を利用し、package:local の依存 install は省略）。
-展開済み配布資産の backend metadata・manifest・全ファイル SHA256、OBS / RTVC / VVFX / oneMKL の同梱を検証済みです。
-インストーラーの実インストールとパッケージ版の実起動は未検証です。`releaseReady=false` は維持します。
-
-以前の33構成では CMake ビルド、runtime-layout / preview-resources /
-upstream-adapter / transport / backend-crash-dump と Windows addon 関連4件の CTest を確認済みです。
-Windows addon は multi-config generator でも起動スクリプトが参照するビルド直下へ出力します。
-アプリの開発コンパイル、型検査、スポイト・起動改善・クラッシュ監視等の関連7スイート88件、
-`-WindowsNative -CheckOnly` による本家構成の起動前検査も成功しています。
-取り込み後の本家構成＋WindowsNativeは、新規隔離プロファイルで N Air ウィンドウと backend の起動、
-通常のウィンドウ閉じる操作による正常終了（exit 0）を確認しました。
-終了後の Electron/backend 残留とクラッシュダンプはありませんでした。
-これは実素材のプレビュー描画・スポイト実操作・録画・配信・配布版の受入確認を代替しません。
-
-`native:compile` は選択した preset で CMake Configure → Build を行い、
-共通配置処理で `.local\obs-bridge-stage\resources\obs-bridge` を更新してから
-`pnpm run compile` で画面側を構築します。取得処理は行いません。
-`native:start` は通常、既存 stage の全資産を検証して再利用します（ビルド・取得・再コピーなし）。
-初回、配置 receipt がない旧 stage、選択したビルドディレクトリの変更時のみ再配置します。
-`.obs-bridge-stage.json` に配置元と manifest ハッシュを記録し、欠損・改変した資産は起動を拒否します。
-同じビルドディレクトリでの native 更新は `native:compile` または `native:start -RefreshStage` で反映します。
-CMake Tools で個別に再ビルドした場合も `-RefreshStage` が必要です。
-E2E と配布処理は従来どおり入力を検証して新しく配置します。
-`dist` やビルド直下からの起動・フォールバックは行いません。
-本家は `runtime\bin\64bit` に backend / obs.dll、`runtime\data` / `runtime\obs-plugins` に
-標準資産を保持し、portable は従来の `runtime` 直下配置を保持します。
-追加 DLL・ブラウザ資産・license・provenance を含め、実ビルドの runtime 全体を残します。
-供給元の固定 source/tag/submodule、取得物の inventory / archive hash と runtime provenance を検証し、
-配布時と同じ manifest の全ファイルハッシュ・余分なファイル検査を実行します。
-アドオン読み込み前および backend の再生成前にも全配置資産を検証します。
-`-BuildDirectory` は配置元、`-WindowsNative` は配置済み Windows addon の opt-in、
-`-ProfilePath` は保存先隔離、`-CheckOnly` は検査のみ（必要時のみ配置、起動・プロファイル作成なし）、
-`-RefreshStage` は配置の明示更新です。通常の再利用時は配置元の source/archive 検証を繰り返しません。
-起動中は `.obs-bridge-lease` を保持して並行更新を拒否します。検証した別ツリーを rename で交換するので、
-古い不要ファイルは引き継ぎません。途中失敗時は起動せず、以前の stage にフォールバックしません。
-異常終了後は lease に記録された PID の終了と stage を確認してから lease を手動で除去してください。
-`.obs-bridge-pending` / `.obs-bridge-previous` が残った場合も自動修復・起動は拒否します。
-この配置は配布受入・録画/配信互換・不足 DLL の新規取得を代替しません。
-入力やツールの場所が変わった場合は setup を再実行してください。
-通常の `compile` / `package:*` は native bridge を構築しません。
-ビルド後の `pnpm run native:test` は生成した preset の CTest を全件実行します。
-通信、ソース、映像・音声、録画・replay・transition、Electron連携、セットアップ検証を含みます。
-取得・ビルドは行わず、失敗またはテスト0件の場合はエラー終了します。
-OBS/GPU資産の競合を避けるため直列実行し、失敗時の出力を表示します。
-対象を絞る場合は `pnpm run native:test -TestRegex '^transport$'` と指定できます。
-独自presetは `native:compile` / `native:test` の `-PresetName 名前`、起動先は `native:start -BuildDirectory パス` で指定します。
-個別の native 再ビルド・CTest は CMake Tools でも実行できます。
-ビルド先は `native\obs-bridge\build-portable`、libobs / w32-pthreads / image-source は固定原典から
-ローカルパッチ付きで構築し、それ以外の plugins / graphics / helpers は OSN 配布物を利用します。
-本家 OBS 全体のソース再構築や、異なるコンパイラ間の bit-for-bit 再現性を保証するものではありません。
-
-```powershell
-pnpm run native:start -CheckOnly
-pnpm run native:start
-```
-
-起動・CTest・bridge の opt-in packaging は同じ CMake 構成の runtime を選択します。
-`native:start` は既定で普段の N Air 保存データ（シーン・設定・ログイン情報）を使用し、
-設定変更も同じ保存先に書き込みます。引き継いだ `NAIR_CACHE_DIR` は既定起動では無効にします。
-検証用に隔離する場合は明示的に指定します（実際の保存先は指定先の `nair-client` 配下）。
-
-```powershell
-pnpm run native:start -ProfilePath .local\nair-obs\manual-profile
-```
+この文書更新では setup・ビルド・テスト・起動を実行していません。
+公式構成の機能互換・実環境の録画／配信・配布版の受入検証は未完了で、
+`licenseReview.releaseReady: false` を維持します。旧供給元での成功記録を公式構成の検証結果として扱わないでください。
 
 ### 起動時のカメラ設定補完
 
@@ -581,7 +483,7 @@ pnpm run native:start -WindowsNative -ProfilePath .local\nair-obs\windows-profil
 
 Windows addon のソース・テスト・CMake 定義は `native/windows-addon/` に分離しています。
 OBS bridge はこのプロジェクトを `add_subdirectory` で組み込み、既存のビルド・起動コマンドと
-`build-portable/nair_windows.node` の出力先を維持します。Node/Electron SDK と MSVC を指定すれば、
+`build-official-30.2.3-ninja/nair_windows.node` に出力します。Node/Electron SDK と MSVC を指定すれば、
 Windows addon の CMake プロジェクト単体でも構成でき、OBS SDK は不要です。
 両 addon の Node-API ロード補助は `native/common/delay_load.cpp` を共有します。
 
@@ -650,8 +552,9 @@ main から remote IPC に送信済みの callback は native の登録解除だ
 実際のホットキー設定、既知色パッチとの一致、複数画面・DPI・HDR の差異は追加の手動確認が必要です。
 
 既存の隔離データを通常の保存先へ自動移行することはありません。
-通常の `pnpm start` は従来の OSN のままです。旧手動 build を起動する場合は
-`-BuildDirectory native\obs-bridge\build` を明示し、その構成も再configureしてください。
+通常の `pnpm start` は従来の OSN のままです。bridgeの起動先は公式setupの選択先に
+限られ、旧手動buildの指定は拒否します。配布とbridge E2Eの明示build指定は
+選択ファイルとは独立して検証できますが、公式runtimeの所有・provenance検証は省略しません。
 別PCへのコピーには取得物や cache ではなく、clone とセットアップをやり直してください。
 
 セットアップは動作確認済みの MSVC 14.44 を選択し、未導入なら停止します。
@@ -663,125 +566,27 @@ MSVC 14.50 ではビルドは成功しても fade/cut 録画が全黒になる�
 
 ## 入力と検証
 
-既定の入力（環境変数で絶対パスに変更可能）:
+公式 prebuilt OBS 30.2.3 のみを入力とし、`pnpm run native:setup` で準備します。
+固定 archive と SHA256 は `scripts/obs-official-inputs.json` に定義されています。
+取得済み入力は `.local/obs-official-30.2.3-inputs` に保持し、成功時だけ
+`.local/obs-bridge-selection.json` に `obs-bridge-official` と
+`native/obs-bridge/build-official-30.2.3-ninja` を選択します。
+明示した配布用 build パスも公式選択に従い、旧 mux／full SDK／upstream 入力は使用しません。
 
-- `NAIR_OBS_BRIDGE_BUILD`: `native\obs-bridge\build-portable` (`obs_bridge.node`, `obs_backend.exe`)
-- `NAIR_OBS_BRIDGE_RUNTIME`: 上記の `bridge-runtime-path.txt` が指定する runtime（portable preset では `mux-core-runtime`）。旧構成でこのファイルがない場合は `mux-runtime`
-- `NAIR_OBS_BRIDGE_SDK_SOURCE`: `.local\obs-bridge-inputs\obs-source` (既に取得済みの原典)
-- `NAIR_OBS_BRIDGE_DEPS`: 取得済み obs-deps 展開先。未指定なら `build\mux-sdk\CMakeCache.txt` の
-  `FFMPEG_avcodec_INCLUDE_DIR` の親を使用します。今回の build は `C:\work\n-air-obs\build\video-deps` を参照。
-  cache がない場合は未取得として manifest に記録します。指定先が欠落・空なら失敗します。
-  ローカル build が明示的に参照する外部 directory 以外を探索せず、取得はしません。
+固定 archive、SDK source の revision、取得 receipt と全 inventory／SHA256、
+派生 source の owner、recipe／patch／verifier の hash を照合します。
+`official-runtime-provenance.json` と各 component の provenance に基づき、
+公式原本と許可された overlay、構築済み plugin の origin／配置後 hash を検証します。
+SDK source の commit や bridge toolchain は、公式 binary の build 来歴の証明ではありません。
+全 SDK の source 再構築や bit-for-bit 再現性も主張しません。
 
-固定原典は <https://github.com/streamlabs/obs-studio> の tag `30.2.4sl41`、
-commit `a14a0c90dd99ddc25d3079362bc18f2282560518` です。
-HEAD と tag を照合し、ライセンス原典は同 commit の Git blob と一致する必要があります。
-`mux-sdk-provenance.json` の tag / commit / baseline hash / build DLL / mux helper / patch / wrapper hash を検証します。
-異なる compiler で生成した DLL は reference hash との一致を要求せず、provenance との一致を要求します。
-`OBS_MUX_BUILD_CORE_FROM_SOURCE=ON` は明示 opt-in で libobs+w32-pthreads を source 構築します。
-加えて slideshow 所有権 patch を含む image-source を構築・検証して runtime に配置します。
-portable 構成では生成した `bridge-runtime-path.txt` に従うため runtime の明示指定は不要です。
-旧手動構成の生成物を配布する場合は `NAIR_OBS_BRIDGE_BUILD` と runtime / source を明示できます。
-provenance の `coreBuildMode` / `w32PthreadsSha256` が存在する場合、既知モードと pthread DLL hashも必須検証します。
-依存物の自動探索もモードに応じて `mux-core-sdk\CMakeCache.txt` を選びます（明示deps指定が優先）。
-既存 default、baseline、plugins/browser/graphics/helper は再構築しておらず、全 SDK の再現構築とは主張しません。
-core 項目を持たない provenance も検証できますが、現 wrapper と transition clear ownership patch の
-`transitionPatchSha256` は必須です。旧 mux-only runtime は CMakeTools の選択モードの
-`obs_mux_sdk` target で再構築・再deployしてから配布してください。
-transition の保持 child を登録一覧の存在判定によらず release する固定 patch は、
-pipe patch と別 artifact として `licenses\build-inputs` に保存し、双方の hash を照合します。
-addon / backend を含む全コピー対象の SHA256 を manifest に記録し、コピー直前・コピー後・製品 main 起動時に検証します。
-ファイルの追加・欠落・改変、未知 backend、symlink を拒否します。失敗時 OSN へ fallback しません。
-
-## 分離した plugins / helper ソース構築（部分 SDK、配布対象外）
-
-`OBS_ENABLE_FULL_SDK` は既定 `OFF` です。既存 mux SDK / runtime / baseline へ書き込まず、
-固定原典をオフライン clone した専用 source と専用 build を使います。
-`Full` は現固定入力で構築できません。`Available` の成功は全 SDK / browser 再構築の成功ではありません。
-現 wrapper は `Available` だけを実装し、Full は粗い欠落マーカーが揃っても、全 graph / x86 の
-検証完了まで fail-closed に拒否します。自動 download / update / dependency copy は行いません。
-
-準備例（Node PATH は `C:\nvm\v24.22.1` を先頭にし、Windows PowerShell 5.1 で実行）:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\prepare-full-sdk.ps1 `
-  -SourceDir .local\nair-obs\mux-sdk-source -DepsDir C:\work\n-air-obs\build\video-deps `
-  -OutputSource .local\nair-obs\full-sdk-source -ReportPath .local\nair-obs\full-sdk-evidence\available-inputs.json `
-  -Scope Available
-```
-
-既存出力 / report は上書きしません。再実行には新しい分離 directory が必要です。
-`-Scope Audit` は入力監査だけ、`-Scope Full` は不足一覧を report に保存して失敗します。
-CMakeTools の専用 configure preset は `binaryDir=native\obs-bridge\build-full-sdk` とし、
-次の cache variables を設定します（既存 default preset は変更しません）:
-
-- `OBS_ENABLE_FULL_SDK=ON` / `OBS_ENABLE_MUX_SDK=OFF` / `OBS_FULL_SDK_SCOPE=Available`
-- `OBS_FULL_SDK_SOURCE_DIR` / `OBS_FULL_SDK_INPUT_REPORT`: 上記準備済み source / report の絶対パス
-- `OBS_MUX_DEPS_DIR=C:\work\n-air-obs\build\video-deps`
-- `OBS_FULL_WINDOWS_SDK_VERSION=10.0.26100.0`: 実在する installed Windows SDK の明示指定
-
-CMakeTools で `obs_full_sdk` target を構築します。各 build の前に `obs_full_sdk_verify` が
-固定 HEAD / tag、wrapper / patch / buildspec、source / 展開済み deps 全ファイルの SHA256 と
-inventory を照合します。`OBS_BUILD_NUMBER=1` を固定しますが、異なる toolchain の
-bit-for-bit binary 再現性は主張しません。成功後の証跡は次で新規 directory に記録します:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\record-full-sdk.ps1 `
-  -InputReport .local\nair-obs\full-sdk-evidence\available-inputs.json `
-  -BuildDir native\obs-bridge\build-full-sdk\full-sdk -OutputDir .local\nair-obs\available-sdk-final-artifacts
-```
-
-recorder は入力再照合、必須 core / graphics / plugins / x64 helpers、build cache の source / scope を
-検証し、DLL / EXE / LIB のコピー前後 hash、入力 report、許可した build 設定を保存します。
-`provenance.json` は `status=built-partial-sdk` / `complete=false` です。
-展開済み deps tree の hash は検証しますが、元 archive の同一性は別途未検証
-（`dependencyArchiveVerified=false`）。SHA256 は署名・出所証明の代わりではありません。
-これは **配布可能 runtime ではなく部分構築の証跡** です。resources / 外部依存 DLL / license の
-配布完備性、browser、x86、desktop UI、scripting は未受入であり、既存 package 接続に使いません。
-
-### 現固定入力の不足と実績
-
-Windows 対象の未初期化 gitlink は11件です。commit は準備 report に固定値で保存します:
-
-| source                    | 固定 commit                                |
-| ------------------------- | ------------------------------------------ |
-| mediasoup-connector       | `55a3aaeaeed4e8bc7849de0022ed304a4774ae0d` |
-| motion-effect             | `5e83933a2454ed74b601c03575f5edc2e9938f10` |
-| obs-browser               | `1e56b6b49ca0ea3fb6c539d03e925a063207cd58` |
-| obs-ndi                   | `cb4d3776f81f58a99fc327f56261e2813b2ee902` |
-| obs-openvr                | `830a9f003db04eeb8d8459613ee748f15320691a` |
-| obs-outputs/ftl-sdk       | `d0c8469f66806b5ea738d607f7d2b000af8b1129` |
-| obs-websocket             | `56865bb928f92dc7c85dee9772b06e03f5e38bec` |
-| sl-vst                    | `87e337a70a7ee3e3fdc6f21fb740004a5f306577` |
-| slobs-virtual-cam         | `705be3ee724f1a34f03d1c8527a5c7320603a569` |
-| win-dshow/libdshowcapture | `792892659bdc55eaca85aad1c87ef484d737e7af` |
-| win-spout                 | `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22` |
-
-固定 deps には Qt6Config.cmake / cef_version.h / libcef.lib / libvlc.lib / libfdk-aac.lib がありません。
-buildspec の Windows-x64 archive pins は prebuilt `2024-09-10v4`:
-`2c09490bffb8f896cf4ce8db4e50779455705d7566b3662c76a37d20866d2397`、
-qt6 同 version: `b91f0d0ea2ebbbd006a5a1a0bf82a0ffaec24282cfe75a095c3a4ba4b47f7714`、
-CEF `5060` revision `3`: `7480e9ed5688e09919db67237d130eef9a4c24df32ba2a7b8a5587de45ff8e69`。
-その他 buildspec pins も report に保存します。未取得 submodule の NDI / OpenVR / mediasoup 等の
-推移的依存は未確定で、この一覧を完全な不足依存一覧とは扱いません。
-`obs-qsv11` は実 compile で MSVC ATL `atlbase.h` 不足により失敗したため除外しました。
-DeckLink は IDL generation 未検証、x86 capture helper は専用 inputs / toolchain 未検証です。
-
-CMakeTools `obs_full_sdk` の実 source build 成功範囲:
-
-- libobs / w32-pthreads、D3D11 / OpenGL / WinRT graphics
-- 13 plugins: coreaudio-encoder, image-source, obs-ffmpeg, obs-filters, obs-outputs, obs-text,
-  obs-transitions, obs-webrtc, obs-x264, rtmp-services, text-freetype2, win-capture, win-wasapi
-- x64 graphics-hook / get-graphics-offsets / inject-helper、ffmpeg mux / encoder test helpers
-- 最終証跡は `.local\nair-obs\available-sdk-final-artifacts` の72 DLL / EXE / LIB。
-  rundir のコピーを含むため72独立 target ではありません。helper の capture 実行はしていません。
-
-CMakeTools `full-sdk-setup` CTest は6件成功（2.30秒）。追加した実入力 negative fixture を含む
-`node --test native\obs-bridge\tests\full-sdk-setup.test.cjs` は7件成功
-（`OBS_FULL_SDK_TEST_REPORT` と `OBS_MUX_SOURCE_DIR` を明示）。wrapper / source / deps hash 改変、
-missing outputs、既存準備 report の上書き拒否、Full 拒否を確認しました。
-最終 default `obs_mux_sdk` 再構築 / deploy は成功し、preset / settings は原 byte に復元しました。
-本部分 SDK 作業から baseline / default runtime を置換していません。
+compile は検証済み生成物を stage へ配置し、start と配布は同じ検証済み配置を使用します。
+start／配布は不足入力を取得・構築しません。addon／backend を含む全配布資産の SHA256 を
+manifest に記録し、コピー直前・コピー後・製品 main 起動時に照合します。
+追加・欠落・改変、未知 backend、symlink は拒否し、失敗時に OSN へ fallback しません。
+recipe／verifier 変更で来歴が無効になった場合は input／build 全体を保全して新規 setup し、
+receipt の書換えや runtime の修復で検証を回避しないでください。
+SHA256 は整合性検証であり、署名・信頼できる出所やライセンス受入の代わりではありません。
 
 ## asar 外の配置と main 接続
 
@@ -827,6 +632,14 @@ Electron / installer の全 build、製品 UI 起動、配信動作、署名・�
 既存 `package:*` は bin 依存 install を含むので、取得禁止環境の試験では実行しません。
 
 ## ライセンス / 権利表示と未受入
+
+現行の公式構成は、公式 provenance と component ごとの検証済み license inventory を
+配布 manifest に記録します。以下の2026-10-30の inventory と不足一覧は、削除済みの
+Streamlabs mux／full SDK 構成を調査した歴史的記録です。記載された旧 SDK／runtime／
+ローカル証跡は現行の入力ではなく、旧 full-product／MUX-SDK／upstream の手順・ファイルは
+現行リポジトリにありません。旧調査結果を公式配布資産の版数・来歴・告知の証明に流用しません。
+公式構成も対応ソース・推移依存・第三者 SDK 条件と実配布物を別途レビューする必要があり、
+`licenseReview.releaseReady: false` を維持します。
 
 N Air 本体は repository `LICENSE` の GPL-3.0、OBS 原典は SDK `COPYING` の GPL-2.0-or-later です。
 SDK source 内で見つかったすべての LICENSE / COPYING / NOTICE / COPYRIGHT、AUTHORS、COMMITMENT を
@@ -892,132 +705,3 @@ manifest の `licenseReview.releaseReady=false` は未受入を明示します�
 `publish` と更新 channel の公開を無効化し、ローカル検証用に限定します。
 この module は法的な配布許可を認定しません。原典だけでは依存ライセンスの完全性を保証できないため、
 上記を解消してレビューするまで public release してはいけません。
-
-### Windows 製品 SDK の固定入力復元と ProductPinned 部分構築（complete=false）
-
-`patches/full-product-inputs.json` は既存 N Air baseline に対応する **24 plugin source
-ディレクトリ＋x64 helpers** の完了基準案です。`motion-effect` → `motion-transition.dll`、
-`sl-vst` → `obs-vst.dll`、`obs-openvr` → `win-openvr.dll` のように source 名と成果物名は
-異なります。これは全 upstream optional plugin の構築や配布可能性を宣言しません。
-obs-websocket / FDK / slobs-virtual-cam / desktop UI / scripting は明示的に別範囲とし、
-baseline の `obs-virtualcam-module64.dll` は **win-dshow** graph に含めます。
-x86 hooks/helpers は独立 source/build と固定入力で別途受け入れます。
-
-承認された公開入力取得では原典を変更せず `.local/nair-obs/full-product-source` へ clone し、
-Windows gitlink 11 件と推移 gitlink 5 件を固定 revision へ復元しました。
-prebuilt / Qt6 / CEF / libmediasoupclient / WebRTC / gRPC / OpenSSL の計 7 archive
-（592,704,515 bytes）は固定 `buildspec.json` の SHA256 と一致し、分離 cache/deps へ
-保存・展開済みです。Windows 同梱 `tar.exe` で zip / 7z を展開でき、追加 tool install は不要でした。
-既存 VS18 の MSVC 14.50.35717 には ATL があり、installer / 管理者操作は不要です。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\audit-full-product.ps1 `
-  -SourceDir .local\nair-obs\full-product-source `
-  -CacheDir .local\nair-obs\full-product-cache `
-  -ReportPath .local\nair-obs\full-product-evidence\product-audit.json
-```
-
-結果: **16 固定 submodule / 7 archive 検証成功**。audit はネットアクセス・build・deploy を行わず、
-既存 evidence を上書きしません。`complete=false` / `fixed-inputs-verified-full-build-blocked`
-を記録します。既存 Full wrapper の拒否条件は解除していません。
-
-全必須 target の Full 完了を阻む来歴不足（VLC は plugin compile を阻害しません）:
-
-- **VLC 3.0.8**: 固定 buildspec が要求する SHA256
-  `91f589ef69fce51645a3ecbb215b405c98db7b891479474ec3b5ed3b63c25e4a` に対応する
-  archive が不明です。公式 win64 `.7z`（36,602,941 bytes）は
-  `0e783f6d60100e10b17e135479ffd1b5ecf8acfb76c10e0f58da29f6132fc603` で不一致のため
-  **未展開・不採用**。公式 zip/exe/msi の SHA256 sidecar と win32 全形式も不一致でした。
-  正しい原典 archive の特定、または互換性・license をレビューした明示 pin 修正が必要です。
-- **OpenVR**: 固定 plugin の CMake が `ValveSoftware/openvr` の mutable `master` を取得します。
-  過去製品が使った commit は原典 manifest にありません。公開 tag `v1.23.7` の
-  `71d9fc02d657eaa71621dd734c5eb147206f729e` は候補調査のみで、まだ採用していません。
-- **VST helper Crashpad**: 固定 plugin 記載の `bd479a12-dec-2022-x86_64.tar.gz` は公開取得成功。
-  実測 SHA256 は `a26a266ab530f7d37b2a275343bee00135282eb493d9db27e2b8a6a9ff95acc9`
-  （8,055,773 bytes）。上流 `URL_HASH` が無いため、これは取得物の固定用実測値であり
-  upstream manifest 認証済み hash ではありません。今回の `require_original_provenance` 方針では
-  実測 hash の採用・推測 revision の選択は禁止し、原配布の認証済み hash / revision 回収まで保留します。
-
-追加の固定 OSN 原典照合では、N Air `native-deps` の `osn0.25.56/repositories.json` が
-OSN 0.25.56 を選択し、同 tag の commit は
-`77cc08647ac7b3018e5064e7d9bda74f62d5c549`、workflow は `LibOBSVersion=30.2.4sl41`。
-server CMake は libobs の `obs-plugins` をディレクトリごと install します。
-配布 archive は GitHub release digest
-`c80983ea672dbb9cd80e7b09c5e4a562b4083b8208f26ddc123c07a007b50333`
-（217,278,681 bytes）。ここでは再取得していません。
-固定 Windows plugin graph と実 installed OSN の双方に VLC / OpenVR / VST / VST helper があり、
-個別 plugin を不要とする製品 manifest は見つかりません。黙って除外できません。
-
-**VLC の構築阻害は解消可能**: SHA256 検証済み prebuilt archive に
-`include/vlc/libvlc.h`（SHA256 `3dabef53e70a88e8b2d3ed22f6041d8558249b1a1cbeca3be43d79d682670d6d`）
-と `libvlc_version.h`（3.0.8）が既にあります。固定 legacy `FindLibVLC.cmake` は header のみを
-必須とし `VLC::LibVLC` を include-only INTERFACE target にするため、拒否した個別 VLC archive を
-採用せず `vlc-video` を構築できます。runtime / license / 個別 archive identity の未受入は保持します。
-公式 source tar.xz hash `e0149ef4a20a19b9ecd87309c2d27787ee3f47dfd47c6639644bc1f6fd95bdf6`、
-`download.videolan.org` と `get.videolan.org` の公式 win64 7z sidecar も照合しましたが、要求値と不一致。
-
-**残る具体的 Full 阻害は OpenVR pin**: 固定 plugin git tree には SDK gitlink / lock がなく、
-OSN server / yarn.lock にも nested SDK revision がありません。既存配布 DLL の PE version は
-2.12.14 であり、以前照会した v1.23.7 を互換 pin とする根拠もありません。
-今回の方針では producer の原 checkout revision / attestations を回収する必要があります。
-Crashpad は OSN server と VST helper が同じ固定 filename URL を使いますが、両方とも `URL_HASH` なし。
-`bd479a12` は filename の短縮 revision であり完全 source commit の証明ではありません。
-新 revision や取得時実測 SHA256 を採用せず、原配布来歴が判明するまで保留します。
-
-#### 分離 offline ProductPinned 入口
-
-`prepare-product-sdk.ps1` は検証済み原典・cache からローカル clone (`--no-hardlinks`) し、
-16 固定 submodule、2 libobs patch、wrapper を分離 source へ適用します。原典・baseline は書き換えません。
-source/dependency 全 inventory と wrapper/manifest/patch SHA256 を保存し、毎 build の
-`obs_full_sdk_verify` が改変を拒否します。既存 output/report は上書きせず、入力内や
-prepared source 内の report、reparse point を拒否します。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\prepare-product-sdk.ps1 `
-  -SourceDir .local\nair-obs\full-product-source `
-  -CacheDir .local\nair-obs\full-product-cache `
-  -DepsDir .local\nair-obs\full-product-deps `
-  -OutputSource .local\nair-obs\product-pinned-v4-source `
-  -ReportPath .local\nair-obs\full-product-evidence\product-pinned-v4-inputs.json
-```
-
-独立 binaryDir の private preset で `OBS_ENABLE_FULL_SDK=ON`、`OBS_FULL_SDK_SCOPE=ProductPinned`、
-`OBS_ENABLE_MUX_SDK=OFF` とし、上記 source/report と `OBS_FULL_PRODUCT_DEPS_DIR` を指定します。
-`OBS_MUX_DEPS_DIR` は verified prebuilt `windows-deps-2024-09-10v4-x64`、
-`OBS_FULL_WINDOWS_SDK_VERSION` は実インストール済み版を指定します。
-MSVC 14.50.35717 の ATL include/lib が使える環境で、CMakeTools `ListBuildTargets` →
-`Build buildTargets=['obs_full_sdk']` が成功しました。install/deploy はありません。
-既存 default/mux-runtime を切り替えず、検証後 private preset/settings を元 byte に復元します。
-
-22 plugins（24 のうち `obs-openvr` / `sl-vst` 以外）、6 helpers（7 のうち
-`win-streamlabs-vst` 以外）に加え libobs / w32-pthreads / graphics を source build 済みです。
-Browser frontend-api/page、QSV/ATL、decklink MIDL、win-dshow virtualcam も含みます。
-legacy graph と固定 motion-effect/win-spout の property helper を限定互換 wrapper で接続し、
-VLC include root は verified `include` に指定しました。
-**obs-openvr は mutable SDK revision、sl-vst と win-streamlabs-vst は必須 Crashpad の認証済み
-hash が無いため blocked** と target 別に記録します。黙って除外せず `complete=false` を維持します。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File native\obs-bridge\patches\record-full-sdk.ps1 `
-  -InputReport .local\nair-obs\full-product-evidence\product-pinned-v4-inputs.json `
-  -BuildDir .local\nair-obs\product-pinned-v4-build\full-sdk `
-  -OutputDir .local\nair-obs\product-pinned-final-artifacts
-$env:PATH = 'C:\nvm\v24.22.1;' + $env:PATH
-$env:OBS_PRODUCT_SDK_TEST_REPORT = (Resolve-Path .local\nair-obs\full-product-evidence\product-pinned-v4-inputs.json).Path
-node --test native\obs-bridge\tests\full-sdk-setup.test.cjs
-pnpm exec eslint native\obs-bridge\tests\full-sdk-setup.test.cjs
-```
-
-provenance の各 built target は一意な成果物 path/SHA256、blocked target は理由を持ちます。
-112 DLL/EXE/LIB entry は rundir copy も含むため 112 個の独立 source target ではありません。
-CEF wrapper / Qt6 / WebRTC / mediasoup / OpenSSL 等は認証済み archive の prebuilt 入力です。
-NDI/Spout SDK は固定 plugin tree の入力であり、これら依存自体を全て source rebuild したとは
-主張しません。VLC plugin のみ headers で構築し、拒否 archive や VLC runtime は採用していません。
-x86、redistributable/license、空環境・製品 runtime 受入、完全対応 source 提供は別の残件です。
-
-追加検証: 上記 ProductPinned 実入力付き node test は **9 pass / 1 skip**（Available 専用実入力試験のみ skip）。
-policy / criteria / blocked status / 理由改変、再準備、report overlap を fail-closed で確認しました。
-既存 baseline `obs.dll` SHA256 `3e83122a...e4fcd34`、原典 status は保持します。
-親の二重 init 拒否 / locale・categories 保持 assert 追加後に、CMakeTools `ListTests` →
-`RunCtest tests=['source-facade-libobs']` を再実行し **1/1 pass、14.48 秒、total 14.50 秒、
-result code 0、stderr 空**。fixture は編集していません。

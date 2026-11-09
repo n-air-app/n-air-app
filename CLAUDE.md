@@ -28,9 +28,7 @@ pnpm run compile    # Build development assets
 pnpm start          # Run application
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
-pnpm run native:setup # Prepare/select the primary Streamlabs portable configuration (Windows x64)
-pnpm run native:setup:upstream # Prepare/select unmodified OBS 30.2.3 (experimental)
-pnpm run native:setup:official # Prepare/select official prebuilt OBS 30.2.3 (experimental; no OBS build)
+pnpm run native:setup # Prepare/select official prebuilt OBS 30.2.3 (experimental; Windows x64; no OBS build)
 pnpm run native:compile # Build native bridge, then compile app assets
 pnpm run native:start # Opt-in bridge using the CMake-selected runtime
 pnpm run native:test # Run CTest against the built native bridge (no build/download)
@@ -39,18 +37,30 @@ pnpm run native:test # Run CTest against the built native bridge (no build/downl
 **OBS bridge:** Run `native:setup` → `native:compile` → `native:start`.
 Setup acquires/reuses verified inputs and generates local presets, without building.
 Setup selects a preset and binary directory in `.local/obs-bridge-selection.json` only after succeeding.
-Streamlabs remains the primary `native:setup` / `obs-bridge-local` / `build-portable` configuration;
-experimental upstream uses separate input and build directories. A failed setup leaves the previous selection unchanged.
+The only bridge supplier is official prebuilt OBS 30.2.3, using `obs-bridge-official`,
+`.local/obs-official-30.2.3-inputs`, and `native/obs-bridge/build-official-30.2.3-ninja`.
+The Streamlabs portable/mux and source-built upstream bridge configurations are removed.
+A failed setup leaves the previous selection unchanged. Normal `pnpm start`, `pnpm test`,
+and package builds without an explicit bridge opt-in retain legacy OSN.
 Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
 using the same verified deployment as electron-builder, and runs `pnpm run compile`.
 Start verifies and reuses the existing stage, never loading from the build directory.
 Initial startup, a stage without a receipt, or a different selected build directory creates a fresh stage.
 Native build changes in the same directory are applied by `native:compile` or `native:start -RefreshStage`.
-`-BuildDirectory` selects the input build; `-CheckOnly` verifies without launching or creating a profile.
+`-BuildDirectory` must match the official setup selection; `-CheckOnly` verifies without launching or creating a profile.
 A lease prevents stage replacement during `native:start`; failed staging/verification never falls back.
 After an abnormal launcher exit, inspect the lease PID before manually removing a stale lease/pending directory.
-Compile/start/test use the selection; without a selection file they retain the original portable defaults.
-Upstream parity and runtime acceptance are not yet verified; do not use it as a release replacement.
+Compile/start/test require a valid official selection; there is no missing-selection or old-supplier fallback.
+Missing selections and obsolete `current`/`streamlabs`/`upstream` selections require successful `native:setup` first.
+Bridge E2E and packaging also use the official runtime only; an explicit packaging build path does not restore old suppliers.
+An explicit packaging/E2E build path can be verified independently of the selection file;
+compile/start/test still require the official setup selection and matching paths/presets.
+Official parity and full runtime acceptance remain incomplete; `licenseReview.releaseReady: false` is mandatory.
+Changed hashed recipes/verifiers can invalidate existing provenance. Preserve inputs/build trees before fresh setup;
+never rewrite ownership receipts or repair runtime bytes to bypass verification.
+After the 2026-11-09 VST editor restriction removal, backend build and 158 unit tests passed,
+but CTest rerun stopped before execution at configure with `derived source owner mismatch`.
+Real editor behavior/new packaging remain unverified; `dist` still contains the pre-removal package.
 Start uses verified staged build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
@@ -65,10 +75,10 @@ Legacy OSN startup retains the old handler. Backend dumps may contain credential
 never upload/share them and delete them after investigation. Forced termination does not generate a dump.
 After compiling, `native:test` runs all CTest tests serially
 with failure output and fails if no tests are found, without downloading or building.
-Use `-TestRegex '^transport$'` to select tests and `-PresetName name` for a custom preset.
+Use `-TestRegex '^transport$'` to select tests; `-PresetName` must match the official setup selection.
 For individual rebuilds/tests, VS Code CMake Tools is also available.
 `compile` builds only Webpack assets.
-The portable native build uses `native/obs-bridge/build-portable` and requires the separately installed
+The official bridge build requires the separately installed
 MSVC v143 14.44 (VS 2022 17.14) toolset; setup refuses unverified newer toolsets.
 Setup-generated inputs and local presets are not committed. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
 

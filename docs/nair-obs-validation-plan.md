@@ -1,5 +1,17 @@
 # n-air-obs 同等化の再評価と今後の検証メモ
 
+## 現行のサポート経路（2026-11-09）
+
+- **既定は従来OSN**。明示的にbridgeを選択しない通常の `pnpm start`／`pnpm test`／packageはOSN経路を維持する。
+- **bridgeの供給元は公式prebuilt OBS 30.2.3のみ**。`pnpm run native:setup` 成功後に、選択された `obs-bridge-official` preset／`native/obs-bridge/build-official-30.2.3-ninja` を使い、`native:compile` → `native:start` の順に進める。`native:test` は選択済みの既存buildを検証し、build／downloadは行わない。
+- setup成功時だけ `.local/obs-bridge-selection.json` を更新する。compileは検証済みstageを更新し、startはそのstageを検証・再利用する。選択欠落・旧供給元の選択はsetupが必要で、旧runtimeへのfallbackはない。
+- **旧Streamlabs portable／mux SDK／本家OBSの全ソース構築経路は廃止済み**。`native:setup:upstream` や `build-portable` を現行手順として使用しない。現行の構築・起動・配布条件は [配布設計](./obs-bridge-packaging.md) と `CLAUDE.md` を参照する。
+- 公式runtimeの全機能同等化・受入は未完了で、`licenseReview.releaseReady: false` を維持する。旧構成でのPASSは現行構成の受入結果に流用しない。
+
+## 過去の詳細調査・検証ログ（現行手順ではない）
+
+以下は当時の構成・判断・限定受入を保存した履歴であり、命令形の記述や「現時点」「最新」「実装中」も記録当時を指す。旧起動手順・profile既定値・SDK配置・ビルド先は現行の操作指示ではない。
+
 更新: 2026-10-28（メディア受入とP3の同値モデル更新抑制・回帰結果を追記）。元の同等化調査のコード基準は2026-10-16時点の app `21550156b` / native `06e91b2`。10月19日の構築方針追記は受入状態を変更しない。10月27日の検証範囲と残件は下記に区別して記載する。
 
 ## 反復安定性の追加確認（2026-11-02）
@@ -112,7 +124,7 @@ Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加
 ### スライドショー終了処理とRTVCの追加受入
 
 - old slideshowがprivate transitionを公開sourceの存在判定で判別し、参照を解放しない問題を固定SDK patchで修正した。plugin限定構築・receipt検証・通常SDK deploy経路を接続し、合成赤／緑の録画106frames（赤57／緑31／fade10）を全decodeした。単独終了の参照残存警告が消え、CMakeToolsのSDK setupと `source-libobs`／`audio-facade-libobs`／`transport`／`transport-electron` が成功した。全ソース入りの実UIも21項目と画像スライド320×180・ファイル設定を復元し、通常終了exit 0、double destroy／参照残存警告なしを確認した。
-- RTVCは既存同梱plugin／VVFX／oneMKLを固定SHA256と来歴付きの専用deployで配置し、libobs imports全16個の一致を確認した。通常deployの `-RtvcBaselinePackage`／CMakeの `OBS_MUX_RTVC_BASELINE_PACKAGE` に固定baselineを指定すれば、入力検証後にruntime再生成時も自動配置する（詳細は [MUX-SDK.md](../native/obs-bridge/patches/MUX-SDK.md)）。別コピーruntimeの `node --test native\obs-bridge\tests\rtvc-runtime.test.cjs` は3件成功し、実マイク入力・設定編集／別process復元・meter・終了を確認した。これは録音内容の音質評価や配布ライセンス確認ではない。
+- RTVCは既存同梱plugin／VVFX／oneMKLを固定SHA256と来歴付きの専用deployで配置し、libobs imports全16個の一致を確認した。当時の通常deployでは `-RtvcBaselinePackage`／CMakeの `OBS_MUX_RTVC_BASELINE_PACKAGE` に固定baselineを指定し、入力検証後にruntime再生成時も自動配置していた（当時の詳細資料は `MUX-SDK.md`。旧mux SDK経路とともに廃止済みで、現行手順ではない）。別コピーruntimeの `node --test native\obs-bridge\tests\rtvc-runtime.test.cjs` は3件成功し、実マイク入力・設定編集／別process復元・meter・終了を確認した。これは録音内容の音質評価や配布ライセンス確認ではない。
 - RTVCの追加録画試験ではprimary_voice 101／pitch_shift 100で5秒のAAC音声を保存し、PCMへdecodeしてpeak 0.01638／RMS 0.00223の非無音を確認した。nativeと録画の計4件が一度成功したが、後続試行は無音、その次はdevice一覧が空で失敗した。初回成功は入力から録画までの経路の証拠に限り、反復安定性や主観的な変換音質は未受入。録音は削除済みで外部送信していない。マイクを使わない配置検証2件とCMakeToolsの `obs_mux_sdk` build／`mux-sdk-setup` は成功した。
 - ゲームキャプチャの追加とは別に、終了診断ログで `get-graphics-offsets32.exe` の起動失敗（Windows error 87）を確認した。ゲームhook実入力は未検証のままとし、追加・保存できることをゲームキャプチャの動作保証には使わない。アプリ音声キャプチャも対象未選択時のwindow未検出であり、実音声受入は未完了。
 - 実UIの追加画面に「ボイスチェンジャー」が表示され、通常追加から専用RTVC設定画面を開いた。ずんだもんのプリセットとpitch 100 centを選び、nativeのprimary_voice 101／pitch_shift 100への反映を確認。完了後にミュートし、通常終了exit 0。fresh起動で22シーン項目、プリセット／pitch／device／latencyとミュートを復元し、再び通常終了exit 0を確認した。外部送信は行っていない。
@@ -215,13 +227,13 @@ Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加
 
 #### 再利用するもの／持ち込まないもの
 
-| 対象 | 判断 |
-| --- | --- |
-| [Engine/Displayとlibobs RAII](../native/n-air-obs/src/obs-bridge.hpp) | 再利用候補。名前検索に公開sourceが必要なため、private source/sceneだけの現方式をそのまま採用しない |
+| 対象                                                                                              | 判断                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Engine/Displayとlibobs RAII](../native/n-air-obs/src/obs-bridge.hpp)                             | 再利用候補。名前検索に公開sourceが必要なため、private source/sceneだけの現方式をそのまま採用しない                                             |
 | [SDK/runtime生成](../native/n-air-obs/scripts/build-video-sdk.ps1)、plugin runtime取得・既存patch | 再利用候補。OBS `a14a0c90dd99ddc25d3079362bc18f2282560518` とpublic OSN runtimeを固定しているが、配布pluginとの全ABI・機能互換の受入は別途必要 |
-| 出力・音声・properties・HWND previewのlibobs操作 | 部品単位で再利用候補。OSNオブジェクト契約へ接続し直し、既存の限定試験を全面受入に流用しない |
-| SceneStore/AudioStoreの専用永続model・file書込、ExperimentalCollections/codec | 新構成の通常保存経路へ持ち込まない。既存保存経路を維持するためのfixtures・保持観点だけ再利用 |
-| experimentalのUI・service分岐とproperties manager再実装 | 一括移植しない。既存N Airを使う |
+| 出力・音声・properties・HWND previewのlibobs操作                                                  | 部品単位で再利用候補。OSNオブジェクト契約へ接続し直し、既存の限定試験を全面受入に流用しない                                                    |
+| SceneStore/AudioStoreの専用永続model・file書込、ExperimentalCollections/codec                     | 新構成の通常保存経路へ持ち込まない。既存保存経路を維持するためのfixtures・保持観点だけ再利用                                                   |
+| experimentalのUI・service分岐とproperties manager再実装                                           | 一括移植しない。既存N Airを使う                                                                                                                |
 
 過去に取得・コンパイルしたOSNはローカルsessionの `obs-studio-node-0.25.56` checkoutに残り、`build-ninja` 内の `obs_studio_client.node` と `obs64.exe` を確認した。checkout HEADは `77cc08647ac7b3018e5064e7d9bda74f62d5c549`、package.jsonは0.3.99。一方、基点の依存とinstalled packageは配布版0.25.56。追加調査で、このHEADがローカルのtag `0.25.56` と一致し、そのworkflowが `LibOBSVersion: 30.2.4sl41` を指定することを確認した。[配布releaseの説明](https://github.com/n-air-app/native-deps/releases/tag/osn0.25.56) もOSN tag `0.25.56`、Electron 29.4.3、LibOBS 30.2.4sl41を参照する。したがって調査用sourceの対応根拠はdirectory名ではなくtagと配布releaseにある。ただし配布バイナリがそのsourceから再現可能なことまで検証したわけではない。OSNコードを移植する場合は各ファイルのlicense・著作権表示・配布時の義務を先に確認する。今回コードのコピーは行っていない。
 
@@ -229,17 +241,17 @@ Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加
 
 基点の `app` / `obs-api` のTypeScriptファイルをgitから読み、installed OSN 0.25.56の型定義とTypeScript checkerで解析した。テストファイルは除外し、型のみのimportは実行契約に数えない。抽出結果は **282種類の宣言メンバー参照、734参照箇所**。enum定数、factory/exportの入口、callbackのpayload、設定のデータフィールドも含むので、282個のnative関数が必要という意味ではない。named importの関数直接呼出しはこの範囲で0件。JavaScriptの起動・package境界、plugin独自IPCは別途直接確認した。限定した `obs` / `obsInput` 等のreceiverに対するanyアクセスの警告は0件だが、任意の動的コード全体の不在証明ではない。
 
-| 分類 | 基点で必要な主な操作・責務 |
-| --- | --- |
-| 起動・接続 | IPC.host/disconnect、working directory、initのEVideoCodes、終了sequence、locale、出力source、統計と切断エラー |
+| 分類                | 基点で必要な主な操作・責務                                                                                                                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 起動・接続          | IPC.host/disconnect、working directory、initのEVideoCodes、終了sequence、locale、出力source、統計と切断エラー                                                                                                           |
 | Source/Input/Filter | factory.types/create/fromName、id/name/flags/outputFlags、settings/update/save、properties/configurable、enable/mute/volume/syncOffset、寸法、deinterlace、filter列挙・検索・順序・追加・除去・release、interaction入力 |
-| Scene/Item | create/fromName、source、add/getItems/findItem/moveItem/duplicate、item ID、position/scale/crop/rotation、visible/selected、scaleFilter、blending mode/method、video context、remove/release |
-| Transition | create、settings/properties、set/start/getActiveSource、studio duplicateとrelease、Globalの出力source参照 |
-| 音声 | fader create/attach、db/deflection/mul、volmeter create/attach、callbackのsourceName/peak、monitoring/audioMixers、音声context reset |
-| Properties | count/first/get/next、name/description/type/value/visible/enabled、number/list/path/text/editable-list詳細、buttonClicked、更新後の再取得 |
-| Video/Display | VideoFactory.create、video/legacySettingsのgetter/setter、destroy、encoded/skipped frame、HWND displayとsource preview、move/resize、padding/guide/UI、preview offset/size |
-| Settings/Output | カテゴリschema、動画device、saveSettings、映像/音声reset、stream/record/replay開始停止、replay hotkey/最終file、output callbackと解除 |
-| 実行enum | 映像・色・range・scale、source flags、deinterlace、blend、property種別、interaction、output/video/IPCエラー。値は既存OSNの値を維持 |
+| Scene/Item          | create/fromName、source、add/getItems/findItem/moveItem/duplicate、item ID、position/scale/crop/rotation、visible/selected、scaleFilter、blending mode/method、video context、remove/release                            |
+| Transition          | create、settings/properties、set/start/getActiveSource、studio duplicateとrelease、Globalの出力source参照                                                                                                               |
+| 音声                | fader create/attach、db/deflection/mul、volmeter create/attach、callbackのsourceName/peak、monitoring/audioMixers、音声context reset                                                                                    |
+| Properties          | count/first/get/next、name/description/type/value/visible/enabled、number/list/path/text/editable-list詳細、buttonClicked、更新後の再取得                                                                               |
+| Video/Display       | VideoFactory.create、video/legacySettingsのgetter/setter、destroy、encoded/skipped frame、HWND displayとsource preview、move/resize、padding/guide/UI、preview offset/size                                              |
+| Settings/Output     | カテゴリschema、動画device、saveSettings、映像/音声reset、stream/record/replay開始停止、replay hotkey/最終file、output callbackと解除                                                                                   |
+| 実行enum            | 映像・色・range・scale、source flags、deinterlace、blend、property種別、interaction、output/video/IPCエラー。値は既存OSNの値を維持                                                                                      |
 
 `addItems` と `getSourcesSize` はnative独自のbatch機能ではなく、OSNのJS helperがInput.fromName、Scene.add、寸法getterを順次呼ぶ。新facadeでも同じ契約を構成できる。大きなbatch専用modelを追加する必要はない。
 
@@ -500,12 +512,12 @@ node scripts\experimental-obs-ui-test.cjs --main-audio
 
 ## 優先して再現・修正する4件
 
-| ID | ユーザー報告 | コードから確認したこと | 状態・次の確認 |
-|---|---|---|---|
-| P1 | シーン切り替えのUIが違う | [SceneTransitions.vue](../app/components/settings/SceneTransitions.vue)の独自フォームを撤去し、通常のModalLayout・タブ・一覧・編集画面を共用。[操作adapter](../app/services/transition-settings-operations.ts)でOSN／nativeを分離。カット／フェードの追加プロパティなしは空schemaとして返す | **設定画面の限定受入PASS、P1全体は未完。** native／OSNでCRUD・既定・接続・閉じる、8種類の候補順、slide方向の編集・再表示、[SceneSelector](../app/components/studio/SceneSelector.vue)のHelpTip表示を確認。重複接続の追加・後続警告・先頭削除も両経路で確認。全種類の追加プロパティ・シーン一覧での切替と実映像は残る |
-| P2 | ソース追加でシーン切り替えが出る | [SourceSelector](../app/components/studio/SourceSelector.vue.ts)の追加はSourcesShowcaseを開く。[SourcesShowcase](../app/components/sources/SourcesShowcase.vue.ts)はnativeSourceCatalogを使い、[source-catalog](../app/services/sources/source-catalog.ts)にはscene参照候補もある。ただしscene候補は通常版でも条件付きで表示され、これだけでは原因にならない | **報告あり、原因未確定。** 候補名の誤表示、余計な候補、誤った子画面への遷移を区別。新規／既存ソース、シーン1件／複数件、直前にトランジション設定を開いた場合を再現。画面を見ずに「scene候補が原因」と断定しない |
-| P3 | 音声メーターが遅すぎる | [Mixer](../app/components/studio/Mixer.vue.ts)の300ms待機を通信込み50ms周期へ変更。[pollAudio](../app/services/experimental-obs.ts)はbusy中もmeterのみ適用し、編集・削除等の永続状態は保護。通常版[AudioService](../app/services/audio/audio.ts)のcallback経路は維持 | **修正・生成音での限定実測PASS。** 更新間隔・短音・無音復帰・busy・IPC途絶・holdを確認。OSN同条件の生成音baselineと左右別音量は確認済み。時間挙動差、実入力・高負荷比較は残る |
-| P4 | ニコニコ関連が全部消えている | [AppService.load](../app/services/app/app.ts)のnative初期化後早期returnを撤去。[WindowSizeService](../app/services/window-size.ts)の固定状態を撤去しログイン／番組購読を復旧。[Main](../app/components/windows/Main.vue.ts)の実UserService参照を維持 | **起動・状態処理の復旧と限定受入済み。** ログイン導線は表示確認。個人認証・番組・コメント・外部配信の実連携は未実施 |
+| ID  | ユーザー報告                     | コードから確認したこと                                                                                                                                                                                                                                                                                                                                       | 状態・次の確認                                                                                                                                                                                                                                                                                                       |
+| --- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | シーン切り替えのUIが違う         | [SceneTransitions.vue](../app/components/settings/SceneTransitions.vue)の独自フォームを撤去し、通常のModalLayout・タブ・一覧・編集画面を共用。[操作adapter](../app/services/transition-settings-operations.ts)でOSN／nativeを分離。カット／フェードの追加プロパティなしは空schemaとして返す                                                                  | **設定画面の限定受入PASS、P1全体は未完。** native／OSNでCRUD・既定・接続・閉じる、8種類の候補順、slide方向の編集・再表示、[SceneSelector](../app/components/studio/SceneSelector.vue)のHelpTip表示を確認。重複接続の追加・後続警告・先頭削除も両経路で確認。全種類の追加プロパティ・シーン一覧での切替と実映像は残る |
+| P2  | ソース追加でシーン切り替えが出る | [SourceSelector](../app/components/studio/SourceSelector.vue.ts)の追加はSourcesShowcaseを開く。[SourcesShowcase](../app/components/sources/SourcesShowcase.vue.ts)はnativeSourceCatalogを使い、[source-catalog](../app/services/sources/source-catalog.ts)にはscene参照候補もある。ただしscene候補は通常版でも条件付きで表示され、これだけでは原因にならない | **報告あり、原因未確定。** 候補名の誤表示、余計な候補、誤った子画面への遷移を区別。新規／既存ソース、シーン1件／複数件、直前にトランジション設定を開いた場合を再現。画面を見ずに「scene候補が原因」と断定しない                                                                                                      |
+| P3  | 音声メーターが遅すぎる           | [Mixer](../app/components/studio/Mixer.vue.ts)の300ms待機を通信込み50ms周期へ変更。[pollAudio](../app/services/experimental-obs.ts)はbusy中もmeterのみ適用し、編集・削除等の永続状態は保護。通常版[AudioService](../app/services/audio/audio.ts)のcallback経路は維持                                                                                         | **修正・生成音での限定実測PASS。** 更新間隔・短音・無音復帰・busy・IPC途絶・holdを確認。OSN同条件の生成音baselineと左右別音量は確認済み。時間挙動差、実入力・高負荷比較は残る                                                                                                                                        |
+| P4  | ニコニコ関連が全部消えている     | [AppService.load](../app/services/app/app.ts)のnative初期化後早期returnを撤去。[WindowSizeService](../app/services/window-size.ts)の固定状態を撤去しログイン／番組購読を復旧。[Main](../app/components/windows/Main.vue.ts)の実UserService参照を維持                                                                                                         | **起動・状態処理の復旧と限定受入済み。** ログイン導線は表示確認。個人認証・番組・コメント・外部配信の実連携は未実施                                                                                                                                                                                                  |
 
 音声は表示速度だけでなく、[MixerVolmeter](../app/components/studio/MixerVolmeter.vue.ts)の到着100回基準holdを5秒基準へ変更した。nativeの空sample／非active／IPC途絶時の無音表示も限定試験済み。実入力や全負荷条件で古い画面を残さない保証とは区別する。
 
@@ -570,7 +582,6 @@ node scripts\experimental-obs-ui-test.cjs --main-audio
 - `node scripts\experimental-transitions-ui.cjs --dedicated-runtime --source-dialog --rtvc --rtvc-edit` **PASS**（`1793088012372`）。停止状態を維持したまま実UIでプリセット変更→完了→設定画面再表示→別プリセット変更→キャンセル復元を確認。機器選択・音声プレビューは操作しない。初回runnerは子windowの再利用を除外し、次のrunnerは設定値を誤ったモデルfieldから読んで失敗した。いずれも製品不具合とは扱わず、観測を修正して再実行した。
 - runtime再生成後の `node test\rtvc-properties-contract.mjs build\video-sdk-runtime` とrootの `pnpm run test:nair-obs` **PASS**。変更に関連する10 suites／388 tests／12 snapshots、`pnpm run typecheck`、変更TS／Vueの `pnpm exec eslint` も **PASS**。
 - その前のUI試験ではchild側wrapperだけではmain RPCへ停止指定が伝わらず、有効状態で追加されていた。強化した停止assertがこの問題を検出。これらの試験は実マイク不使用の証拠から除外し、停止指定修正後の結果のみを採用する。個人機器名／IDを証跡へ残さない。
-
 
 [ソースカタログ](../app/services/sources/source-catalog.ts)はnativeに`nair-rtvc-source`が登録されている場合だけ候補に入れる。[SourcesShowcase](../app/components/sources/SourcesShowcase.vue.ts)には同一シーン上1件の条件があり、[AddSource](../app/components/sources/AddSource.vue.ts)には既存RTVCソースがある場合に新規追加を抑止する条件がある。ユーザーの追加説明により候補表示は確認済み。報告時の原因をplugin未登録とは扱わない。今回再現した追加失敗は、停止source設定検証時のinstanceなしproperty取得が原因。停止追加・モデル反映・通常専用画面までは確認し、実変換の動作確認とは区別する。
 
@@ -641,7 +652,7 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 
 ## 安定化後の構築方針: OSN依存の解消と本家OBSへの移行
 
-2026-10-19、ユーザーと確認した将来方針。**まず現在の構成で、N Airの全機能が正しく安定して動く状態を確立する。本家への移行や不要機能の削減を、同等化修正と同時に進めない。** 上記の実UI・応答性・実入力・ニコニコ連携・保存復元・配布版の各ゲートを満たすまでは、OSN配布物をruntimeの取得元として利用してよい。起動・smoke成功だけを移行開始の根拠にしない。
+以下は2026-10-19にユーザーと確認した将来方針の履歴であり、現行の供給元・構築手順ではない。旧portable／mux SDK／本家全ソース構築経路は廃止済みで、現行bridgeは公式prebuilt OBS 30.2.3のみを使用する。当時の方針は、**まず当時の構成で、N Airの全機能が正しく安定して動く状態を確立し、本家への移行や不要機能の削減を同等化修正と同時に進めない**というものだった。実UI・応答性・実入力・ニコニコ連携・保存復元・配布版の各ゲートを満たすまではOSN配布物をruntimeの取得元として利用することを許容し、起動・smoke成功だけを移行開始の根拠にしないとした。
 
 ### 目標と対象範囲
 
@@ -664,13 +675,13 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 3. 別の検証構成で本家の無改造ビルドからruntime・SDKを用意し、backendと必要なプラグインを対応SDKでビルドする。ABI差があるため、既存DLLへの単純な差し替えを移行と扱わない。
 4. 同等化時と同じ機能別ゲートで比較し、プラグインのロード・依存DLL・補助exe・データ・配布物も確認する。未実施・残存差を明記し、機能退行があれば既定構成を切り替えない。
 
-### 本家33.0.1の並列検証構成（実装中）
+### 本家33.0.1の並列検証構成（当時の実装・検証履歴、廃止済み）
 
-- Streamlabs版をメインとし、従来の`native:setup`とportable構成を保持する。本家検証用の`native:setup:upstream`は別の入力・ビルド先を準備する。成功したsetupだけが選択情報を保存し、`native:compile` / `native:start` / `native:test` はその選択を共通に利用する。
+- 当時はStreamlabs版をメインとし、旧`native:setup`とportable構成を保持していた。本家検証用の旧`native:setup:upstream`は別の入力・ビルド先を準備し、成功したsetupだけが選択情報を保存して、`native:compile` / `native:start` / `native:test` がその選択を共通に利用する構成だった。これらの旧供給経路は廃止済みで、現行`native:setup`は公式prebuilt OBS 30.2.3を選択する。
 - 本家の取得・入力検証とbackendのAPI適合は実装中。2026-11-02、本家のconfigure・native全ビルド・公式runtimeのinstallとファイル検証が成功。libobs data配置、safe loaderのDLL検索、frontend専用の`frontend-tools`による初期化クラッシュを修正済み。32bit helperの共有build先への並列書込みも依存順で直列化した。CMake Tools経由の`runtime-layout` / `upstream-adapter` / `transport` / `audio-facade-libobs`が成功。`settings-libobs`は4件中3件成功し、残りと`video-facade-libobs`は追加canvas未対応で失敗。`source-libobs`は試験素材生成用の`ffmpeg.exe`欠落で失敗し、合格とは扱わない。
 - rendererのruntime検証に本家配置・固定identityとDLL/helper hashの検証を追加し、従来forkの検証を保持。`pnpm run test:unit:app --runInBand app\obs\runtime-owner.test.ts`（typecheck含む）は8件成功、対象ESLintとWebpack compileも成功。分離プロファイルで実アプリのmain／onboardingと本家backend起動まで進んだ。最初の起動で不足したプレビュー用font/overflow PNGは固定OSN sourceから資産だけを検証取得し、ライセンスとともにinstallへ組み込んだ。再ビルドと`preview-resources`回帰は成功し、再起動ではDisplay生成時のエラーが消え、N Airウィンドウと本家backendの応答を確認した。実際の素材を使ったプレビュー表示・録画／配信・終了・配布版の受入は未完了で、移行完了ではない。
 - 本家adapterでは追加canvas、配信／録画別の表示、silent scene preview、キャッシュ、カスタムフォント、replay開始／保存に未対応のガードがある。必須動作は独自adapter／pluginで補う必要があり、機能削減の承認や受入済みとは扱わない。
-- 現変更のStreamlabs portable構成でCMake Tools全ビルドと`video-facade-libobs` / `settings-libobs` / `substream-libobs` / `outputs-transition-libobs` が成功した。FPS保存試験は最初に失敗し、その後の再実行では成功したが、最初の原因は未確定。保存失敗時に成功を返さない修正を追加した。一時的な保存失敗そのものの解消とは扱わない。
+- 当時の変更を適用した旧Streamlabs portable構成でCMake Tools全ビルドと`video-facade-libobs` / `settings-libobs` / `substream-libobs` / `outputs-transition-libobs` が成功した。これは廃止済み構成の履歴であり、現行公式prebuilt構成の受入結果ではない。FPS保存試験は最初に失敗し、その後の再実行では成功したが、最初の原因は未確定。保存失敗時に成功を返さない修正を追加した。一時的な保存失敗そのものの解消とは扱わない。
 
 ## 修正時の試験の積み上げ
 
@@ -698,24 +709,24 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 - 同期要求は `substream.enumEncoderTypes` / `start` / `stop` / `status`。列挙はexact encoder ID、開始はexact ID優先で旧 `h264` / `aac` aliasも受理する。不正引数は `invalid_argument`、運用上の開始失敗は `{error: string}`、成功は `{result: 'OK'}`。既存output/service/video/audio設定objectを渡す。
 - signal状態はmutexで保護する。停止は最大45秒のforce-stop排水後にcallbackをdisconnectしてreleaseする。期限超過は所有権を保持して `output_shutdown_timeout` を返し、backend processの強制終了を要求する。`backend.destroy` はSubstreamと既存Outputsの排水に同じ45秒deadlineを渡し、45秒ずつの逐次加算を防ぐ（transportの60秒期限には残りの終了処理用marginを確保）。呼出側はstart（前回出力の排水を含む）/stopに60秒のtransport期限を必要とする。映像・音声resetやcanvas削除はpending中も拒否し、libobs終了より先にサブ配信を停止する。
 - CMakeToolsの `obs_backend` ビルドと `substream-libobs` CTestで、localhost接続拒否・RTMP handshake停滞・alias/exact ID・不正要求・再試行・主配信失敗からの独立・同時録画の映像/音声・pending時reset/削除拒否・終了と新process再起動を検証した。実サーバ・実キーは使用していない。RTMP成功配信・再接続・hardware encoder・実サービス互換は未受入。
-- この検証のactive buildは `native/obs-bridge/build`。配布前に `build-portable` をCMakeToolsで選択し直し、bridge/backendを再ビルド・同じCTestを再実行する必要がある。旧portable binaryには自動反映しない。
+- 履歴: この検証当時のactive buildは `native/obs-bridge/build` で、旧`build-portable`への再選択・再ビルド・CTest再実行を配布前の残件としていた。旧portable binaryには自動反映されなかった。この再選択手順は廃止済み。現行は `native:setup` 成功時に選択される `obs-bridge-official`／`native/obs-bridge/build-official-30.2.3-ninja` を使用し、`native:compile` でbuildとstageを更新、`native:test` で既存buildを検証、`native:start` で検証済みstageから起動する。旧検証結果は現行構成の再検証を代替しない。
 
 ### 設定API・保存・runtime反映の調査結果
 
 固定OSN 0.25.56の `obs-studio-client/source/nodeobs_settings.cpp`、`obs-studio-server/source/nodeobs_settings.cpp`・`nodeobs_configManager.cpp`・`nodeobs_service.cpp`・`osn-video.cpp` と承認済み基点の呼出側を照合した。以下はソース上の契約であり、置換実装の動作確認結果ではない。
 
-| 対象 | 維持すべき契約・反映経路 |
-| --- | --- |
-| 設定取得 | カテゴリ一覧は固定順の同期配列。設定は通常 `{data, type}`、subcategory／parameter／型付き候補／visible・enabled・maskedを保持する。候補はconfigと実service・encoder・outputのpropertiesから生成するため、静的なキー値キャッシュでは代替できない。未知カテゴリは `[]`、空のHotkeysは `{}` が旧実装の戻り値。 |
-| 映像デバイス | 同期の `{description, id}[]`。WindowsのIDはFriendlyNameとDevicePathを組み合わせ、表示名と同一視しない。 |
-| 保存形式 | `global.ini`／`basic.ini`、配信serviceのJSON、`streamEncoder.json`／`recordEncoder.json`のキー・型・defaults・移行処理を維持する。旧IPCのbinary表現は内部仕様なので置き換えられる。同期saveのJS戻り値は `undefined` で、boolやPromiseではない。旧保存経路にはディスク失敗を警告のみ／未確認とする箇所があり、ACKを永続化成功と混同しない。 |
-| Simple／Advanced | Mode変更時はModeだけ保存してreturnし、取得し直したschemaで次の保存を行う。Advancedはconfig項目とplugin encoder項目を分け、encoder変更ならdefaults適用・再生成、同一ならupdateし、JSONも保存する。条件付き項目の順序を保持する。 |
-| 稼働中の制限 | Output取得は配信・録画・replay中に無効表示。Advanced保存は配信中のstream部分、録画中のrecord部分を個別にskipするが、audio track／replay保存は別経路。UI無効表示とnative側guardは同じではない。active encoderと録画／replay共有encoderを不用意に再生成しない。 |
-| 音声 | SampleRate／ChannelSetupは保存のみで、schemaも再起動が必要と明記する。startup／明示resetでconfigを読み `obs_reset_audio2` へ反映。N Air独自の音声device/source設定はnative保存前に別処理する。 |
-| 映像 | 解像度・縮小方式・FPSをconfigへ保存。FPS種別変更も種別だけ先に保存する分岐がある。既存N Airのsave→store更新→`refrectLegacy`→context.video設定という順序を維持し、backend内の早期resetを追加しない。context setterは寸法整列・接続中outputの停止処理・色設定・video levelsを扱う。 |
-| 配信 | service保存後にnative serviceをoutputへbind。開始時にencoder・service・output設定を再反映し、bitrate／codec／rescale、再接続・遅延・network設定を適用する。開始成功は同期戻り値でなくoutput signalで判定する。 |
-| 録画／replay | 開始時にoutputを作成し、保存先・形式・filename・分割・時間／容量を反映する。録画品質によるstream encoder共有、複数rendering、6音声trackのbitmask→連続output index、replay共有寿命を維持する。Custom FFmpegとlosslessは別のoutput設定経路。 |
-| Advanced特例 | replayのrendering mode、monitoring device、AdvVideoの色設定と全context、source cache更新には保存時の副作用がある。単なるconfig書込では不足する。 |
+| 対象             | 維持すべき契約・反映経路                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 設定取得         | カテゴリ一覧は固定順の同期配列。設定は通常 `{data, type}`、subcategory／parameter／型付き候補／visible・enabled・maskedを保持する。候補はconfigと実service・encoder・outputのpropertiesから生成するため、静的なキー値キャッシュでは代替できない。未知カテゴリは `[]`、空のHotkeysは `{}` が旧実装の戻り値。                                |
+| 映像デバイス     | 同期の `{description, id}[]`。WindowsのIDはFriendlyNameとDevicePathを組み合わせ、表示名と同一視しない。                                                                                                                                                                                                                                    |
+| 保存形式         | `global.ini`／`basic.ini`、配信serviceのJSON、`streamEncoder.json`／`recordEncoder.json`のキー・型・defaults・移行処理を維持する。旧IPCのbinary表現は内部仕様なので置き換えられる。同期saveのJS戻り値は `undefined` で、boolやPromiseではない。旧保存経路にはディスク失敗を警告のみ／未確認とする箇所があり、ACKを永続化成功と混同しない。 |
+| Simple／Advanced | Mode変更時はModeだけ保存してreturnし、取得し直したschemaで次の保存を行う。Advancedはconfig項目とplugin encoder項目を分け、encoder変更ならdefaults適用・再生成、同一ならupdateし、JSONも保存する。条件付き項目の順序を保持する。                                                                                                            |
+| 稼働中の制限     | Output取得は配信・録画・replay中に無効表示。Advanced保存は配信中のstream部分、録画中のrecord部分を個別にskipするが、audio track／replay保存は別経路。UI無効表示とnative側guardは同じではない。active encoderと録画／replay共有encoderを不用意に再生成しない。                                                                              |
+| 音声             | SampleRate／ChannelSetupは保存のみで、schemaも再起動が必要と明記する。startup／明示resetでconfigを読み `obs_reset_audio2` へ反映。N Air独自の音声device/source設定はnative保存前に別処理する。                                                                                                                                             |
+| 映像             | 解像度・縮小方式・FPSをconfigへ保存。FPS種別変更も種別だけ先に保存する分岐がある。既存N Airのsave→store更新→`refrectLegacy`→context.video設定という順序を維持し、backend内の早期resetを追加しない。context setterは寸法整列・接続中outputの停止処理・色設定・video levelsを扱う。                                                          |
+| 配信             | service保存後にnative serviceをoutputへbind。開始時にencoder・service・output設定を再反映し、bitrate／codec／rescale、再接続・遅延・network設定を適用する。開始成功は同期戻り値でなくoutput signalで判定する。                                                                                                                             |
+| 録画／replay     | 開始時にoutputを作成し、保存先・形式・filename・分割・時間／容量を反映する。録画品質によるstream encoder共有、複数rendering、6音声trackのbitmask→連続output index、replay共有寿命を維持する。Custom FFmpegとlosslessは別のoutput設定経路。                                                                                                 |
+| Advanced特例     | replayのrendering mode、monitoring device、AdvVideoの色設定と全context、source cache更新には保存時の副作用がある。単なるconfig書込では不足する。                                                                                                                                                                                           |
 
 **判定: 承認済み範囲の技術的な事前調査は完了し、実装開始可。** 固定したStreamlabs派生libobsを使う構成について、実装開始を阻む未解決の原理的問題は見つかっていない。これは「全機能の置換が実証済み」「同等化が完了」という判定ではない。実機依存plugin、性能、実配信・録画、保存互換、配布版の成立は実装後の受入で確認する。配布条件の整理は製品配布前の別ゲートとする。
 

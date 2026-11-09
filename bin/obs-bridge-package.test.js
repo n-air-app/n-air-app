@@ -2,12 +2,15 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
-const { execFileSync } = require('node:child_process');
+jest.mock('./obs-bridge-official', () => ({
+  ...jest.requireActual('./obs-bridge-official'),
+  verifyOfficialRuntime: jest.fn(),
+}));
+const { verifyOfficialRuntime } = require('./obs-bridge-official');
 const { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment, withDevelopmentStage } = require('./obs-bridge-package');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const root = path.resolve(__dirname, '..');
-const inputs = require('../native/obs-bridge/patches/mux-sdk-inputs.json');
+const inputs = require('../scripts/obs-official-inputs.json');
 let fixture;
 let build;
 let runtime;
@@ -26,29 +29,22 @@ function metadata(plan) {
 beforeEach(() => {
   fixture = fs.mkdtempSync(path.join(root, '.bridge-package-test-'));
   build = path.join(fixture, 'build');
-  runtime = path.join(build, 'mux-runtime');
-  source = path.join(fixture, 'source');
+  runtime = path.join(build, 'official-runtime', 'bin', '64bit');
+  source = path.join(fixture, 'inputs', 'obs-source');
   resources = path.join(fixture, 'resources');
   for (const file of ['obs_bridge.node', 'obs_backend.exe']) put(path.join(build, file), file);
-  for (const file of ['obs.dll', 'obs-ffmpeg-mux.exe', 'libobs-d3d11.dll', 'libobs-opengl.dll',
-    'w32-pthreads.dll', 'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll', 'swresample-5.dll',
-    'swscale-8.dll', 'zlib.dll', 'data/libobs/notice.txt', 'obs-plugins/64bit/plugin.dll', 'resources/roboto.png']) {
+  for (const file of ['obs.dll', 'obs-ffmpeg-mux.exe', 'official-runtime-provenance.json', 'resources/roboto.png']) {
     put(path.join(runtime, file), file);
   }
-  for (const file of ['COPYING', 'AUTHORS', 'COMMITMENT', 'deps/test/LICENSE.txt']) put(path.join(source, file), file);
-  execFileSync.mockImplementation((_command, args) => {
-    if (args[2] === 'show') return fs.readFileSync(path.join(source, args[3].split(':').slice(1).join(':')));
-    return inputs.commit + '\n';
+  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'scripts', 'obs-official-inputs.json'))));
+  verifyOfficialRuntime.mockReset();
+  verifyOfficialRuntime.mockImplementation((inputsDirectory, runtimeRoot) => {
+    expect(inputsDirectory).toBe(path.dirname(source));
+    expect(runtimeRoot).toBe(path.join(build, 'official-runtime'));
+    if (!fs.lstatSync(runtimeRoot).isDirectory()) throw new Error('forbidden symlink');
+    return { pins: inputs, provenance: {}, files: ['obs.dll', 'obs-ffmpeg-mux.exe', 'official-runtime-provenance.json',
+      'resources/roboto.png'].map(file => ({ from: path.join(runtime, file), path: path.join('bin', '64bit', file) })) };
   });
-  const patches = path.join(root, 'native', 'obs-bridge', 'patches');
-  put(path.join(runtime, 'mux-sdk-provenance.json'), '\uFEFF' + JSON.stringify({
-    tag: inputs.tag, commit: inputs.commit, baselineObsSha256: inputs.baselineObsSha256,
-    builtObsSha256: hash(fs.readFileSync(path.join(runtime, 'obs.dll'))),
-    muxHelperSha256: hash(fs.readFileSync(path.join(runtime, 'obs-ffmpeg-mux.exe'))),
-    patchSha256: hash(fs.readFileSync(path.join(patches, 'obs-30.2.4sl41-windows-mux-drain.patch'))),
-    transitionPatchSha256: hash(fs.readFileSync(path.join(patches, 'obs-30.2.4sl41-transition-clear-ownership.patch'))),
-    wrapperSha256: hash(fs.readFileSync(path.join(patches, 'libobs-only.cmake'))),
-  }));
 });
 afterEach(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
@@ -76,47 +72,30 @@ test('copies complete assets outside asar and resolves relocated main environmen
   const plan = prepare();
   const directory = copyBridgePackage(plan, resources);
   expect(verifyPackagedBridge(directory, plan.manifestSha256).licenseReview.releaseReady).toBe(false);
-  expect(fs.readFileSync(path.join(directory, 'licenses', 'sdk', 'deps', 'test', 'LICENSE.txt'), 'utf8')).toBe('deps/test/LICENSE.txt');
-  expect(fs.readFileSync(path.join(directory, 'runtime', 'resources', 'roboto.png'), 'utf8')).toBe('resources/roboto.png');
+  expect(fs.readFileSync(path.join(directory, 'runtime', 'bin', '64bit', 'resources', 'roboto.png'), 'utf8')).toBe('resources/roboto.png');
   const environment = { PATH: 'untouched', NAIR_OBS_BRIDGE_ADDON: 'override' };
   expect(configurePackagedBridgeEnvironment(resources, metadata(plan), environment)).toBe(true);
   expect(environment.NAIR_OBS_BACKEND).toBe('bridge');
   expect(environment.NAIR_OBS_BRIDGE_ADDON).toBe(path.join(directory, 'obs_bridge.node'));
-  expect(environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(directory, 'runtime', 'obs_backend.exe'));
+  expect(environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(directory, 'runtime', 'bin', '64bit', 'obs_backend.exe'));
   expect(fs.readFileSync(path.join(path.dirname(environment.NAIR_OBS_BRIDGE_BACKEND), 'obs-ffmpeg-mux.exe'), 'utf8')).toBe('obs-ffmpeg-mux.exe');
-  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime'));
+  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime', 'bin', '64bit'));
   expect(environment.PATH).toBe('untouched');
   expect(() => copyBridgePackage(plan, resources)).toThrow(/already exists/);
 });
 
 test('official package plan retains exact plugin pins and both owned patches as build notices', () => {
-  const officialInputs = require('../scripts/obs-official-inputs.json');
-  const officialSource = path.join(fixture, 'inputs', 'obs-source');
-  const officialRuntime = path.join(build, 'official-runtime', 'bin', '64bit');
-  put(path.join(officialRuntime, 'official-runtime-provenance.json'), '{}');
-  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'scripts', 'obs-official-inputs.json'))));
-  jest.doMock('./obs-bridge-official', () => ({
-    ...jest.requireActual('./obs-bridge-official'),
-    verifyOfficialRuntime: jest.fn(() => ({ pins: officialInputs, provenance: {}, files: [] })),
-  }));
-  try {
-    jest.isolateModules(() => {
-      const plan = require('./obs-bridge-package').prepareBridgePackage({ build, runtime: officialRuntime, source: officialSource });
-      for (const file of ['spout-inputs.json', 'plugins-inputs.json', 'motion-stock.patch.json', 'ndi-safety.patch.json']) {
-        const asset = plan.assets.find(asset => asset.path === path.join('licenses', 'build-inputs', file));
-        const original = path.join(root, 'native', 'obs-bridge', 'official', file);
-        expect(asset.from).toBe(original);
-        expect(asset.sha256).toBe(hash(fs.readFileSync(original)));
-        expect(plan.manifest.files).toContainEqual({ path: asset.path, sha256: asset.sha256 });
-      }
-    });
-  } finally { jest.dontMock('./obs-bridge-official'); }
-});
-
-test('omits Git metadata files and directories when collecting SDK assets', () => {
-  put(path.join(source, '.git', 'COPYING'), 'private Git metadata');
-  put(path.join(source, 'deps', 'test', '.git'), 'gitdir: excluded');
-  expect(prepare().assets.some(asset => asset.path.split(path.sep).includes('.git'))).toBe(false);
+  const plan = prepare();
+  for (const file of ['spout-inputs.json', 'plugins-inputs.json', 'motion-stock.patch.json', 'ndi-safety.patch.json']) {
+    const asset = plan.assets.find(asset => asset.path === path.join('licenses', 'build-inputs', file));
+    const original = path.join(root, 'native', 'obs-bridge', 'official', file);
+    expect(asset.from).toBe(original);
+    expect(asset.sha256).toBe(hash(fs.readFileSync(original)));
+    expect(plan.manifest.files).toContainEqual({ path: asset.path, sha256: asset.sha256 });
+  }
+  for (const file of ['obs-upstream-preview-inputs.json', 'rtvc-inputs.json']) {
+    expect(plan.assets.some(asset => asset.path === path.join('licenses', 'build-inputs', file))).toBe(true);
+  }
 });
 
 test('uses the CMake-selected runtime unless explicitly overridden', () => {
@@ -126,7 +105,19 @@ test('uses the CMake-selected runtime unless explicitly overridden', () => {
   expect(() => prepareBridgePackage({ build, source })).toThrow();
   expect(prepare().manifestSha256).toBeDefined();
   put(path.join(build, 'bridge-runtime-path.txt'), 'relative-runtime\n');
-  expect(() => prepareBridgePackage({ build, source })).toThrow(/must be absolute/);
+  expect(() => prepareBridgePackage({ build, source })).toThrow(/absolute/);
+});
+
+test('runtime is never inferred from a legacy or official build directory', () => {
+  const previous = process.env.NAIR_OBS_BRIDGE_RUNTIME;
+  delete process.env.NAIR_OBS_BRIDGE_RUNTIME;
+  try {
+    expect(() => prepareBridgePackage({ build, source })).toThrow(/native:setup/);
+    expect(() => prepareBridgePackage({ build, source, runtime: 'relative-runtime' })).toThrow(/absolute/);
+  } finally {
+    if (previous === undefined) delete process.env.NAIR_OBS_BRIDGE_RUNTIME;
+    else process.env.NAIR_OBS_BRIDGE_RUNTIME = previous;
+  }
 });
 
 test('legacy packages do not inspect files or mutate environment', () => {
@@ -152,68 +143,34 @@ test.each([undefined, '', 'explicit-runtime'])('official startup preserves expli
   expect(fs.existsSync(path.join(directory, 'Processing.NDI.Lib.x64.dll'))).toBe(false);
 });
 
-test.each(['tag', 'commit', 'baselineObsSha256', 'builtObsSha256', 'muxHelperSha256', 'patchSha256', 'transitionPatchSha256', 'wrapperSha256'])(
-  'rejects invalid provenance %s', key => {
-    const file = path.join(runtime, 'mux-sdk-provenance.json');
-    const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-    provenance[key] = 'wrong';
-    put(file, JSON.stringify(provenance));
-    expect(prepare).toThrow(/provenance/);
-  },
-);
-
-test.each(['source-libobs-w32-pthreads', 'libobs-imported-w32-pthreads'])('validates pthread provenance for %s', coreBuildMode => {
-  const file = path.join(runtime, 'mux-sdk-provenance.json');
-  const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  provenance.coreBuildMode = coreBuildMode;
-  provenance.w32PthreadsSha256 = hash(fs.readFileSync(path.join(runtime, 'w32-pthreads.dll')));
-  put(file, JSON.stringify(provenance));
-  expect(prepare).not.toThrow();
-  put(path.join(runtime, 'w32-pthreads.dll'), 'tampered');
-  expect(prepare).toThrow(/w32PthreadsSha256/);
+test.each(['mux-sdk-provenance.json', 'upstream-runtime-provenance.json', undefined])('rejects unsupported runtime marker %s', marker => {
+  fs.unlinkSync(path.join(runtime, 'official-runtime-provenance.json'));
+  if (marker) put(path.join(runtime, marker), '{}');
+  expect(prepare).toThrow(/only official runtime provenance/);
+  expect(verifyOfficialRuntime).not.toHaveBeenCalled();
 });
 
-test('rejects old mux-only provenance without transition ownership evidence', () => {
-  const file = path.join(runtime, 'mux-sdk-provenance.json');
-  const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  delete provenance.transitionPatchSha256;
-  put(file, JSON.stringify(provenance));
-  expect(prepare).toThrow(/transitionPatchSha256/);
-});
-
-test('rejects partial or unknown core provenance', () => {
-  const file = path.join(runtime, 'mux-sdk-provenance.json');
-  const provenance = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  provenance.coreBuildMode = 'full-sdk';
-  put(file, JSON.stringify(provenance));
-  expect(prepare).toThrow(/coreBuildMode/);
-  provenance.coreBuildMode = 'source-libobs-w32-pthreads';
-  put(file, JSON.stringify(provenance));
-  expect(prepare).toThrow(/w32PthreadsSha256/);
-});
-
-test('rejects missing addon, missing runtime assets, and empty resources', () => {
+test('rejects missing addon and runtime assets', () => {
   fs.unlinkSync(path.join(build, 'obs_bridge.node'));
   expect(prepare).toThrow();
   put(path.join(build, 'obs_bridge.node'), 'addon');
-  fs.unlinkSync(path.join(runtime, 'avcodec-61.dll'));
-  expect(prepare).toThrow();
-  put(path.join(runtime, 'avcodec-61.dll'), 'codec');
   fs.unlinkSync(path.join(runtime, 'resources', 'roboto.png'));
-  expect(prepare).toThrow(/empty runtime/);
+  expect(prepare).toThrow();
 });
 
 test('rejects runtime directory junctions before following them', () => {
   const linked = path.join(fixture, 'linked-runtime');
   fs.symlinkSync(runtime, linked, process.platform === 'win32' ? 'junction' : 'dir');
-  expect(() => prepareBridgePackage({ build, runtime: linked, source })).toThrow(/forbidden symlink/);
+  expect(() => prepareBridgePackage({ build, runtime: linked, source })).toThrow(/invalid official runtime layout/);
 });
 
-test('rejects wrong SDK source and changed license text', () => {
-  execFileSync.mockReturnValue('wrong');
-  expect(prepare).toThrow(/fixed SDK/);
-  execFileSync.mockImplementation((_command, args) => args[2] === 'show' ? Buffer.from('modified') : inputs.commit);
-  expect(prepare).toThrow(/modified SDK license/);
+test('rejects stale official owner and propagates full runtime verification failure', () => {
+  put(path.join(build, 'obs-official-build-owner.txt'), 'wrong');
+  expect(prepare).toThrow(/ownership mismatch/);
+  expect(verifyOfficialRuntime).not.toHaveBeenCalled();
+  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'scripts', 'obs-official-inputs.json'))));
+  verifyOfficialRuntime.mockImplementation(() => { throw new Error('Official OBS: input inventory mismatch'); });
+  expect(prepare).toThrow(/input inventory mismatch/);
 });
 
 test('detects build products changed between validation and copying', () => {
@@ -226,7 +183,7 @@ test.each(['modified', 'missing', 'extra', 'manifest'])('fails closed for %s pac
   const plan = prepare();
   const directory = copyBridgePackage(plan, resources);
   if (mode === 'modified') put(path.join(directory, 'obs_bridge.node'), 'changed');
-  if (mode === 'missing') fs.unlinkSync(path.join(directory, 'runtime', 'obs_backend.exe'));
+  if (mode === 'missing') fs.unlinkSync(path.join(directory, 'runtime', 'bin', '64bit', 'obs_backend.exe'));
   if (mode === 'extra') put(path.join(directory, 'runtime', 'extra.dll'), 'extra');
   if (mode === 'manifest') put(path.join(directory, 'package-manifest.json'), '{}');
   const environment = {};
@@ -277,7 +234,7 @@ test('config keeps OSN default and disables publishing only for bridge', () => {
 test('development stage refreshes assets, removes obsolete files and leases during launch', () => {
   const options = { build, runtime, source, resources };
   withDevelopmentStage(options, result => {
-    expect(result.environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(result.directory, 'runtime', 'obs_backend.exe'));
+    expect(result.environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(result.directory, 'runtime', 'bin', '64bit', 'obs_backend.exe'));
     expect(() => withDevelopmentStage(options, () => {})).toThrow();
     put(path.join(result.directory, 'obsolete.dll'), 'obsolete');
   });
@@ -340,42 +297,81 @@ test('failed development preparation never calls launch or destroys existing sta
   expect(fs.readFileSync(path.join(resources, 'obs-bridge', 'obs_bridge.node'))).toEqual(before);
 });
 
-test('upstream packaged layout resolves backend beside obs.dll after relocation', () => {
+test.each(['streamlabs', 'upstream', 'missing-supplier', 'missing-marker', 'flat-runtime'])('rejects old or incomplete packaged runtime and stage reuse: %s', mode => {
   const plan = prepare();
-  plan.assets = plan.assets.map(asset => ({ ...asset, path: asset.path.startsWith('runtime' + path.sep)
-    ? path.join('runtime', 'bin', '64bit', path.relative('runtime', asset.path)) : asset.path }));
-  const provenance = plan.assets.find(asset => asset.path.endsWith('mux-sdk-provenance.json'));
-  provenance.path = path.join('runtime', 'bin', '64bit', 'upstream-runtime-provenance.json');
-  plan.manifest.runtimeDirectory = 'runtime/bin/64bit';
-  plan.manifest.files = plan.assets.map(({ path, sha256 }) => ({ path, sha256 }));
-  plan.manifestBytes = Buffer.from(JSON.stringify(plan.manifest));
-  plan.manifestSha256 = hash(plan.manifestBytes);
   const directory = copyBridgePackage(plan, resources);
+  if (mode === 'streamlabs' || mode === 'upstream') plan.manifest.supplier = mode;
+  if (mode === 'missing-supplier') delete plan.manifest.supplier;
+  if (mode === 'flat-runtime') plan.manifest.runtimeDirectory = 'runtime';
+  if (mode === 'missing-marker') {
+    const marker = path.join('runtime', 'bin', '64bit', 'official-runtime-provenance.json');
+    plan.manifest.files = plan.manifest.files.filter(file => file.path !== marker);
+    fs.unlinkSync(path.join(directory, marker));
+  }
+  const bytes = Buffer.from(JSON.stringify(plan.manifest));
+  put(path.join(directory, 'package-manifest.json'), bytes);
+  put(path.join(resources, '.obs-bridge-stage.json'), JSON.stringify({ version: 1, build, manifestSha256: hash(bytes) }));
   const environment = {};
-  configurePackagedBridgeEnvironment(resources, metadata(plan), environment);
-  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime', 'bin', '64bit'));
-  expect(environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(environment.NAIR_OBS_BRIDGE_RUNTIME, 'obs_backend.exe'));
+  expect(() => configurePackagedBridgeEnvironment(resources, metadata({ manifestSha256: hash(bytes) }), environment)).toThrow();
+  expect(environment).toEqual({});
+  const launch = jest.fn();
+  verifyOfficialRuntime.mockClear();
+  expect(() => withDevelopmentStage({ build, resources, reuseExisting: true }, launch)).toThrow();
+  expect(launch).not.toHaveBeenCalled();
+  expect(verifyOfficialRuntime).not.toHaveBeenCalled();
+  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
-test('official packaged layout requires its own supplier marker after relocation', () => {
-  const plan = prepare();
-  plan.assets = plan.assets.map(asset => ({ ...asset, path: asset.path.startsWith('runtime' + path.sep)
-    ? path.join('runtime', 'bin', '64bit', path.relative('runtime', asset.path)) : asset.path }));
-  const provenance = plan.assets.find(asset => asset.path.endsWith('mux-sdk-provenance.json'));
-  provenance.path = path.join('runtime', 'bin', '64bit', 'official-runtime-provenance.json');
-  plan.manifest.supplier = 'official';
-  plan.manifest.runtimeDirectory = 'runtime/bin/64bit';
-  plan.manifest.files = plan.assets.map(({ path, sha256 }) => ({ path, sha256 }));
-  plan.manifestBytes = Buffer.from(JSON.stringify(plan.manifest));
-  plan.manifestSha256 = hash(plan.manifestBytes);
-  const directory = copyBridgePackage(plan, resources);
-  const environment = {};
-  configurePackagedBridgeEnvironment(resources, metadata(plan), environment);
-  expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime', 'bin', '64bit'));
-  delete plan.manifest.supplier;
-  plan.manifestBytes = Buffer.from(JSON.stringify(plan.manifest));
-  put(path.join(directory, 'package-manifest.json'), plan.manifestBytes);
-  expect(() => verifyPackagedBridge(directory, hash(plan.manifestBytes))).toThrow(/missing manifest asset/);
+test.each([undefined, 'current', 'streamlabs', 'upstream', 'invalid', 'official-incomplete', 'official'])('selection is validated before staging: %s', supplier => {
+  const selectionFile = path.join(root, '.local', 'obs-bridge-selection.json');
+  const exists = fs.existsSync;
+  const read = fs.readFileSync;
+  const stat = fs.lstatSync;
+  const spies = [
+    jest.spyOn(fs, 'existsSync').mockImplementation(file => file === selectionFile ? supplier !== undefined : exists(file)),
+    jest.spyOn(fs, 'lstatSync').mockImplementation(file => file === selectionFile ? { isFile: () => true } : stat(file)),
+    jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => file === selectionFile
+      ? JSON.stringify(supplier === 'official-incomplete' ? { supplier: 'official', binaryDirectory: build }
+        : { schemaVersion: 1, owner: 'setup-obs-bridge.ps1', presetName: 'obs-bridge-official',
+          version: '30.2.3', supplier, binaryDirectory: build }) : read(file, ...args)),
+  ];
+  const previous = process.env.NAIR_OBS_BRIDGE_BUILD;
+  delete process.env.NAIR_OBS_BRIDGE_BUILD;
+  try {
+    if (supplier === 'official') {
+      expect(prepareBridgePackage({ runtime, source }).manifest.supplier).toBe('official');
+      withDevelopmentStage({ runtime, source, resources }, result => {
+        expect(result.environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(result.directory, 'runtime', 'bin', '64bit'));
+      });
+      return;
+    }
+    expect(() => prepareBridgePackage({ runtime, source })).toThrow(/native:setup/);
+    const launch = jest.fn();
+    expect(() => withDevelopmentStage({ resources, reuseExisting: true }, launch)).toThrow(/native:setup/);
+    expect(launch).not.toHaveBeenCalled();
+    expect(fs.existsSync(resources)).toBe(false);
+  } finally {
+    spies.forEach(spy => spy.mockRestore());
+    if (previous === undefined) delete process.env.NAIR_OBS_BRIDGE_BUILD;
+    else process.env.NAIR_OBS_BRIDGE_BUILD = previous;
+  }
+});
+
+test('explicit environment paths cannot bypass official runtime provenance', () => {
+  const names = ['NAIR_OBS_BRIDGE_BUILD', 'NAIR_OBS_BRIDGE_RUNTIME', 'NAIR_OBS_BRIDGE_SDK_SOURCE'];
+  const previous = names.map(name => process.env[name]);
+  names.forEach((name, index) => { process.env[name] = [build, runtime, source][index]; });
+  try {
+    expect(prepareBridgePackage().manifest.supplier).toBe('official');
+    fs.unlinkSync(path.join(runtime, 'official-runtime-provenance.json'));
+    put(path.join(runtime, 'upstream-runtime-provenance.json'), '{}');
+    expect(() => prepareBridgePackage()).toThrow(/only official runtime provenance/);
+  } finally {
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    });
+  }
 });
 
 test('stage interruption leaves launch disabled and requires inspection before retry', () => {

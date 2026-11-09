@@ -14,12 +14,14 @@ if ($ProfilePath) {
   $ProfilePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProfilePath)
 }
 . (Join-Path $PSScriptRoot 'obs-bridge-selection.ps1')
+$selection = Get-ObsBridgeSelection $root
 if (-not $BuildDirectory) {
-  $selection = Get-ObsBridgeSelection $root
   $BuildDirectory = $selection.binaryDirectory
-  Write-Host "OBS configuration: $($selection.supplier) $($selection.version) ($($selection.presetName))"
 }
 $BuildDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
+if ($BuildDirectory.TrimEnd('\', '/') -ne [IO.Path]::GetFullPath($selection.binaryDirectory).TrimEnd('\', '/')) { throw 'BuildDirectory must match the official setup selection. Run pnpm run native:setup first.' }
+Assert-NoReparsePoint $BuildDirectory
+Write-Host "OBS configuration: $($selection.supplier) $($selection.version) ($($selection.presetName))"
 $variables = @{
   NAIR_CACHE_DIR = if ($ProfilePath) { $ProfilePath } else { $null }
 }

@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param([string]$InputsDirectory, [string]$PresetName = 'obs-bridge-official', [string]$BinaryDirectory)
+. (Join-Path $PSScriptRoot 'obs-bridge-setup-common.ps1')
 function Test-ObsOfficialManifestHash([string]$Path, [string]$Hash) {
   $text = [IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true)).Replace("`r`n", "`n")
   $candidates = @($text)
@@ -72,7 +73,6 @@ function Invoke-ObsOfficialRuntimeStage {
 function Invoke-ObsOfficialSetup {
   [CmdletBinding()]
   param([string]$InputsDirectory, [string]$PresetName = 'obs-bridge-official', [string]$BinaryDirectory)
-  . (Join-Path $PSScriptRoot 'setup-obs-upstream.ps1')
   $root = Split-Path $PSScriptRoot -Parent
   $manifestPath = Join-Path $PSScriptRoot 'obs-official-inputs.json'
   $commonPath = Join-Path $PSScriptRoot 'obs-bridge-setup-inputs.json'
@@ -102,13 +102,13 @@ function Invoke-ObsOfficialSetup {
       if (-not $preset.vendor.PSObject.Properties['n-air-app/obs-official-setup/1'] -or $preset.vendor.'n-air-app/obs-official-setup/1'.owner -ne 'setup-obs-official.ps1') { throw 'Refusing non-official preset' }
     }
   }
-  $manifestHash = Get-ObsUpstreamManifestHash $manifestPath
+  $manifestHash = Get-ObsManifestHash $manifestPath
   if (Test-Path -LiteralPath $binary) {
     Assert-Tree $binary
     Require-File (Join-Path $binary 'obs-official-build-owner.txt')
     if (-not (Test-ObsOfficialManifestHash $manifestPath (Get-Content -LiteralPath (Join-Path $binary 'obs-official-build-owner.txt') -Raw).Trim())) { throw 'Refusing unowned/differently pinned official build' }
   }
-  $identity = @{ owner = 'setup-obs-official.ps1'; schemaVersion = 1; manifestSha256 = $manifestHash; commonManifestSha256 = Get-ObsUpstreamManifestHash $commonPath }
+  $identity = @{ owner = 'setup-obs-official.ps1'; schemaVersion = 1; manifestSha256 = $manifestHash; commonManifestSha256 = Get-ObsManifestHash $commonPath }
   $marker = Join-Path $script:inputsRoot 'setup-owner.json'
   if (Test-Path -LiteralPath $script:inputsRoot) {
     Assert-Tree $script:inputsRoot
@@ -132,7 +132,7 @@ function Invoke-ObsOfficialSetup {
     if ($item.Name -notin $allowed) { throw "Unknown official input: $($item.Name)" }
     if ($item.Name.EndsWith('.stage')) { throw "Incomplete official input preserved for inspection: $($item.FullName)" }
   }
-  $tools = Get-ObsUpstreamTools $manifest.toolchain
+  $tools = Get-ObsPinnedTools $manifest.toolchain
   $compilerDirectory = Split-Path $tools.compiler
   $tools.dumpbin = Join-Path $compilerDirectory 'dumpbin.exe'
   $tools.librarian = Join-Path $compilerDirectory 'lib.exe'
@@ -173,19 +173,19 @@ function Invoke-ObsOfficialSetup {
     if ((Test-Path -LiteralPath $sourceReceipt) -or (Test-Path -LiteralPath "$source.stage")) { throw 'Partial official source preserved; use fresh inputs' }
     $cachedSource = Join-Path $root '.local\obs-upstream-30.2.3-inputs\obs-source'
     $repository = $manifest.source.repository
-    if (Test-Path -LiteralPath $cachedSource) { Assert-ObsUpstreamSource $cachedSource $manifest.source; $repository = $cachedSource }
+    if (Test-Path -LiteralPath $cachedSource) { Assert-ObsSdkSource $cachedSource $manifest.source; $repository = $cachedSource }
     Invoke-Git $root @('-c', 'core.autocrlf=false', 'clone', '--no-hardlinks', '--quiet', '--depth', '1', '--branch', $manifest.source.tag, $repository, "$source.stage") | Out-Null
     # Restore the canonical remote after an independently verified local clone.
     Invoke-Git "$source.stage" @('remote', 'set-url', 'origin', $manifest.source.repository) | Out-Null
     Invoke-Git "$source.stage" @('-c', 'core.autocrlf=false', 'submodule', 'update', '--init', '--recursive', '--depth', '1') | Out-Null
-    Assert-ObsUpstreamSource "$source.stage" $manifest.source
+    Assert-ObsSdkSource "$source.stage" $manifest.source
     Move-SetupDirectory "$source.stage" $source
     Write-Json $sourceReceipt $manifest.source
   }
   Require-File $sourceReceipt
   $receipt = Get-Content -LiteralPath $sourceReceipt -Raw | ConvertFrom-Json
   if ($receipt.commit -ne $manifest.source.commit -or $receipt.repository -ne $manifest.source.repository) { throw 'Official SDK source receipt mismatch' }
-  Assert-ObsUpstreamSource $source $manifest.source
+  Assert-ObsSdkSource $source $manifest.source
   $spoutPins = Get-Content -LiteralPath (Join-Path $root 'native\obs-bridge\official\spout-inputs.json') -Raw | ConvertFrom-Json
   $spoutSource = Join-Path $script:inputsRoot 'spout-source'
   $spoutReceipt = "$spoutSource.receipt.json"

@@ -1,16 +1,13 @@
 const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
-const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const inputs = require('../patches/rtvc-inputs.json');
 const runtime = process.env.OBS_BRIDGE_RUNTIME;
-const official = process.env.OBS_BRIDGE_SUPPLIER === 'official';
-const upstream = process.env.OBS_BRIDGE_SUPPLIER === 'upstream';
-const runtimeRoot = (upstream || official) && runtime ? path.resolve(runtime, '..', '..') : runtime;
+const runtimeRoot = runtime ? path.resolve(runtime, '..', '..') : undefined;
 const installed = file => path.join(file.startsWith('obs-plugins\\') ? runtimeRoot : runtime, file);
 const digest = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -67,8 +64,7 @@ function pe(file) {
 test('deployed RTVC assets match fixed provenance and libobs imports', { skip: !runtime }, () => {
   const provenance = JSON.parse(readFileSync(path.join(runtime, 'rtvc-provenance.json'), 'utf8').replace(/^\uFEFF/, ''));
   assert.equal(provenance.inputsSha256, digest(path.join(__dirname, '../patches/rtvc-inputs.json')));
-  assert.equal(provenance.deployScriptSha256, digest(path.join(__dirname,
-    official ? '../official/deploy-official-rtvc.ps1' : '../patches/deploy-mux-rtvc.ps1')));
+  assert.equal(provenance.deployScriptSha256, digest(path.join(__dirname, '../official/deploy-official-rtvc.ps1')));
   assert.equal(provenance.builtObsSha256, digest(path.join(runtime, 'obs.dll')));
   assert.deepEqual(provenance.files, inputs.files);
   for (const file of inputs.files) {
@@ -84,75 +80,6 @@ test('deployed RTVC assets match fixed provenance and libobs imports', { skip: !
   const vvfx = pe(installed('obs-plugins\\64bit\\VVFX\\rtvc.vvfx'));
   assert.ok(vvfx.imports.has('mkl_sequential.2.dll'));
   assert.ok(pe(path.join(runtime, 'mkl_sequential.2.dll')).delayImports.has('mkl_core.2.dll'));
-});
-
-test('RTVC deploy rejects overlapping paths and changed inputs before copying', {
-  skip: process.platform !== 'win32',
-}, () => {
-  const directory = path.join(__dirname, `.rtvc-deploy-${randomUUID()}`);
-  const baseline = path.join(directory, 'baseline');
-  const output = path.join(directory, 'runtime');
-  const script = path.join(__dirname, '../patches/deploy-mux-rtvc.ps1');
-  const muxInputs = require('../patches/mux-sdk-inputs.json');
-  mkdirSync(path.join(baseline, 'obs-plugins', '64bit'), { recursive: true });
-  mkdirSync(output);
-  const separator = inputs.baselinePackage.lastIndexOf('@');
-  writeFileSync(path.join(baseline, 'package.json'), JSON.stringify({
-    name: inputs.baselinePackage.slice(0, separator), version: inputs.baselinePackage.slice(separator + 1),
-  }));
-  writeFileSync(path.join(baseline, inputs.files[0].source), 'changed input');
-  writeFileSync(path.join(output, 'obs.dll'), 'test libobs');
-  writeFileSync(path.join(output, 'obs-ffmpeg-mux.exe'), 'test mux');
-  const provenance = {
-    tag: muxInputs.tag, commit: muxInputs.commit, baselineObsSha256: muxInputs.baselineObsSha256,
-    builtObsSha256: digest(path.join(output, 'obs.dll')),
-    muxHelperSha256: digest(path.join(output, 'obs-ffmpeg-mux.exe')),
-  };
-  writeFileSync(path.join(output, 'mux-sdk-provenance.json'), JSON.stringify(provenance));
-  function deploy(destination) {
-    return spawnSync(process.env.RTVC_POWERSHELL || 'pwsh.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
-      '-BaselinePackage', baseline, '-OutputDir', destination], { encoding: 'utf8' });
-  }
-  try {
-    const overlap = deploy(baseline);
-    assert.notEqual(overlap.status, 0);
-    assert.match(overlap.stderr, /output must be separate/);
-    const changed = deploy(output);
-    assert.notEqual(changed.status, 0);
-    assert.match(changed.stderr, /Pinned RTVC input mismatch/);
-    assert.equal(existsSync(path.join(output, inputs.files[0].destination)), false);
-    assert.equal(existsSync(path.join(output, 'rtvc-provenance.json')), false);
-    assert.equal(digest(path.join(output, 'obs.dll')), provenance.builtObsSha256);
-  } finally {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-});
-
-test('upstream RTVC deployment rejects a changed core before writing assets', {
-  skip: !runtime || !upstream || process.platform !== 'win32',
-}, () => {
-  const directory = path.join(__dirname, `.rtvc-upstream-${randomUUID()}`);
-  const output = path.join(directory, 'bin', '64bit');
-  mkdirSync(output, { recursive: true });
-  writeFileSync(path.join(output, 'obs.dll'), 'changed core');
-  writeFileSync(path.join(output, 'obs-ffmpeg-mux.exe'), 'test mux');
-  const pins = require('../../../scripts/obs-upstream-inputs.json');
-  writeFileSync(path.join(output, 'upstream-runtime-provenance.json'), JSON.stringify({
-    version: pins.source.tag, commit: pins.source.commit, obsSha256: 'changed',
-    muxHelperSha256: digest(path.join(output, 'obs-ffmpeg-mux.exe')),
-  }));
-  try {
-    const result = spawnSync(process.env.RTVC_POWERSHELL || 'pwsh.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
-      '-File', path.join(__dirname, '../patches/deploy-mux-rtvc.ps1'),
-      '-BaselinePackage', path.resolve(__dirname, '../../../node_modules/obs-studio-node'),
-      '-OutputDir', output, '-Upstream'], { encoding: 'utf8' });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /verified upstream runtime/);
-    assert.deepEqual(readdirSync(output).sort(), ['obs-ffmpeg-mux.exe', 'obs.dll', 'upstream-runtime-provenance.json']);
-    assert.equal(existsSync(path.join(directory, 'obs-plugins')), false);
-  } finally {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
 });
 
 test('real RTVC VVFX capture properties edit restore and microphone meter', {

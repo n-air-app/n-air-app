@@ -22,8 +22,6 @@
     "lint": "eslint . && stylelint app/**/*.{vue,css,less}",
     "native:compile": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/compile-obs-bridge.ps1",
     "native:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-obs-bridge.ps1",
-    "native:setup:official": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-obs-bridge.ps1 -Supplier official",
-    "native:setup:upstream": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-obs-bridge.ps1 -Supplier upstream",
     "native:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-obs-bridge.ps1",
     "native:test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-obs-bridge.ps1",
     "native:test:e2e": "node bin/i18n-early-check.js && pnpm run compile-tests && node bin/test-e2e.js bridge",

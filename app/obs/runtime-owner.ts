@@ -36,10 +36,10 @@ export function validateBridgePackage(paths: BridgeRuntimePaths, manifestSha256?
     if (!manifestSha256 || digest(file) !== manifestSha256) throw new Error('Manifest hash mismatch');
     const manifest = JSON.parse(readFileSync(file, 'utf8'));
     if (manifest.version !== 1 || manifest.backend !== 'bridge' || !Array.isArray(manifest.files)
-      || (manifest.runtimeDirectory !== undefined && manifest.runtimeDirectory !== 'runtime/bin/64bit')) {
+      || manifest.runtimeDirectory !== 'runtime/bin/64bit') {
       throw new Error('Invalid manifest');
     }
-    const runtime = path.join(directory, manifest.runtimeDirectory || 'runtime');
+    const runtime = path.join(directory, manifest.runtimeDirectory);
     if (paths.addon !== path.join(directory, 'obs_bridge.node') || paths.runtime !== runtime
       || paths.backend !== path.join(runtime, 'obs_backend.exe')) throw new Error('Package paths mismatch');
     const actual: string[] = [];
@@ -63,8 +63,8 @@ export function validateBridgePackage(paths: BridgeRuntimePaths, manifestSha256?
         || digest(target) !== asset.sha256) throw new Error('Asset hash mismatch');
       names.add(path.relative(directory, target));
     }
-    for (const required of ['obs_bridge.node', path.join(manifest.runtimeDirectory || 'runtime', 'obs_backend.exe'),
-      path.join(manifest.runtimeDirectory || 'runtime', 'obs.dll')]) {
+    for (const required of ['obs_bridge.node', path.join(manifest.runtimeDirectory, 'obs_backend.exe'),
+      path.join(manifest.runtimeDirectory, 'obs.dll')]) {
       if (!names.has(required)) throw new Error('Missing required asset');
     }
     if (actual.length !== names.size + 1 || actual.some(name => name !== 'package-manifest.json' && !names.has(name))) {
@@ -79,78 +79,52 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
   requirePath(paths.addon, false);
   requirePath(paths.backend, false);
   requirePath(paths.runtime, true);
-  const upstreamManifest = path.join(paths.runtime, 'upstream-runtime-provenance.json');
   const officialManifest = path.join(paths.runtime, 'official-runtime-provenance.json');
-  const official = existsSync(officialManifest);
-  if (official && existsSync(upstreamManifest)) {
-    throw new BridgeError('invalid_runtime', 'Bridge runtime provenance is ambiguous');
+  if (['mux-sdk-provenance.json', 'upstream-runtime-provenance.json']
+    .some(marker => existsSync(path.join(paths.runtime, marker)))) {
+    throw new BridgeError('invalid_runtime', 'Obsolete bridge runtime provenance is not supported');
   }
-  if (official || existsSync(upstreamManifest)) {
-    const root = path.resolve(paths.runtime, '..', '..');
-    requirePath(path.join(root, 'data', 'libobs', 'default.effect'), false);
-    for (const plugin of ['image-source', 'obs-browser', 'obs-ffmpeg', 'obs-filters',
-      'obs-outputs', 'obs-x264', 'obs-text', 'obs-transitions', 'win-capture',
-      'win-dshow', 'win-wasapi', 'rtmp-services']) {
-      requirePath(path.join(root, 'obs-plugins', '64bit', `${plugin}.dll`), false);
-    }
-    requirePath(path.join(root, 'obs-plugins', '64bit', 'obs-browser-page.exe'), false);
-    requirePath(path.join(root, 'obs-plugins', '64bit', 'libcef.dll'), false);
-    const vstAssets = ['obs-plugins/64bit/obs-vst.dll', 'data/obs-plugins/obs-vst/locale/en-US.ini',
-      'bin/64bit/Qt6Core.dll', 'bin/64bit/Qt6Gui.dll', 'bin/64bit/Qt6Widgets.dll', 'bin/64bit/platforms/qwindows.dll'];
-    if (official) {
-      for (const file of vstAssets) requirePath(path.join(root, file), false);
-    }
-    const dll = path.join(paths.runtime, 'obs.dll');
-    const mux = path.join(paths.runtime, 'obs-ffmpeg-mux.exe');
-    requirePath(dll, false);
-    requirePath(mux, false);
-    try {
-      const provenance = JSON.parse(readFileSync(official ? officialManifest : upstreamManifest, 'utf8').replace(/^\uFEFF/, ''));
-      if (provenance.version !== '30.2.3'
-        || provenance.obsSha256 !== digest(dll) || provenance.muxHelperSha256 !== digest(mux)) {
-        throw new Error('Runtime provenance mismatch');
-      }
-      if (official) {
-        const excludedModules = ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
-          'aja', 'decklink', 'decklink-captions', 'obs-websocket'];
-        if (provenance.schemaVersion !== 1 || provenance.supplier !== 'official'
-          || provenance.sdkSourceCommit !== '144599fbff18e348652ccadfc3ca08794a03d970'
-          || provenance.runtimeArchiveSha256 !== 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b'
-          || provenance.releaseReady !== false
-          || provenance.vstHost !== 'qt6-main-thread-v1'
-          || !Array.isArray(provenance.vstAssets) || provenance.vstAssets.length !== vstAssets.length
-          || vstAssets.some(file => {
-            const assets = provenance.vstAssets.filter((asset: { path: string }) => asset.path === file);
-            const target = path.join(root, file);
-            return assets.length !== 1 || assets[0].sha256 !== digest(target) || assets[0].bytes !== statSync(target).size;
-          })
-          || JSON.stringify(provenance.excludedModules) !== JSON.stringify(excludedModules)
-          || excludedModules.some(name => ['dll', 'pdb'].some(extension =>
-            existsSync(path.join(root, 'obs-plugins', '64bit', `${name}.${extension}`))))) {
-          throw new Error('Official runtime provenance mismatch');
-        }
-      } else if (provenance.commit !== '144599fbff18e348652ccadfc3ca08794a03d970') {
-        throw new Error('Runtime provenance mismatch');
-      }
-    } catch {
-      throw new BridgeError('invalid_runtime', 'Bridge runtime provenance is missing or does not match its binaries');
-    }
-    return;
+  requirePath(officialManifest, false);
+  if (path.basename(paths.runtime) !== '64bit' || path.basename(path.dirname(paths.runtime)) !== 'bin') {
+    throw new BridgeError('invalid_runtime', 'Official bridge runtime must use the bin/64bit layout');
   }
-  requirePath(path.join(paths.runtime, 'data', 'libobs'), true);
-  requirePath(path.join(paths.runtime, 'obs-plugins', '64bit'), true);
-  requirePath(path.join(paths.runtime, 'resources', 'roboto.png'), false);
+  const root = path.resolve(paths.runtime, '..', '..');
+  requirePath(path.join(root, 'data', 'libobs', 'default.effect'), false);
+  for (const plugin of ['image-source', 'obs-browser', 'obs-ffmpeg', 'obs-filters',
+    'obs-outputs', 'obs-x264', 'obs-text', 'obs-transitions', 'win-capture',
+    'win-dshow', 'win-wasapi', 'rtmp-services']) {
+    requirePath(path.join(root, 'obs-plugins', '64bit', `${plugin}.dll`), false);
+  }
+  requirePath(path.join(root, 'obs-plugins', '64bit', 'obs-browser-page.exe'), false);
+  requirePath(path.join(root, 'obs-plugins', '64bit', 'libcef.dll'), false);
+  const vstAssets = ['obs-plugins/64bit/obs-vst.dll', 'data/obs-plugins/obs-vst/locale/en-US.ini',
+    'bin/64bit/Qt6Core.dll', 'bin/64bit/Qt6Gui.dll', 'bin/64bit/Qt6Widgets.dll', 'bin/64bit/platforms/qwindows.dll'];
+  for (const file of vstAssets) requirePath(path.join(root, file), false);
   const dll = path.join(paths.runtime, 'obs.dll');
   const mux = path.join(paths.runtime, 'obs-ffmpeg-mux.exe');
   requirePath(dll, false);
   requirePath(mux, false);
   try {
-    const provenance = JSON.parse(readFileSync(path.join(paths.runtime, 'mux-sdk-provenance.json'), 'utf8').replace(/^\uFEFF/, ''));
-    if (provenance.tag !== '30.2.4sl41' || provenance.commit !== 'a14a0c90dd99ddc25d3079362bc18f2282560518'
-      || provenance.baselineObsSha256 !== '06a86cf702e2a9ee9d3df2536dce254ee0732ef9e6d772675ea64aeb4ef772e0'
-      || provenance.builtObsSha256 === provenance.baselineObsSha256
-      || provenance.builtObsSha256 !== digest(dll) || provenance.muxHelperSha256 !== digest(mux)) {
-      throw new Error('Runtime provenance mismatch');
+    const provenance = JSON.parse(readFileSync(officialManifest, 'utf8').replace(/^\uFEFF/, ''));
+    const excludedModules = ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
+      'aja', 'decklink', 'decklink-captions', 'obs-websocket'];
+    if (provenance.version !== '30.2.3'
+      || provenance.obsSha256 !== digest(dll) || provenance.muxHelperSha256 !== digest(mux)
+      || provenance.schemaVersion !== 1 || provenance.supplier !== 'official'
+      || provenance.sdkSourceCommit !== '144599fbff18e348652ccadfc3ca08794a03d970'
+      || provenance.runtimeArchiveSha256 !== 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b'
+      || provenance.releaseReady !== false
+      || provenance.vstHost !== 'qt6-main-thread-v1'
+      || !Array.isArray(provenance.vstAssets) || provenance.vstAssets.length !== vstAssets.length
+      || vstAssets.some(file => {
+        const assets = provenance.vstAssets.filter((asset: { path: string }) => asset.path === file);
+        const target = path.join(root, file);
+        return assets.length !== 1 || assets[0].sha256 !== digest(target) || assets[0].bytes !== statSync(target).size;
+      })
+      || JSON.stringify(provenance.excludedModules) !== JSON.stringify(excludedModules)
+      || excludedModules.some(name => ['dll', 'pdb'].some(extension =>
+        existsSync(path.join(root, 'obs-plugins', '64bit', `${name}.${extension}`))))) {
+      throw new Error('Official runtime provenance mismatch');
     }
   } catch {
     throw new BridgeError('invalid_runtime', 'Bridge runtime provenance is missing or does not match its binaries');

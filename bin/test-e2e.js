@@ -54,4 +54,4 @@ function main(args) {
 }
 
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { parseArguments };
+module.exports = { parseArguments, main };
