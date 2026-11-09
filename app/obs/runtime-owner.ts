@@ -95,6 +95,11 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
     }
     requirePath(path.join(root, 'obs-plugins', '64bit', 'obs-browser-page.exe'), false);
     requirePath(path.join(root, 'obs-plugins', '64bit', 'libcef.dll'), false);
+    const vstAssets = ['obs-plugins/64bit/obs-vst.dll', 'data/obs-plugins/obs-vst/locale/en-US.ini',
+      'bin/64bit/Qt6Core.dll', 'bin/64bit/Qt6Gui.dll', 'bin/64bit/Qt6Widgets.dll', 'bin/64bit/platforms/qwindows.dll'];
+    if (official) {
+      for (const file of vstAssets) requirePath(path.join(root, file), false);
+    }
     const dll = path.join(paths.runtime, 'obs.dll');
     const mux = path.join(paths.runtime, 'obs-ffmpeg-mux.exe');
     requirePath(dll, false);
@@ -107,11 +112,18 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
       }
       if (official) {
         const excludedModules = ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
-          'aja', 'decklink', 'decklink-captions', 'obs-websocket', 'obs-vst'];
+          'aja', 'decklink', 'decklink-captions', 'obs-websocket'];
         if (provenance.schemaVersion !== 1 || provenance.supplier !== 'official'
           || provenance.sdkSourceCommit !== '144599fbff18e348652ccadfc3ca08794a03d970'
           || provenance.runtimeArchiveSha256 !== 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b'
           || provenance.releaseReady !== false
+          || provenance.vstHost !== 'qt6-main-thread-v1'
+          || !Array.isArray(provenance.vstAssets) || provenance.vstAssets.length !== vstAssets.length
+          || vstAssets.some(file => {
+            const assets = provenance.vstAssets.filter((asset: { path: string }) => asset.path === file);
+            const target = path.join(root, file);
+            return assets.length !== 1 || assets[0].sha256 !== digest(target) || assets[0].bytes !== statSync(target).size;
+          })
           || JSON.stringify(provenance.excludedModules) !== JSON.stringify(excludedModules)
           || excludedModules.some(name => ['dll', 'pdb'].some(extension =>
             existsSync(path.join(root, 'obs-plugins', '64bit', `${name}.${extension}`))))) {

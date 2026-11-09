@@ -54,13 +54,22 @@ function upstreamPaths(supplier: 'upstream' | 'official' = 'upstream'): BridgeRu
   }
   for (const name of ['obs.dll', 'obs-ffmpeg-mux.exe']) writeFileSync(path.join(runtime, name), 'fixture');
   const hash = createHash('sha256').update('fixture').digest('hex');
+  const vstAssets = ['obs-plugins/64bit/obs-vst.dll', 'data/obs-plugins/obs-vst/locale/en-US.ini',
+    'bin/64bit/Qt6Core.dll', 'bin/64bit/Qt6Gui.dll', 'bin/64bit/Qt6Widgets.dll', 'bin/64bit/platforms/qwindows.dll'];
+  if (supplier === 'official') {
+    for (const file of vstAssets) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), 'fixture');
+    }
+  }
   writeFileSync(path.join(runtime, `${supplier}-runtime-provenance.json`), '\uFEFF' + JSON.stringify({
     version: '30.2.3',
     ...(supplier === 'official' ? {
       schemaVersion: 1, supplier: 'official', sdkSourceCommit: '144599fbff18e348652ccadfc3ca08794a03d970',
       runtimeArchiveSha256: 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b',
       excludedModules: ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
-        'aja', 'decklink', 'decklink-captions', 'obs-websocket', 'obs-vst'],
+        'aja', 'decklink', 'decklink-captions', 'obs-websocket'],
+      vstHost: 'qt6-main-thread-v1', vstAssets: vstAssets.map(file => ({ path: file, bytes: 7, sha256: hash })),
       releaseReady: false,
     } : { commit: '144599fbff18e348652ccadfc3ca08794a03d970' }),
     obsSha256: hash, muxHelperSha256: hash,
@@ -96,6 +105,7 @@ test.each([
   ['schemaVersion', 2], ['supplier', 'upstream'], ['version', '30.2.4'],
   ['sdkSourceCommit', 'wrong'], ['runtimeArchiveSha256', 'wrong'],
   ['releaseReady', true], ['excludedModules', []],
+  ['vstHost', 'stub'], ['vstAssets', []],
   ['obsSha256', 'wrong'], ['muxHelperSha256', 'wrong'],
 ])('rejects invalid official receipt field %s', (field, value) => {
   const official = upstreamPaths('official');
@@ -112,6 +122,8 @@ test.each([
   'data/libobs/default.effect', 'obs-plugins/64bit/obs-text.dll',
   'obs-plugins/64bit/obs-browser-page.exe', 'obs-plugins/64bit/libcef.dll',
   'bin/64bit/obs.dll', 'bin/64bit/obs-ffmpeg-mux.exe', 'bin/64bit/official-runtime-provenance.json',
+  'obs-plugins/64bit/obs-vst.dll', 'data/obs-plugins/obs-vst/locale/en-US.ini',
+  'bin/64bit/Qt6Core.dll', 'bin/64bit/Qt6Gui.dll', 'bin/64bit/Qt6Widgets.dll', 'bin/64bit/platforms/qwindows.dll',
 ])('rejects missing official asset %s before loading an addon', file => {
   const official = upstreamPaths('official');
   rmSync(path.join(directory, 'official', file));
@@ -135,6 +147,13 @@ test('rejects conflicting official and upstream markers', () => {
   expect(() => createRuntimeOwner(official, load, jest.fn())).toThrow('ambiguous');
   expect(load).not.toHaveBeenCalled();
 });
+
+test.each(['obs-plugins/64bit/obs-vst.dll', 'bin/64bit/Qt6Core.dll', 'bin/64bit/platforms/qwindows.dll'])(
+  'rejects changed official VST host asset %s', file => {
+    const official = upstreamPaths('official');
+    writeFileSync(path.join(directory, 'official', file), 'changed');
+    expect(() => validateBridgeRuntime(official)).toThrow('provenance');
+  });
 
 test.each(['dll', 'pdb'])('rejects excluded official modules: %s', extension => {
   const official = upstreamPaths('official');

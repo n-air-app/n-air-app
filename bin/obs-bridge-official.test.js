@@ -5,6 +5,57 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { verifyArchiveOrigin } = require('./obs-bridge-official');
+const { verifyQtRuntime, vstRuntimeAssets } = require('./obs-bridge-official');
+
+test('official Qt SDK pin is exact and stock VST is not excluded', () => {
+  const pins = require('../scripts/obs-official-inputs.json');
+  expect(pins.dependencies.qt6).toEqual({
+    file: 'windows-deps-qt6-2024-05-08-x64.zip',
+    url: 'https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-qt6-2024-05-08-x64.zip',
+    bytes: 226039144, version: '2024-05-08',
+    sha256: '8f459af5115ce081ae24b108712327e113893f250e14a902b1bd188b43873ed1',
+  });
+  expect(pins.excludedModules).not.toContain('obs-vst');
+});
+
+test.each(['valid', 'changed SDK code', 'changed official code', 'missing platform', 'missing VST'])(
+  'official Qt verification: %s', mode => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-qt-origin-'));
+    const original = path.join(directory, 'original');
+    const sdk = path.join(directory, 'sdk');
+    const write = (file, bytes) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, bytes);
+    };
+    try {
+      for (const file of vstRuntimeAssets) write(path.join(original, file), signed(executable()));
+      for (const name of ['Core', 'Gui', 'Widgets']) write(path.join(sdk, 'bin', `Qt6${name}.dll`), executable());
+      if (mode.startsWith('changed')) {
+        const file = mode === 'changed SDK code' ? path.join(sdk, 'bin', 'Qt6Widgets.dll')
+          : path.join(original, 'bin', '64bit', 'Qt6Widgets.dll');
+        const bytes = fs.readFileSync(file); bytes[400] ^= 1; fs.writeFileSync(file, bytes);
+      }
+      if (mode === 'missing platform') fs.rmSync(path.join(original, 'bin', '64bit', 'platforms', 'qwindows.dll'));
+      if (mode === 'missing VST') fs.rmSync(path.join(original, 'obs-plugins', '64bit', 'obs-vst.dll'));
+      if (mode === 'valid') expect(() => verifyQtRuntime(original, sdk)).not.toThrow();
+      else expect(() => verifyQtRuntime(original, sdk)).toThrow();
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
+test.each(['verify-before-plugins', 'verify-prepared', 'verify'])('CLI selects strict prepared mode only for preparation/migration: %s', command => {
+  const source = fs.readFileSync(path.join(__dirname, 'obs-bridge-official.js'), 'utf8');
+  const module = {};
+  const verifyOfficialRuntime = jest.fn();
+  require('node:vm').runInNewContext(source.slice(source.indexOf('if (require.main === module)')), {
+    require: { main: module }, module, path,
+    process: { argv: ['node', 'helper', command, 'inputs', 'runtime'] },
+    verifyOfficialRuntime,
+  });
+  expect(verifyOfficialRuntime).toHaveBeenCalledWith(path.resolve('inputs'), path.resolve('runtime'), {
+    prepare: false, beforeSpout: false, legacySpout: false,
+    beforePlugins: command === 'verify-before-plugins', prepared: command !== 'verify',
+  });
+});
 
 function manifestHashCases() {
   const manifest = '{\n  "version": "30.2.3",\n  "sha256": "pinned"\n}';

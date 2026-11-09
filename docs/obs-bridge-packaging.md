@@ -1,5 +1,170 @@
 # Official OBS 30.2.3 runtime experiment
 
+## 公式 VST 2.x と Qt ホスト（限定ネイティブ受入済み）
+
+公式 ZIP の `obs-vst.dll` を除外せず、公式構成の backend に実際の
+`QApplication` を追加します。固定 OBS buildspec に一致する
+`windows-deps-qt6-2024-05-08-x64.zip`（Qt 6.6.3）の SDK を、公式入力の
+独立した `qt6` component として取得・全 inventory／archive origin 検証します。
+SDK は headers/import libraries のみ使用し、実行する Core／Gui／Widgets と
+`platforms/qwindows.dll` は公式 OBS ZIP の原本を保持します。
+Core／Gui／Widgets は署名だけの差を許す全 PE 比較で SDK との対応を検証し、
+Qt license inventory を `licenses/qt6` に追加します。
+VST DLL／locale／Qt DLL／platform DLL のサイズと SHA256 は公式 provenance と
+起動検証の必須項目です。`vstHost` は必要なホスト構成を示す印であり、
+ネイティブビルドの成功や第三者 VST の互換性を証明しません。
+
+RPC と plugin 更新は QApplication の所有スレッドで実行し、匿名 pipe の
+アイドル／部分 header／部分 body 待機中にも Qt イベントを処理します。
+終了は OBS destruction task を待ち、Qt の close/deleteLater を処理してから
+OBS module／audio を破棄します。Qt ホストのない source-built upstream では
+stock `obs-vst.dll` の読み込みを引き続き禁止します。Streamlabs の経路は変更しません。
+
+**編集画面の独自制限はありません。** 開く／閉じるボタンと自動表示設定は
+stock plugin のプロパティに従い、環境変数による opt-in は不要です。
+保存済みの自動表示 true も作成・更新時に拒否しません。
+stock plugin の resize callback は呼び出し元スレッドで QWidget を触るため、
+任意の第三者 plugin の editor/thread 安全性は保証しません。
+
+Streamlabs `sl-vst` の v3 chunks（`chunk_data_v3` など）は stock の
+`chunk_data`／`chunk_hash` と同じ形式とみなしません。自動変換・上書きはせず、
+旧値を保持します。stock が旧状態を復元できる保証はありません。
+第三者 DLL は配布せず、利用者が選択した互換 VST 2.x を読み込みます。
+
+追加 CTest は `vst-official-runtime`（実 backend の filter.create、空パス、
+自動表示設定の作成・更新、開く RPC、旧値保持、選択解除／終了）、`vst-official-dsp`（実 module と
+自作 VST の quarter-gain PCM・open/process/close・所有スレッド）、
+`qt-official-protocol`（実 Qt timer／DeferredDelete と部分フレーム）です。
+fixture は固定原典の GPL VeSTige ABI を include するテスト専用 DLL であり、
+production runtime/package へコピーしません。インストール済み外部 VST を
+テストで選択しません。2026-11-06 に親セッションの CMake Tools で公式 build が
+成功し、上記3件と既存 NDI／motion／missing／Spout／RTVC、audio／source／layout／
+transport／crash の focused CTest が合計13件合格しました。
+DSP fixture の初回クラッシュは、欠けていた destroy callback と実 D3D11 初期化を
+テスト側で修正し、quarter-gain samples、close 回数、所有スレッドの counters を
+確認しました。これは自作 ABI fixture と限定された Qt protocol の受入であり、
+第三者 VST、編集画面、任意スレッドからの resize、全終了経路の互換性を保証しません。
+
+今回の pin／verifier 変更で旧 setup owner と compiled origin は無効になります。
+**setup 前に `.local/obs-official-30.2.3-inputs` と
+`native/obs-bridge/build-official-30.2.3-ninja` の全ツリーを inventory／hash 付きで
+保全し、元の所有パスを空けてから新規準備してください。** 旧 receipt の書換えや
+runtime の自動修復は禁止です。既存の whole-build backups も残します。
+今回の新規準備と上記 build／CTest に先立つ input／build／旧 dist inventory は
+`.local/official-preservation-pre-vst-20261106-180518-695` に保全されています。
+以前のパッケージ受入は VST 対応版の受入ではありません。VST 対応版を再生成する際は、
+runtime-owner の変更を含む `pnpm run compile:production` を先に実行し、実 ASAR の
+helper／manifest 全 hash／VST・Qt・qwindows 同梱／fixture 除外を改めて検証します。
+パッケージに対する Node 受入は `vst-runtime.test.cjs` と NDI／motion／missing／Spout
+のみを隔離プロファイルで実行し、自作 fixture は build の絶対パスから読み込みます
+（配布しません）。native build／CTest の再実行や install は必要ありません。
+第三者 VST の互換性と再配布／対応ソース受入は未完了で、`releaseReady: false` を維持します。
+
+### VST 対応版のローカル実パッケージ受入（2026-11-06）
+
+runtime-owner の変更を含む `pnpm run compile:production` が成功後、公式 build の
+絶対パスと `NAIR_OBS_BACKEND=bridge` を指定して
+`pnpm run package:local --config.npmRebuild=false` で署名なし配布物を再生成しました。
+環境変数は保存／復元し、DEPS／RUNTIME／SDK_SOURCE／署名 subject の継承値は
+パッケージ処理中だけ除外しました。対象 dist exe の起動中プロセスがないことを
+確認し、kill／native build／CTest／install／UAC は実行していません。
+
+- 実 Electron 44.7.2（Node 24.21.0）の Node モードで ASAR 内 helper と metadata を
+  ロードし、manifest SHA256、全2164資産の hash と完全 inventory、公式 supplier、
+  runtime/backend の実パス、外部 NDI 6 Runtime の既定選択を検証しました。
+- `obs-vst.dll`／locale、Qt Core／Gui／Widgets、`platforms/qwindows.dll` と Qt licenses
+  の同梱を確認しました。テスト fixture と `Processing.NDI.Lib.x64.dll` は
+  `win-unpacked` の全ファイルにも含まれません。
+- 実パッケージの addon/backend/runtime に対する Node tests は VST／NDI／motion／
+  missing／Spout の全5件合格、失敗・skip は0件でした。VST は自作 fixture の絶対
+  build パスだけを選択し、当時の editor の既定拒否、旧 v3 値保持、save、選択解除、
+  loaded effect を残した backend 終了を確認しました。fixture は配布しません。
+- 一時プロファイルのみを使い、第三者 VST、実 sender、streaming／capture は
+  選択・実行していません。NDI／motion／Spout の検証範囲は下記の旧受入と同じです。
+
+これは第三者 plugin/editor の互換性、実映像・アニメーション、インストール後起動の
+受入ではありません。2026-11-09 に編集画面の独自制限を撤去しました。
+上記パッケージ受入は撤去前の結果です。旧 v3 状態は移行せず保持し、
+`licenseReview.releaseReady: false` を維持します。
+
+制限撤去後の backend ビルドは成功しました。関連ユニットテスト158件も合格しています。
+撤去後の CTest 再実行は configure 時の `derived source owner mismatch` により
+開始前に停止しています。所有者 receipt を書き換えて回避していません。
+撤去後の実 editor 動作と配布物は未検証で、`dist` は撤去前の版のままです。
+
+## NDI / motion plugins（公式 SDK 独立ビルド）
+
+`plugins-inputs.json` は Streamlabs の固定親 revision
+`a14a0c90dd99ddc25d3079362bc18f2282560518` の gitlink と、次のソースを検証します。
+
+- `streamlabs/obs-ndi`: `cb4d3776f81f58a99fc327f56261e2813b2ee902`
+- `streamlabs/motion-effect`: `5e83933a2454ed74b601c03575f5edc2e9938f10`
+
+取得済み checkout は変更しません。motion の private `obs-scene.h` include と
+`user_visible` 直接比較だけを、公開 `obs_sceneitem_visible()` に置き換えます。
+適用結果は所有者 receipt を持つ build 内 `official-plugin-sources/motion` に限定します。
+NDI は固定5 translation units と `lib/ndi` headers を使用し、公式
+`w32-pthreads.dll` の export から既存 `New-ImportLibrary` で生成した import library、
+stock libobs、shell32 をリンクします。OSN の互換性不明な plugin DLL はコピーしません。
+
+`plugins-provenance.json` はソース／親／SDK／派生ソースの全 inventory、
+recipe／patch／検証 helper の SHA256、公式 OBS、pthread、toolchain を拘束します。
+Node が receipt 全体を JSON 化し、PS5 のネストした配列の再シリアライズを避けます。
+data/locales、license ファイル、NDI SDK headers の埋込 notices を保全します。
+通常の deploy/package は2 DLL のビルド元と配置先の hash 一致を要求します。
+検証は失われた派生ソースを作り直さず、改ざんを自動修復しません。
+
+セットアップは検証済み旧 runtime を2度確認してから準備済み stage と交換し、
+旧 tree を `official-runtime.before-plugins-backup` に残します。異常 stage／既存 backup は
+停止条件です。準備後は親セッションが CMake Tools で configure/build/CTest を実行してください。
+この追加作業ではネイティブビルド／CTest を実行していません。
+
+**NDI Runtime は外部依存です。** `Processing.NDI.Lib.x64.dll` は stage/package へ
+コピーしません。`NDI_RUNTIME_DIR_V5` は DLL ではなくディレクトリを指定してください。
+公式 bridge 起動時と専用テストは、明示値がない場合だけ、既知の
+`Program Files/NDI/NDI 6 Runtime/v6` を利用します。ユーザー指定は上書きしません。
+固定 loader が要求する `NDIlib_v5_load` を備えた互換 runtime が必要です。
+
+専用 CTest は `plugins-official-ndi`、`plugins-official-motion`、
+`plugins-official-missing` です。インストール済み NDI は skip せず登録と空 sender の
+生成／更新／解放を要求し、欠如時は未登録を検証します。motion は登録、既定値、
+生成／更新／解放を検証します。sender/output を生成せず、画面／カメラ受信しません。
+モジュール初期化による NDI discovery は固定上流の挙動です。
+実映像受信、送出、motion の実アニメーション、再配布／対応ソース受入は未検証であり、
+`releaseReady: false` は変更しません。
+
+### VST 対応前のローカル実パッケージ受入（2026-11-06）
+
+新規準備した公式 build `native/obs-bridge/build-official-30.2.3-ninja` の
+ビルド済み成果物から、`NAIR_OBS_BACKEND=bridge` と絶対 build パスを指定し、
+`pnpm run package:local --config.npmRebuild=false` で署名なし Windows x64
+NSIS パッケージと `dist/win-unpacked` を作成しました。フロントエンド／Webpack 入力の
+変更がないことを確認し、既存 production assets を使用しました。
+このパッケージ受入では native build／CTest の再実行、インストーラー実行、UAC、
+実プロファイルの使用は行っていません。保存済み build backup は保持しています。
+
+- 生成された Electron 44.7.2 を Node モードで同期起動し、実際の
+  `app.asar/bin/obs-bridge-package.js` の `configurePackagedBridgeEnvironment` を実行。
+  package metadata による bridge 選択、`runtime/bin/64bit` の backend/runtime パス、
+  外部 `Program Files/NDI/NDI 6 Runtime/v6` の既定選択を検証しました。
+- 同ローダーで manifest SHA256、全2160ファイルの hash と完全 inventory を検証。
+  NDI／motion／Spout plugin DLL、生成 provenance、license／SDK header notices、
+  build-inputs／patch notices の存在を確認しました。
+  `Processing.NDI.Lib.x64.dll` は同梱せず、インストール済み外部 NDI 6 Runtime が必要です。
+- パッケージ内 `obs_bridge.node` と `runtime/bin/64bit/obs_backend.exe` を使用し、
+  `plugins-runtime.test.cjs` の `ndi`／`motion`／`missing` と
+  `spout-runtime.test.cjs` が全4件合格しました。これは CMake 設定済み CTest ではなく、
+  実パッケージに対する Node の受入テストです。
+- 一時プロファイルのみで、ロード／登録、空 sender の非表示 NDI source の
+  既定プロパティ／設定更新（非同期 sync 正規化を含む）／解放、motion transition の
+  既定プロパティ／設定更新／解放、NDI 依存欠如時の未登録、sender 未選択の
+  非表示 Spout source の生成／解放を検証しました。
+
+実 NDI 映像受信、実 sender 選択、Spout 映像／alpha／再接続、motion のアニメーション
+フレーム、capture／streaming、インストール後の起動は今回の検証範囲外です。
+再配布条件と完全な対応ソースの受入は未完了であり、manifest の
+`licenseReview.releaseReady` は引き続き `false` です。
+
 `pnpm run native:setup:official` prepares/selects supplier `official`, preset
 `obs-bridge-official`, inputs `.local/obs-official-30.2.3-inputs`, and build
 `native/obs-bridge/build-official-30.2.3-ninja`. Setup does not configure/build OBS.
@@ -8,7 +173,7 @@ stage/start workflow. Streamlabs remains the default; source-built upstream is
 unchanged. Failed setup never changes the selected supplier. Setup is explicit:
 compile/start/package never acquire missing inputs.
 
-Only the bridge/backend and Windows addon are compiled. libobs/plugins/browser/
+The bridge/backend, Windows addon and Spout input plugin are compiled. libobs/stock plugins/browser/
 graphics come from the complete fixed official ZIP (SHA256 in
 `scripts/obs-official-inputs.json`); import libraries and stock SDK headers are
 prepared separately from the clean pinned 30.2.3 source. `sdkSourceCommit` is the
@@ -16,14 +181,59 @@ SDK identity, **not a claim about the official binary's compiler/source commit**
 The bridge toolchain pin is likewise not a claim about the official build tools.
 
 The immutable extraction `official-original` stays separate from
-`official-runtime`. Only the eight explicitly listed UI/disabled plugin modules
+`official-runtime`. Only the seven explicitly listed UI/disabled plugin modules
 and their PDBs are removed; associated data, other binaries, notices and symbols
 are preserved. Overlays are limited to pinned dependency ffmpeg/ffprobe,
-preview assets/licenses, SDK/dependency notices and pinned RTVC/VVFX/oneMKL.
+preview assets/licenses, SDK/dependency notices, pinned RTVC/VVFX/oneMKL,
+and the pinned Spout2 plugin/SDK assets and license notices.
 `official-runtime-provenance.json` is distinct from upstream provenance.
 RTVC uses the stock deployment layout through a separate official deployment
 script and this explicit marker. Existing Streamlabs/upstream deployment scripts
 and their receipts are unchanged.
+
+Spout2 uses `native/obs-bridge/official/spout-inputs.json` (schema 2).
+Setup clones plugin revision `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22`
+and recursively initializes SDK revision `a26f74a11d43ef74778d73b6741d6805462702c0`
+into the dedicated `spout-source`. HEAD, canonical remotes, the SDK gitlink,
+recursive identity, tracked/untracked/ignored files and acquisition inventories
+are verified; existing checkouts are never reset or repaired.
+Acquisition receipts are serialized entirely by Node and written as UTF-8,
+avoiding Windows PowerShell 5 nested-array wrappers. Source license pins are
+compared with the verified HEAD blobs (Spout2's text attributes may check out
+CRLF); the exact working-tree inventory is still independently verified.
+The three OSN
+0.25.56 helper DLLs are byte-identical to the pinned SDK binaries. They, three
+locales and two source licenses remain fixed size/SHA256 assets.
+The incompatible OSN `win-spout.dll` is never copied. CMake's
+`obs_official_spout` compiles the two unmodified input-plugin translation units
+against the official SDK/import library, pinned SpoutLibrary ABI and the same
+MSVC 14.44.35207 / Windows SDK 10.0.26100.0 as the bridge.
+`obs_official_spout_runtime` verifies/deploys the generated module before the
+backend build (including incremental/no-op builds). Only `win-spout.dll`
+goes in `obs-plugins/64bit`; supporting DLLs go in `bin/64bit`.
+The receipt keeps fixed assets separate from the compiled module's inventory,
+binding the latter to source/SDK inventories, build recipe, verifier, toolchain
+identity and the official OBS hash. Packaging additionally compares the installed
+module against `official-spout/win-spout.dll`; stage/package manifests retain
+the generated receipt and every runtime asset. `verify-prepared` is only for
+setup/configure and permits an unbuilt plugin, never for startup/packaging.
+Setup upgrades a verified pre-Spout runtime through a separate stage and
+rolls back a failed replacement; modified or incomplete runtimes are rejected.
+Then configure/build the `obs-bridge-official` preset with CMake Tools (default
+target or `obs_backend`), run its CTests and refresh development stages explicitly.
+Building `obs_official_spout` alone compiles but does not deploy: use the default
+target or `obs_official_spout_runtime`. Only the exact historical schema-1
+copied-plugin overlay is migratable: setup verifies its fixed old provenance,
+all base/RTVC/Spout bytes and complete inventory, then rechecks before a
+transactional swap to schema-2 **prepared** (not compiled) assets. The original
+is retained at `official-runtime.schema1-spout-backup` and its path is reported.
+An existing backup/stage or any altered/unknown legacy tree stops migration
+without overwriting it; inspect preserved directories before proceeding.
+The CTest
+`spout-official-runtime` checks plugin registration and inactive source
+creation/release without selecting an external sender. Actual sender video,
+alpha, reconnect behavior and corresponding-source acceptance remain manual
+verification items; `releaseReady: false` is unchanged.
 
 Setup/configure/package verify input inventories, clean source pins, pinned
 archive sizes/hashes, and re-extract both official/dependency archives into

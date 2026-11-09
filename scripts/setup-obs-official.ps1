@@ -17,6 +17,57 @@ function Test-ObsOfficialManifestHash([string]$Path, [string]$Hash) {
     return $false
   } finally { $sha.Dispose() }
 }
+function Invoke-ObsOfficialRuntimeStage {
+  param([string]$Root, [string]$NodeExecutable, [string]$Helper, [string]$InputsDirectory, [string]$BinaryDirectory, [switch]$EnablePlugins)
+  $runtimeRoot = Join-Path $BinaryDirectory 'official-runtime'
+  Assert-NoReparsePoint $runtimeRoot
+  $spoutReceipt = Join-Path $runtimeRoot 'bin\64bit\spout-provenance.json'
+  Assert-NoReparsePoint $spoutReceipt
+  $legacySpout = $false
+  if (Test-Path -LiteralPath $spoutReceipt) {
+    $legacySpout = (Get-Content -LiteralPath $spoutReceipt -Raw | ConvertFrom-Json).schema -eq 1
+  }
+  $beforePlugins = $EnablePlugins -and (Test-Path -LiteralPath $spoutReceipt) -and -not $legacySpout -and -not (Test-Path -LiteralPath (Join-Path $runtimeRoot 'bin\64bit\plugins-provenance.json'))
+  if (-not (Test-Path -LiteralPath $runtimeRoot) -or -not (Test-Path -LiteralPath $spoutReceipt) -or $legacySpout -or $beforePlugins) {
+    $replaceRuntime = Test-Path -LiteralPath $runtimeRoot
+    $verifyPrevious = if ($beforePlugins) { 'verify-before-plugins' } elseif ($legacySpout) { 'verify-legacy-spout' } else { 'verify-before-spout' }
+    if ($replaceRuntime) {
+      & $NodeExecutable $Helper $verifyPrevious $InputsDirectory $runtimeRoot
+      if ($LASTEXITCODE -ne 0) { throw 'Existing previous runtime verification failed; runtime preserved' }
+    }
+    $stage = "$runtimeRoot.stage"
+    $previousRuntime = if ($beforePlugins) { "$runtimeRoot.before-plugins-backup" } elseif ($legacySpout) { "$runtimeRoot.schema1-spout-backup" } else { "$runtimeRoot.before-spout" }
+    Assert-NoReparsePoint $stage
+    Assert-NoReparsePoint $previousRuntime
+    if (Test-Path -LiteralPath $stage) { throw 'Incomplete official runtime preserved; inspect staging directory' }
+    if ($replaceRuntime -and (Test-Path -LiteralPath $previousRuntime)) { throw 'Previous official runtime preserved; inspect backup directory' }
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    & $NodeExecutable $Helper prepare $InputsDirectory $stage
+    if ($LASTEXITCODE -ne 0) { throw 'Official runtime preparation failed' }
+    & (Join-Path $Root 'native\obs-bridge\official\deploy-official-rtvc.ps1') -BaselinePackage (Join-Path $Root 'node_modules\obs-studio-node') -OutputDir (Join-Path $stage 'bin\64bit')
+    & (Join-Path $Root 'native\obs-bridge\official\deploy-official-spout.ps1') -BaselinePackage (Join-Path $Root 'node_modules\obs-studio-node') -OutputDir (Join-Path $stage 'bin\64bit')
+    if ($EnablePlugins) {
+      & $NodeExecutable (Join-Path $Root 'bin\obs-bridge-plugins.js') prepare $InputsDirectory $stage
+      if ($LASTEXITCODE -ne 0) { throw 'Official plugin preparation failed; previous runtime preserved' }
+    }
+    & $NodeExecutable $Helper verify-prepared $InputsDirectory $stage
+    if ($LASTEXITCODE -ne 0) { throw 'Official runtime verification failed' }
+    if ($replaceRuntime) {
+      # Recheck immediately before commit. Never repair altered old files.
+      & $NodeExecutable $Helper $verifyPrevious $InputsDirectory $runtimeRoot
+      if ($LASTEXITCODE -ne 0) { throw 'Previous runtime changed during staging; runtime preserved' }
+      Move-SetupDirectory $runtimeRoot $previousRuntime
+      try { Move-SetupDirectory $stage $runtimeRoot }
+      catch { Move-SetupDirectory $previousRuntime $runtimeRoot; throw }
+      if ($legacySpout) { Write-Host "Verified schema1 Spout runtime migrated to schema2 prepared runtime; original preserved at $previousRuntime" }
+      elseif ($beforePlugins) { Write-Host "Verified Spout runtime migrated to NDI/motion prepared runtime; original preserved at $previousRuntime" }
+      else { Remove-Item -LiteralPath $previousRuntime -Recurse -Force }
+    } else { Move-SetupDirectory $stage $runtimeRoot }
+  }
+  & $NodeExecutable $Helper verify-prepared $InputsDirectory $runtimeRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Existing official runtime verification failed' }
+  return $runtimeRoot
+}
 # Dot-source after the common acquisition helpers. Never configures/builds OBS.
 function Invoke-ObsOfficialSetup {
   [CmdletBinding()]
@@ -74,8 +125,8 @@ function Invoke-ObsOfficialSetup {
     }
   } else { New-Item -ItemType Directory -Path $script:inputsRoot | Out-Null }
   if (-not (Test-Path -LiteralPath $marker)) { Write-Json $marker $identity }
-  $components = @('official-original', 'prebuilt', 'sdk', 'node-sdk', 'json', 'preview-resources')
-  $allowed = @('setup-owner.json', 'cache', 'obs-source', 'obs-source.stage', 'obs-source.receipt.json', 'inputs.cmake', 'toolchain.json')
+  $components = @('official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources')
+  $allowed = @('setup-owner.json', 'cache', 'obs-source', 'obs-source.stage', 'obs-source.receipt.json', 'spout-source', 'spout-source.stage', 'spout-source.receipt.json', 'inputs.cmake', 'toolchain.json', 'plugins-parent', 'plugins-parent.receipt.json', 'ndi-source', 'ndi-source.receipt.json', 'motion-source', 'motion-source.receipt.json', 'plugin-pthread', 'plugin-pthread.receipt.json', 'plugin-pthread.origin.json')
   foreach ($name in $components) { $allowed += @($name, "$name.stage", "$name.receipt.json") }
   foreach ($item in @(Get-ChildItem -LiteralPath $script:inputsRoot -Force)) {
     if ($item.Name -notin $allowed) { throw "Unknown official input: $($item.Name)" }
@@ -91,7 +142,7 @@ function Invoke-ObsOfficialSetup {
   New-Item -ItemType Directory -Path $cache -Force | Out-Null
   $upstreamCache = Join-Path $root '.local\obs-upstream-30.2.3-inputs\cache'
   $previewManifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'obs-upstream-preview-inputs.json') -Raw | ConvertFrom-Json
-  $specs = @($manifest.runtime, $manifest.dependencies.prebuilt, $common.json) + @($previewManifest.files)
+  $specs = @($manifest.runtime, $manifest.dependencies.prebuilt, $manifest.dependencies.qt6, $common.json) + @($previewManifest.files)
   $sdkVersion = $common.node.sdkVersion
   $cacheNames = @($specs | ForEach-Object file) + @("node-$sdkVersion-SHASUMS256.txt", "node-$sdkVersion-node-v$sdkVersion-headers.tar.gz", "node-$sdkVersion-win-x64-node.lib")
   $allowedCache = @($cacheNames)
@@ -114,6 +165,8 @@ function Invoke-ObsOfficialSetup {
   $original = Ensure-Component 'official-original' { param($stage) Expand-VerifiedArchive $runtimeArchive $stage }
   $depsArchive = Get-PinnedDownload $manifest.dependencies.prebuilt $cache
   $deps = Ensure-Component 'prebuilt' { param($stage) Expand-VerifiedArchive $depsArchive $stage }
+  $qtArchive = Get-PinnedDownload $manifest.dependencies.qt6 $cache
+  $qt = Ensure-Component 'qt6' { param($stage) Expand-VerifiedArchive $qtArchive $stage }
   $source = Join-Path $script:inputsRoot 'obs-source'
   $sourceReceipt = "$source.receipt.json"
   if (-not (Test-Path -LiteralPath $source)) {
@@ -133,8 +186,40 @@ function Invoke-ObsOfficialSetup {
   $receipt = Get-Content -LiteralPath $sourceReceipt -Raw | ConvertFrom-Json
   if ($receipt.commit -ne $manifest.source.commit -or $receipt.repository -ne $manifest.source.repository) { throw 'Official SDK source receipt mismatch' }
   Assert-ObsUpstreamSource $source $manifest.source
+  $spoutPins = Get-Content -LiteralPath (Join-Path $root 'native\obs-bridge\official\spout-inputs.json') -Raw | ConvertFrom-Json
+  $spoutSource = Join-Path $script:inputsRoot 'spout-source'
+  $spoutReceipt = "$spoutSource.receipt.json"
+  $helper = Join-Path $root 'bin\obs-bridge-official.js'
+  if (-not (Test-Path -LiteralPath $spoutSource)) {
+    if ((Test-Path -LiteralPath $spoutReceipt) -or (Test-Path -LiteralPath "$spoutSource.stage")) { throw 'Partial Spout source preserved; use fresh inputs' }
+    Invoke-Git $root @('-c', 'core.autocrlf=false', 'clone', '--no-checkout', $spoutPins.pluginSource.repository, "$spoutSource.stage") | Out-Null
+    Invoke-Git "$spoutSource.stage" @('-c', 'core.autocrlf=false', 'checkout', '--detach', $spoutPins.pluginSource.revision) | Out-Null
+    Invoke-Git "$spoutSource.stage" @('-c', 'core.autocrlf=false', 'submodule', 'update', '--init', '--recursive') | Out-Null
+    # No in-place reset/repair of an existing checkout. Commit, recursive
+    # identity, ignored files and helper ABI are verified by the shared verifier.
+    Move-SetupDirectory "$spoutSource.stage" $spoutSource
+    # Keep the complete receipt in Node JSON. Windows PowerShell 5 can serialize
+    # a ConvertFrom-Json array as { value: [...], Count: ... } when nested.
+    $receiptJson = & $node.execPath $helper spout-source-receipt $spoutSource
+    if ($LASTEXITCODE -ne 0) { throw 'Spout source inventory failed' }
+    Write-Utf8 $spoutReceipt (($receiptJson -join "`n") + "`n")
+  }
+  & $node.execPath $helper verify-spout-source $script:inputsRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Pinned Spout source verification failed' }
+  $pluginsHelper = Join-Path $root 'bin\obs-bridge-plugins.js'
+  & $node.execPath $pluginsHelper acquire $script:inputsRoot
+  if ($LASTEXITCODE -ne 0) { throw 'Pinned NDI/motion source acquisition failed' }
+    $pthread = Ensure-Component 'plugin-pthread' {
+      param($stage)
+      New-ImportLibrary (Join-Path $original 'bin\64bit\w32-pthreads.dll') (Join-Path $stage 'w32-pthreads.lib') $tools
+    }
+    # Node writes the entire receipt: no PS5 ConvertFrom-Json array round trip.
+    & $node.execPath $pluginsHelper pthread-receipt $script:inputsRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Official pthread provenance verification failed' }
   $buildspec = (Get-Content -LiteralPath (Join-Path $source 'buildspec.json') -Raw | ConvertFrom-Json).dependencies.prebuilt
   if ($buildspec.version -ne $manifest.dependencies.prebuilt.version -or $buildspec.hashes.'windows-x64' -ne $manifest.dependencies.prebuilt.sha256) { throw 'Official SDK dependencies do not match source buildspec' }
+  $qtBuildspec = (Get-Content -LiteralPath (Join-Path $source 'buildspec.json') -Raw | ConvertFrom-Json).dependencies.qt6
+  if ($qtBuildspec.version -ne $manifest.dependencies.qt6.version -or $qtBuildspec.hashes.'windows-x64' -ne $manifest.dependencies.qt6.sha256) { throw 'Official Qt dependencies do not match source buildspec' }
   foreach ($name in @('avcodec', 'avformat', 'avutil')) { Require-File (Join-Path $deps "lib\$name.lib") }
   $headers = Get-NodeDownload $sdkVersion "node-v$sdkVersion-headers.tar.gz" $cache $common.node.distribution
   $library = Get-NodeDownload $sdkVersion 'win-x64/node.lib' $cache $common.node.distribution
@@ -173,23 +258,13 @@ function Invoke-ObsOfficialSetup {
     New-Item -ItemType Directory -Path $binary | Out-Null
     Write-Utf8 (Join-Path $binary 'obs-official-build-owner.txt') ($manifestHash + "`n")
   }
-  $runtimeRoot = Join-Path $binary 'official-runtime'
-  if (-not (Test-Path -LiteralPath $runtimeRoot)) {
-    $stage = "$runtimeRoot.stage"
-    if (Test-Path -LiteralPath $stage) { throw 'Incomplete official runtime preserved; inspect staging directory' }
-    New-Item -ItemType Directory -Path $stage | Out-Null
-    & $node.execPath $helper prepare $script:inputsRoot $stage
-    if ($LASTEXITCODE -ne 0) { throw 'Official runtime preparation failed' }
-    & (Join-Path $root 'native\obs-bridge\official\deploy-official-rtvc.ps1') -BaselinePackage (Join-Path $root 'node_modules\obs-studio-node') -OutputDir (Join-Path $stage 'bin\64bit')
-    & $node.execPath $helper verify $script:inputsRoot $stage
-    if ($LASTEXITCODE -ne 0) { throw 'Official runtime verification failed' }
-    Move-SetupDirectory $stage $runtimeRoot
-  }
-  & $node.execPath $helper verify $script:inputsRoot $runtimeRoot
-  if ($LASTEXITCODE -ne 0) { throw 'Existing official runtime verification failed' }
+  & $node.execPath $pluginsHelper derive $script:inputsRoot $binary
+  if ($LASTEXITCODE -ne 0) { throw 'Official derived plugin source verification failed' }
+  $runtimeRoot = Invoke-ObsOfficialRuntimeStage -Root $root -NodeExecutable $node.execPath -Helper $helper -InputsDirectory $script:inputsRoot -BinaryDirectory $binary -EnablePlugins
   $values = [ordered]@{
     NODE_INCLUDE_DIR = Join-Path $nodeSdk "node-v$sdkVersion\include\node"; NODE_LIBRARY = Join-Path $nodeSdk 'node.lib'; NODE_EXECUTABLE = $node.execPath
     JSON_INCLUDE_DIR = $json; OBS_SDK_ROOT = $sdk; OBS_UPSTREAM_DEPS_DIR = $deps
+    OBS_OFFICIAL_QT_DIR = $qt
     OBS_OFFICIAL_INPUTS_DIR = $script:inputsRoot; OBS_RUNTIME_DIR = Join-Path $runtimeRoot 'bin\64bit'
   }
   $text = "# Generated official imported runtime; no OBS source build.`nset(OBS_USE_OFFICIAL_RUNTIME ON CACHE BOOL `"Official runtime`" FORCE)`nset(OBS_BUILD_UPSTREAM OFF CACHE BOOL `"No source build`" FORCE)`nset(OBS_ENABLE_MUX_SDK OFF CACHE BOOL `"No fork patches`" FORCE)`n"

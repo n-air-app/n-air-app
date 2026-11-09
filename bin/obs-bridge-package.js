@@ -202,6 +202,9 @@ function prepareOfficialPackage(build, runtime, options) {
     add(path.join(root, 'scripts', file), path.join('licenses', 'build-inputs', file));
   }
   add(path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json'), path.join('licenses', 'build-inputs', 'rtvc-inputs.json'));
+  for (const file of ['spout-inputs.json', 'plugins-inputs.json', 'motion-stock.patch.json', 'ndi-safety.patch.json']) {
+    add(path.join(root, 'native', 'obs-bridge', 'official', file), path.join('licenses', 'build-inputs', file));
+  }
   add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
   add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
   const manifest = { version: 1, backend: 'bridge', supplier: 'official', runtimeDirectory: 'runtime/bin/64bit',
@@ -419,6 +422,10 @@ function configurePackagedBridgeEnvironment(resourcesPath, metadata, environment
   const directory = path.join(resourcesPath, 'obs-bridge');
   const manifest = verifyPackagedBridge(directory, metadata.nairObsBridge.manifestSha256);
   const runtime = path.join(directory, manifest.runtimeDirectory || 'runtime');
+  if (manifest.supplier === 'official' && environment.NDI_RUNTIME_DIR_V5 === undefined) {
+    const ndi = path.join(environment.ProgramFiles || 'C:/Program Files', 'NDI', 'NDI 6 Runtime', 'v6');
+    if (fs.existsSync(path.join(ndi, 'Processing.NDI.Lib.x64.dll'))) environment.NDI_RUNTIME_DIR_V5 = ndi;
+  }
   Object.assign(environment, {
     NAIR_OBS_BACKEND: 'bridge',
     NAIR_OBS_BRIDGE_ADDON: path.join(directory, 'obs_bridge.node'),

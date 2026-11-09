@@ -111,6 +111,7 @@ function inventory(directory, prefix = '', ignoreGit = false) {
 }
 
 function compareInventory(actual, expected, label) {
+  if (!Array.isArray(expected)) fail(`${label} inventory must be an array`);
   const map = new Map(expected.map(entry => [entry.path, entry]));
   if (map.size !== expected.length || actual.length !== map.size || new Set(actual.map(entry => entry.path)).size !== actual.length) fail(`${label} inventory mismatch`);
   for (const entry of actual) {
@@ -141,7 +142,7 @@ function verifyInputs(inputs, pins) {
   if (identity.owner !== 'setup-obs-official.ps1' || identity.schemaVersion !== 1
     || !matchesManifestHash(path.join(root, 'scripts', 'obs-official-inputs.json'), identity.manifestSha256)
     || !matchesManifestHash(path.join(root, 'scripts', 'obs-bridge-setup-inputs.json'), identity.commonManifestSha256)) fail('setup identity mismatch');
-  for (const name of ['official-original', 'prebuilt', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
+  for (const name of ['official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
     const receipt = readJson(path.join(inputs, `${name}.receipt.json`));
     compareInventory(inventory(path.join(inputs, name)), Array.isArray(receipt) ? receipt : [receipt], name);
   }
@@ -158,6 +159,8 @@ function verifyInputs(inputs, pins) {
   const buildspec = readJson(path.join(source, 'buildspec.json'));
   if (buildspec.dependencies.prebuilt.version !== pins.dependencies.prebuilt.version
     || buildspec.dependencies.prebuilt.hashes['windows-x64'] !== pins.dependencies.prebuilt.sha256) fail('SDK dependency buildspec mismatch');
+  if (buildspec.dependencies.qt6.version !== pins.dependencies.qt6.version
+    || buildspec.dependencies.qt6.hashes['windows-x64'] !== pins.dependencies.qt6.sha256) fail('Qt dependency buildspec mismatch');
   const headers = inventory(path.join(source, 'libobs')).filter(entry => /\.h$/.test(entry.path)
     && (!entry.path.includes('/') || /^(callback|graphics|media-io|util)\//.test(entry.path)));
   for (const entry of headers) {
@@ -179,6 +182,8 @@ function expectedRuntime(inputs, pins) {
   // temporary directories and compare every origin, including absent/extra files.
   verifyArchiveOrigin(pins.runtime, inputs, original);
   verifyArchiveOrigin(pins.dependencies.prebuilt, inputs, deps);
+  verifyArchiveOrigin(pins.dependencies.qt6, inputs, path.join(inputs, 'qt6'));
+  verifyQtRuntime(original, path.join(inputs, 'qt6'));
   for (const file of pins.ffmpegLibraries) assertSignerOnlyDifference(
     fs.readFileSync(path.join(original, 'bin', '64bit', file)), fs.readFileSync(path.join(deps, 'bin', file)));
   const excluded = new Set(pins.excludedModules.flatMap(name => ['dll', 'pdb'].map(ext => `obs-plugins/64bit/${name}.${ext}`)));
@@ -195,6 +200,9 @@ function expectedRuntime(inputs, pins) {
   for (const spec of preview.files) add(path.join(inputs, 'preview-resources', spec.destination),
     spec.destination.endsWith('LICENSE') ? `licenses/preview-${spec.destination}` : `bin/64bit/resources/${spec.destination}`, spec);
   for (const entry of inventory(path.join(deps, 'licenses'))) add(entry.from, `licenses/prebuilt/${entry.path}`);
+  const qtLicenses = inventory(path.join(inputs, 'qt6', 'licenses'));
+  if (!qtLicenses.length) fail('Qt license inventory is empty');
+  for (const entry of qtLicenses) add(entry.from, `licenses/qt6/${entry.path}`);
   const source = path.join(inputs, 'obs-source');
   for (const entry of inventory(source, '', true).filter(entry => /(?:licen[cs]e|copying|copyright|notice|patents|trademark|credits|authors|commitment)/i.test(path.basename(entry.path))
     || ['buildspec.json', '.gitmodules'].includes(entry.path))) add(entry.from, `licenses/sdk/${entry.path}`);
@@ -206,10 +214,105 @@ function provenance(pins, entries) {
     sdkSourceCommit: pins.source.commit, runtimeArchiveSha256: pins.runtime.sha256,
     excludedModules: pins.excludedModules, releaseReady: false,
     obsSha256: entries.find(entry => entry.path === 'bin/64bit/obs.dll').sha256,
-    muxHelperSha256: entries.find(entry => entry.path === 'bin/64bit/obs-ffmpeg-mux.exe').sha256 };
+    muxHelperSha256: entries.find(entry => entry.path === 'bin/64bit/obs-ffmpeg-mux.exe').sha256,
+    vstHost: 'qt6-main-thread-v1',
+    vstAssets: entries.filter(entry => vstRuntimeAssets.includes(entry.path))
+      .map(({ path: file, bytes, sha256 }) => ({ path: file, bytes, sha256 })) };
 }
 
-function verifyOfficialRuntime(inputs, runtimeRoot, { prepare = false } = {}) {
+// Runtime code comes exclusively from the official OBS archive. The separate
+// fixed SDK supplies headers/import libraries, never replacement runtime DLLs.
+const vstRuntimeAssets = ['obs-plugins/64bit/obs-vst.dll', 'data/obs-plugins/obs-vst/locale/en-US.ini',
+  'bin/64bit/Qt6Core.dll', 'bin/64bit/Qt6Gui.dll', 'bin/64bit/Qt6Widgets.dll', 'bin/64bit/platforms/qwindows.dll'];
+function verifyQtRuntime(original, sdk) {
+  for (const file of vstRuntimeAssets) assertPlain(path.join(original, file));
+  for (const name of ['Core', 'Gui', 'Widgets']) {
+    assertSignerOnlyDifference(fs.readFileSync(path.join(original, 'bin', '64bit', `Qt6${name}.dll`)),
+      fs.readFileSync(path.join(sdk, 'bin', `Qt6${name}.dll`)));
+  }
+}
+
+function validateSpoutInputs(inputs) {
+  if (inputs.schema !== 2 || inputs.releaseReady !== false || inputs.compiledPlugin !== 'obs-plugins/64bit/win-spout.dll'
+    || ![inputs.pluginSource, inputs.sdkSource].every(spec => spec && /^https:\/\/github\.com\/[\w-]+\/[\w-]+$/.test(spec.repository)
+      && /^[a-f0-9]{40}$/.test(spec.revision)) || inputs.sdkSource.path !== 'deps/Spout2' || typeof inputs.baselinePackage !== 'string'
+    || !Array.isArray(inputs.files) || !inputs.files.length) fail('invalid Spout inputs');
+  const destinations = new Set(['bin/64bit/spout-provenance.json', inputs.compiledPlugin]);
+  const sources = new Set();
+  const safe = value => typeof value === 'string' && value.length > 0 && !/[\\:<>"|?*]/.test(value)
+    && ![...value].some(character => character.charCodeAt(0) < 32)
+    && value.split('/').every(part => part && part !== '.' && part !== '..' && !/[. ]$/.test(part)
+      && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
+  for (const file of inputs.files) {
+    if (!safe(file.source) || !safe(file.destination) || !['baseline', 'license'].includes(file.origin)
+      || !Number.isSafeInteger(file.size) || file.size <= 0 || !/^[a-f0-9]{64}$/.test(file.sha256)) fail('unsafe Spout asset');
+    const destination = file.destination.toLowerCase();
+    const source = `${file.origin}/${file.source}`.toLowerCase();
+    if (destinations.has(destination) || sources.has(source)) fail('duplicate Spout asset');
+    if (file.origin === 'license' ? !destination.startsWith('licenses/spout/')
+      : !/^(obs-plugins\/64bit\/|bin\/64bit\/|data\/obs-plugins\/win-spout\/locale\/)/.test(destination)) fail('invalid Spout destination');
+    destinations.add(destination);
+    sources.add(source);
+  }
+  for (const destination of destinations) {
+    if ([...destinations].some(other => other !== destination && other.startsWith(destination + '/'))) fail('Spout path overlap');
+  }
+  return inputs;
+}
+
+function verifyOfficialSpout(runtimeRoot, obsSha256, inputsPath = path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json'),
+  deployScript = path.join(root, 'native', 'obs-bridge', 'official', 'deploy-official-spout.ps1'), { prepared = false } = {}) {
+  const inputs = validateSpoutInputs(readJson(inputsPath));
+  const marker = path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json');
+  assertPlain(inputsPath);
+  assertPlain(deployScript);
+  assertPlain(marker);
+  const receipt = readJson(marker);
+  if (receipt.schema !== inputs.schema || receipt.inputsSha256 !== digest(fs.readFileSync(inputsPath))
+    || receipt.deployScriptSha256 !== digest(fs.readFileSync(deployScript)) || receipt.builtObsSha256 !== obsSha256
+    || receipt.releaseReady !== false || receipt.baselinePackage !== inputs.baselinePackage
+    || JSON.stringify(receipt.files) !== JSON.stringify(inputs.files)) fail('Spout provenance mismatch');
+  const obs = path.join(runtimeRoot, 'bin', '64bit', 'obs.dll');
+  assertPlain(obs);
+  if (digest(fs.readFileSync(obs)) !== obsSha256) fail('Spout OBS mismatch');
+  for (const file of inputs.files) {
+    const installed = path.join(runtimeRoot, file.destination);
+    if (assertPlain(installed).size !== file.size || digest(fs.readFileSync(installed)) !== file.sha256) fail(`Spout asset mismatch ${file.destination}`);
+  }
+  const entries = inputs.files.map(file => ({ path: file.destination, bytes: file.size, sha256: file.sha256 }));
+  if (receipt.compiled) {
+    const compiled = receipt.compiled;
+    if (compiled.path !== inputs.compiledPlugin || !Number.isSafeInteger(compiled.bytes) || compiled.bytes <= 0
+      || !/^[a-f0-9]{64}$/.test(compiled.sha256) || compiled.releaseReady !== false) fail('invalid compiled Spout inventory');
+    const installed = path.join(runtimeRoot, compiled.path);
+    if (assertPlain(installed).size !== compiled.bytes || digest(fs.readFileSync(installed)) !== compiled.sha256) fail('compiled Spout asset mismatch');
+    entries.push({ path: compiled.path, bytes: compiled.bytes, sha256: compiled.sha256 });
+  } else if (!prepared) fail('Spout plugin has not been compiled');
+  return entries;
+}
+
+// Only the exact overlay deployed before source compilation was introduced is
+// migratable. Do not trust a mutable legacy receipt as the inventory authority.
+function verifyLegacyOfficialSpout(runtimeRoot, obsSha256) {
+  const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+  const files = [{ origin: 'baseline', source: 'obs-plugins/64bit/win-spout.dll',
+    destination: 'obs-plugins/64bit/win-spout.dll', size: 18432,
+    sha256: '84c37577a5d3a5e9d6cedc1493af855cf3fdb07a3bd11c78b7221b011bbe8b46' }, ...pins.files];
+  const expected = { schema: 1, baselinePackage: '@streamlabs/obs-studio-node@0.25.56', builtObsSha256: obsSha256,
+    inputsSha256: '76a8ce854d60affbd9dbe39c917b1314675c0e3d5a44e99d61f39a94af786e1d',
+    deployScriptSha256: 'cf748b2e63e4e9cbb7e159439692c6aab9fe678224b14a5862fee61292fbe545', files };
+  const marker = path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json');
+  assertPlain(marker);
+  const receipt = readJson(marker);
+  if (JSON.stringify(receipt) !== JSON.stringify(expected)) fail('legacy Spout provenance mismatch');
+  for (const file of files) {
+    const installed = path.join(runtimeRoot, file.destination);
+    if (assertPlain(installed).size !== file.size || digest(fs.readFileSync(installed)) !== file.sha256) fail(`legacy Spout asset mismatch ${file.destination}`);
+  }
+  return files.map(file => ({ path: file.destination, bytes: file.size, sha256: file.sha256 }));
+}
+
+function verifyOfficialRuntime(inputs, runtimeRoot, { prepare = false, beforeSpout = false, legacySpout = false, beforePlugins = false, prepared = false, checkBuild = true } = {}) {
   const pins = readJson(path.join(root, 'scripts', 'obs-official-inputs.json'));
   verifyInputs(inputs, pins);
   const entries = expectedRuntime(inputs, pins);
@@ -239,15 +342,140 @@ function verifyOfficialRuntime(inputs, runtimeRoot, { prepare = false } = {}) {
     if (entries.some(entry => entry.path.toLowerCase() === target.toLowerCase())) fail('RTVC overlay collision');
     entries.push({ path: target, bytes: file.size, sha256: file.sha256 });
   }
+  // Migration accepts only an intact base+RTVC tree or the fixed legacy overlay.
+  // Current/altered overlays must never be silently rebuilt.
+  const spoutMarker = 'bin/64bit/spout-provenance.json';
+  if (beforeSpout) {
+    if (fs.existsSync(path.join(runtimeRoot, spoutMarker))) fail('Spout receipt already exists');
+  } else {
+    const spoutEntries = legacySpout ? verifyLegacyOfficialSpout(runtimeRoot, receipt.obsSha256)
+      : verifyOfficialSpout(runtimeRoot, receipt.obsSha256, undefined, undefined, { prepared });
+    for (const entry of spoutEntries) {
+      if (entries.some(other => other.path.toLowerCase() === entry.path.toLowerCase())) fail('Spout overlay collision');
+      entries.push(entry);
+    }
+  }
   const files = inventory(runtimeRoot);
-  compareInventory(files.filter(entry => !['bin/64bit/official-runtime-provenance.json', 'bin/64bit/rtvc-provenance.json'].includes(entry.path)), entries, 'prepared runtime');
+  const pluginsMarker = 'bin/64bit/plugins-provenance.json';
+  if (!beforeSpout && !legacySpout && !beforePlugins) {
+    for (const entry of require('./obs-bridge-plugins').verify(inputs, runtimeRoot, { prepared, checkBuild })) {
+      if (entries.some(other => other.path.toLowerCase() === entry.path.toLowerCase())) fail('plugin overlay collision');
+      entries.push(entry);
+    }
+  } else if (beforePlugins && fs.existsSync(path.join(runtimeRoot, pluginsMarker))) fail('plugins receipt already exists');
+  compareInventory(files.filter(entry => !['bin/64bit/official-runtime-provenance.json', 'bin/64bit/rtvc-provenance.json',
+    ...(beforeSpout ? [] : [spoutMarker]), ...(!beforeSpout && !legacySpout && !beforePlugins ? [pluginsMarker] : [])].includes(entry.path)), entries, 'prepared runtime');
+  if (!beforeSpout && !legacySpout) verifySpoutBuild(inputs, runtimeRoot, { prepared, checkBuild, previousVerifier: beforePlugins });
   return { pins, provenance: receipt, files };
 }
 
-if (require.main === module) {
-  const [command, inputs, runtime] = process.argv.slice(2);
-  if (!['prepare', 'verify'].includes(command) || !inputs || !runtime) fail('usage: prepare|verify inputs runtimeRoot');
-  verifyOfficialRuntime(path.resolve(inputs), path.resolve(runtime), { prepare: command === 'prepare' });
+function verifySpoutSource(inputs, inputsPath = path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')) {
+  assertPlain(inputsPath);
+  const pins = validateSpoutInputs(readJson(inputsPath));
+  const source = path.join(inputs, 'spout-source');
+  const git = (directory, args) => execFileSync('git.exe', ['-C', directory, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+  const check = (directory, spec) => {
+    inventory(directory, '', true);
+    if (git(directory, ['rev-parse', 'HEAD']) !== spec.revision
+      || git(directory, ['remote', 'get-url', 'origin']).replace(/\.git$/, '') !== spec.repository
+      || git(directory, ['status', '--porcelain', '--untracked-files=all', '--ignored'])
+      || git(directory, ['submodule', 'status', '--recursive']).split('\n').some(line => line && !/^[a-f0-9]{40} /.test(line.trim()))) fail('Spout source pin/clean mismatch');
+    // Parent git status does not report ignored/untracked files inside submodules.
+    const modules = git(directory, ['submodule', 'foreach', '--quiet', '--recursive', 'git status --porcelain --untracked-files=all --ignored']);
+    if (modules) fail('Spout recursive source is dirty');
+  };
+  check(source, pins.pluginSource);
+  const sdk = path.join(source, pins.sdkSource.path);
+  check(sdk, pins.sdkSource);
+  const modules = git(source, ['submodule', 'status', '--recursive']).split('\n').filter(Boolean);
+  if (modules.length !== 1 || !modules[0].startsWith(`${pins.sdkSource.revision} ${pins.sdkSource.path} `)
+    || git(source, ['ls-tree', 'HEAD', pins.sdkSource.path]) !== `160000 commit ${pins.sdkSource.revision}\t${pins.sdkSource.path}`) fail('Spout recursive identity mismatch');
+  const receiptPath = path.join(inputs, 'spout-source.receipt.json');
+  assertPlain(receiptPath);
+  const receipt = readJson(receiptPath);
+  if (JSON.stringify(receipt.pluginSource) !== JSON.stringify(pins.pluginSource)
+    || JSON.stringify(receipt.sdkSource) !== JSON.stringify(pins.sdkSource)) fail('Spout acquisition receipt mismatch');
+  const files = inventory(source, '', true);
+  compareInventory(files, receipt.files, 'Spout source');
+  // These OSN helpers are byte-identical to the pinned SDK binaries/ABI.
+  for (const file of pins.files.filter(file => file.origin === 'baseline' && file.destination.endsWith('.dll'))) {
+    const origin = path.join(sdk, 'BUILD', 'Binaries', 'x64', path.basename(file.source));
+    if (assertPlain(origin).size !== file.size || digest(fs.readFileSync(origin)) !== file.sha256) fail('Spout helper SDK ABI origin mismatch');
+  }
+  for (const file of pins.files.filter(file => file.origin === 'license')) {
+    const directory = file.source.includes('obs-spout2-plugin') ? source : sdk;
+    assertPlain(path.join(directory, 'LICENSE'));
+    // Spout2 declares text=auto: Windows can check out CRLF even with autocrlf
+    // disabled. Compare the immutable HEAD blob, not normalized working bytes.
+    // The clean checkout and its exact inventory were independently checked above.
+    const origin = execFileSync('git.exe', ['-C', directory, 'show', 'HEAD:LICENSE'], { windowsHide: true });
+    if (origin.length !== file.size || digest(origin) !== file.sha256) fail('Spout license source mismatch');
+  }
+  return { pins, source, files: files.map(({ path: file, bytes, sha256 }) => ({ path: file, bytes, sha256 })) };
 }
 
-module.exports = { normalizePe, assertSignerOnlyDifference, compareInventory, verifyArchiveOrigin, verifyOfficialRuntime, configHeader, matchesManifestHash };
+function spoutBuildOrigin(inputs, runtimeRoot) {
+  const { pins, files } = verifySpoutSource(inputs);
+  const hashed = file => { assertPlain(file); return digest(fs.readFileSync(file)); };
+  return { pluginSource: pins.pluginSource, sdkSource: pins.sdkSource, sourceInventorySha256: digest(Buffer.from(JSON.stringify(files))),
+    sdkInventorySha256: digest(Buffer.from(JSON.stringify(inventory(path.join(inputs, 'sdk')).map(({ path: file, bytes, sha256 }) => ({ path: file, bytes, sha256 }))))),
+    obsSha256: hashed(path.join(runtimeRoot, 'bin', '64bit', 'obs.dll')),
+    recipeSha256: hashed(path.join(root, 'native', 'obs-bridge', 'official', 'spout-build.cmake')),
+    verifierSha256: hashed(__filename), toolchain: 'MSVC-14.44.35207/WindowsSDK-10.0.26100.0', releaseReady: false };
+}
+
+function verifySpoutBuild(inputs, runtimeRoot, { prepared = false, checkBuild = true, previousVerifier = false } = {}) {
+  const receipt = readJson(path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json'));
+  const origin = spoutBuildOrigin(inputs, runtimeRoot);
+  // Exact pre-plugin verifier, only for fully verified one-way migration.
+  if (previousVerifier) origin.verifierSha256 = '84456ae60e077f4662082470e7c6d220f455b243d77c1d206623b5c7346980bb';
+  if (!receipt.compiled) { if (prepared) return; fail('Spout plugin has not been compiled'); }
+  if (JSON.stringify(receipt.compiled.origin) !== JSON.stringify(origin)) fail('compiled Spout origin mismatch');
+  const built = path.join(path.dirname(runtimeRoot), 'official-spout', 'win-spout.dll');
+  if (checkBuild && (assertPlain(built).size !== receipt.compiled.bytes || digest(fs.readFileSync(built)) !== receipt.compiled.sha256)) fail('compiled Spout build inventory mismatch');
+}
+
+function recordSpoutBuild(inputs, runtimeRoot, built) {
+  if (path.resolve(built) !== path.join(path.dirname(runtimeRoot), 'official-spout', 'win-spout.dll')) fail('invalid Spout build output');
+  // Validate old runtime/receipt before replacing a generated asset. Altered or
+  // stale origins require inspection, never silent repair.
+  verifyOfficialRuntime(inputs, runtimeRoot, { prepared: true, checkBuild: false });
+  assertPlain(built);
+  const bytes = fs.readFileSync(built);
+  normalizePe(bytes); // Require an actual x64 module, not a fixture/text file.
+  const marker = path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json');
+  const receipt = readJson(marker);
+  const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+  const target = path.join(runtimeRoot, pins.compiledPlugin);
+  if (fs.existsSync(target)) assertPlain(target);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(built, target);
+  receipt.compiled = { path: pins.compiledPlugin, bytes: bytes.length, sha256: digest(bytes), releaseReady: false,
+    origin: spoutBuildOrigin(inputs, runtimeRoot) };
+  fs.writeFileSync(marker, JSON.stringify(receipt, null, 2) + '\n');
+  verifyOfficialRuntime(inputs, runtimeRoot, { prepared: true, checkBuild: false });
+}
+
+module.exports = { normalizePe, assertSignerOnlyDifference, compareInventory, verifyArchiveOrigin, verifyOfficialRuntime,
+  configHeader, matchesManifestHash, validateSpoutInputs, verifyOfficialSpout, verifySpoutSource, verifySpoutBuild,
+  spoutBuildOrigin, verifyLegacyOfficialSpout, spoutSourceInventory, assertPlain, verifyQtRuntime, vstRuntimeAssets };
+
+if (require.main === module) {
+  const [command, inputs, runtime, built] = process.argv.slice(2);
+  if (command === 'spout-source-receipt' && inputs) {
+    const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+    process.stdout.write(JSON.stringify({ pluginSource: pins.pluginSource, sdkSource: pins.sdkSource,
+      files: spoutSourceInventory(path.resolve(inputs)) }, null, 2) + '\n');
+  } else if (command === 'verify-spout-source' && inputs) verifySpoutSource(path.resolve(inputs));
+  else if (command === 'record-spout' && inputs && runtime && built) recordSpoutBuild(path.resolve(inputs), path.resolve(runtime), path.resolve(built));
+  else {
+    if (!['prepare', 'verify', 'verify-prepared', 'verify-before-spout', 'verify-legacy-spout', 'verify-before-plugins'].includes(command) || !inputs || !runtime) fail('invalid official command/arguments');
+    verifyOfficialRuntime(path.resolve(inputs), path.resolve(runtime), { prepare: command === 'prepare',
+      beforeSpout: command === 'verify-before-spout', legacySpout: command === 'verify-legacy-spout', beforePlugins: command === 'verify-before-plugins',
+      prepared: ['verify-prepared', 'verify-before-plugins'].includes(command) });
+  }
+}
+
+function spoutSourceInventory(source) {
+  return inventory(source, '', true).map(({ path: file, bytes, sha256 }) => ({ path: file, bytes, sha256 }));
+}

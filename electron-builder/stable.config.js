@@ -27,6 +27,9 @@ const config = {
     'main-process/*.js',
     'obs-api',
     'bin/obs-bridge-package.js',
+    'bin/obs-bridge-rtvc.js',
+    'bin/obs-bridge-official.js',
+    'bin/obs-bridge-plugins.js',
   ],
   extraFiles: [
     'scene-presets',

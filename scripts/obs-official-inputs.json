@@ -18,6 +18,13 @@
       "sha256": "773c87a0d173125ef2768aaca6f6de64a7d6053213cc9f7d3970a301152042d8",
       "bytes": 56639247,
       "version": "2024-05-08"
+    },
+    "qt6": {
+      "file": "windows-deps-qt6-2024-05-08-x64.zip",
+      "url": "https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-qt6-2024-05-08-x64.zip",
+      "sha256": "8f459af5115ce081ae24b108712327e113893f250e14a902b1bd188b43873ed1",
+      "bytes": 226039144,
+      "version": "2024-05-08"
     }
   },
   "toolchain": {
@@ -28,7 +35,7 @@
   },
   "excludedModules": [
     "frontend-tools", "aja-output-ui", "decklink-output-ui",
-    "aja", "decklink", "decklink-captions", "obs-websocket", "obs-vst"
+    "aja", "decklink", "decklink-captions", "obs-websocket"
   ],
   "ffmpegLibraries": ["avcodec-61.dll", "avformat-61.dll", "avutil-59.dll"],
   "dependencyExecutables": ["ffmpeg.exe", "ffprobe.exe"],

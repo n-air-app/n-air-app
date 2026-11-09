@@ -4,6 +4,7 @@
 #endif
 #include "replay-output.hpp"
 #include "runtime-layout.hpp"
+#include "qt-host.hpp"
 #include <windows.h>
 #include <obs.h>
 #include "audio-meters.hpp"
@@ -47,6 +48,7 @@ namespace
   std::string Utf8(const std::filesystem::path &path) { return path.generic_u8string(); }
   class Backend
   {
+    bridge_qt::Host qtHost;
     bool initialized = false;
     bool stopped = false;
     std::string moduleDirectory;
@@ -952,6 +954,14 @@ namespace
       if (basicConfig && config_get_bool(basicConfig.get(), "Audio", "DisableAudioDucking") &&
           !bridge_settings::ApplyAudioDucking(false))
         blog(LOG_WARNING, "Cannot restore Windows audio session ducking before shutdown");
+#if NAIR_OBS_QT_HOST
+      // vst_destroy runs on OBS's destruction queue and posts Qt close/delete.
+      // Drain BEFORE obs_shutdown unloads obs-vst and tears down audio.
+      obs_wait_for_destroy_queue();
+      // Startup failure can leave no audio/video; that API returns false then.
+      obs_queue_task(OBS_TASK_DESTROY, [](void *) {}, nullptr, true);
+      bridge_qt::Pump();
+#endif
       obs_shutdown();
 #if NAIR_OBS_UPSTREAM
       sourceFonts.clear();
@@ -982,6 +992,7 @@ namespace
       const auto layout = bridge_obs::LocateRuntime(runtime);
       if (!std::filesystem::is_directory(layout.data))
         throw Error("invalid_runtime", "Runtime does not contain libobs data");
+      qtHost.Initialize(runtime);
 #if NAIR_OBS_UPSTREAM
       // OBS 33's safe module loader ignores PATH. Core module dependencies live in bin/64bit.
       if (!runtimeDllDirectory.cookie)
@@ -1890,7 +1901,12 @@ int main()
     RealtimeWorkQueue workQueue;
     Backend backend;
     return bridge_protocol::Run([&backend](const Json &request)
-                                { return backend.Request(request); });
+                                { return backend.Request(request); }
+#if NAIR_OBS_QT_HOST
+                                ,
+                                bridge_qt::Pump
+#endif
+    );
   }
   catch (const std::exception &error)
   {

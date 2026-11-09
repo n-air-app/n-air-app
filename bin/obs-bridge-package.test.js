@@ -52,6 +52,26 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
+test('packaging includes the startup module and its relative dependencies', () => {
+  const previousBackend = process.env.NAIR_OBS_BACKEND;
+  let config;
+  try {
+    process.env.NAIR_OBS_BACKEND = 'osn';
+    config = require('../electron-builder/stable.config');
+  } finally {
+    if (previousBackend === undefined) delete process.env.NAIR_OBS_BACKEND;
+    else process.env.NAIR_OBS_BACKEND = previousBackend;
+  }
+  const packagedRoot = path.join(fixture, 'packaged-app');
+  for (const file of config.files.filter(file => typeof file === 'string' && file.startsWith('bin/'))) {
+    put(path.join(packagedRoot, file), fs.readFileSync(path.join(root, file)));
+  }
+  const packaged = require(path.join(packagedRoot, 'bin', 'obs-bridge-package.js'));
+  expect(typeof packaged.configurePackagedBridgeEnvironment).toBe('function');
+  expect(config.files).toContain('bin/obs-bridge-plugins.js');
+  expect(typeof require(path.join(packagedRoot, 'bin', 'obs-bridge-plugins.js')).verify).toBe('function');
+});
+
 test('copies complete assets outside asar and resolves relocated main environment', () => {
   const plan = prepare();
   const directory = copyBridgePackage(plan, resources);
@@ -67,6 +87,30 @@ test('copies complete assets outside asar and resolves relocated main environmen
   expect(environment.NAIR_OBS_BRIDGE_RUNTIME).toBe(path.join(directory, 'runtime'));
   expect(environment.PATH).toBe('untouched');
   expect(() => copyBridgePackage(plan, resources)).toThrow(/already exists/);
+});
+
+test('official package plan retains exact plugin pins and both owned patches as build notices', () => {
+  const officialInputs = require('../scripts/obs-official-inputs.json');
+  const officialSource = path.join(fixture, 'inputs', 'obs-source');
+  const officialRuntime = path.join(build, 'official-runtime', 'bin', '64bit');
+  put(path.join(officialRuntime, 'official-runtime-provenance.json'), '{}');
+  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'scripts', 'obs-official-inputs.json'))));
+  jest.doMock('./obs-bridge-official', () => ({
+    ...jest.requireActual('./obs-bridge-official'),
+    verifyOfficialRuntime: jest.fn(() => ({ pins: officialInputs, provenance: {}, files: [] })),
+  }));
+  try {
+    jest.isolateModules(() => {
+      const plan = require('./obs-bridge-package').prepareBridgePackage({ build, runtime: officialRuntime, source: officialSource });
+      for (const file of ['spout-inputs.json', 'plugins-inputs.json', 'motion-stock.patch.json', 'ndi-safety.patch.json']) {
+        const asset = plan.assets.find(asset => asset.path === path.join('licenses', 'build-inputs', file));
+        const original = path.join(root, 'native', 'obs-bridge', 'official', file);
+        expect(asset.from).toBe(original);
+        expect(asset.sha256).toBe(hash(fs.readFileSync(original)));
+        expect(plan.manifest.files).toContainEqual({ path: asset.path, sha256: asset.sha256 });
+      }
+    });
+  } finally { jest.dontMock('./obs-bridge-official'); }
 });
 
 test('omits Git metadata files and directories when collecting SDK assets', () => {
@@ -89,6 +133,23 @@ test('legacy packages do not inspect files or mutate environment', () => {
   const environment = { NAIR_OBS_BACKEND: 'osn' };
   expect(configurePackagedBridgeEnvironment('missing', {}, environment)).toBe(false);
   expect(environment).toEqual({ NAIR_OBS_BACKEND: 'osn' });
+});
+
+test.each([undefined, '', 'explicit-runtime'])('official startup preserves explicit NDI directory %s', explicit => {
+  const directory = path.join(resources, 'obs-bridge');
+  const files = ['obs_bridge.node', 'runtime/bin/64bit/obs_backend.exe', 'runtime/bin/64bit/obs.dll',
+    'runtime/bin/64bit/official-runtime-provenance.json'].map(file => path.normalize(file));
+  for (const file of files) put(path.join(directory, file), file);
+  const manifestBytes = Buffer.from(JSON.stringify({ version: 1, backend: 'bridge', supplier: 'official',
+    runtimeDirectory: 'runtime/bin/64bit', files: files.map(file => ({ path: file, sha256: hash(Buffer.from(file)) })) }));
+  put(path.join(directory, 'package-manifest.json'), manifestBytes);
+  const programFiles = path.join(fixture, 'external-program-files');
+  const ndi = path.join(programFiles, 'NDI', 'NDI 6 Runtime', 'v6');
+  put(path.join(ndi, 'Processing.NDI.Lib.x64.dll'), 'external proprietary runtime');
+  const environment = { ProgramFiles: programFiles, NDI_RUNTIME_DIR_V5: explicit };
+  configurePackagedBridgeEnvironment(resources, metadata({ manifestSha256: hash(manifestBytes) }), environment);
+  expect(environment.NDI_RUNTIME_DIR_V5).toBe(explicit === undefined ? ndi : explicit);
+  expect(fs.existsSync(path.join(directory, 'Processing.NDI.Lib.x64.dll'))).toBe(false);
 });
 
 test.each(['tag', 'commit', 'baselineObsSha256', 'builtObsSha256', 'muxHelperSha256', 'patchSha256', 'transitionPatchSha256', 'wrapperSha256'])(

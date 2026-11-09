@@ -20,7 +20,7 @@ if(NOT OBS_RUNTIME_DIR STREQUAL "${official_root}/bin/64bit")
   message(FATAL_ERROR "Official runtime must belong to this independent build directory")
 endif()
 execute_process(COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-official.js"
-  verify "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
+  verify-prepared "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
   RESULT_VARIABLE official_result OUTPUT_VARIABLE official_output ERROR_VARIABLE official_error)
 if(NOT official_result EQUAL 0)
   message(FATAL_ERROR "Official runtime origin verification failed: ${official_output}${official_error}")
@@ -31,4 +31,18 @@ set_target_properties(obs_official_libobs PROPERTIES
   IMPORTED_LOCATION "${OBS_RUNTIME_DIR}/obs.dll")
 set(OBS_BRIDGE_INCLUDES "${OBS_SDK_ROOT}/include")
 set(OBS_BRIDGE_LIBRARY obs_official_libobs)
+# No package search or SDK DLL replacement: use the verified official inputs.
+if(NOT OBS_OFFICIAL_QT_DIR STREQUAL "${OBS_OFFICIAL_INPUTS_DIR}/qt6")
+  message(FATAL_ERROR "Official Qt SDK must belong to the verified official inputs")
+endif()
+foreach(component Core Gui Widgets)
+  add_library(obs_official_qt_${component} SHARED IMPORTED GLOBAL)
+  set_target_properties(obs_official_qt_${component} PROPERTIES
+    IMPORTED_IMPLIB "${OBS_OFFICIAL_QT_DIR}/lib/Qt6${component}.lib"
+    IMPORTED_LOCATION "${OBS_RUNTIME_DIR}/Qt6${component}.dll"
+    INTERFACE_INCLUDE_DIRECTORIES "${OBS_OFFICIAL_QT_DIR}/include;${OBS_OFFICIAL_QT_DIR}/include/Qt${component}"
+    INTERFACE_COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus;/permissive->")
+endforeach()
 find_program(UPSTREAM_POWERSHELL powershell REQUIRED)
+include("${CMAKE_CURRENT_LIST_DIR}/spout-build.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/plugins-build.cmake")
