@@ -13,7 +13,9 @@ if (['development-stage', 'development-start', 'development-check'].includes(ope
     || new Set(flags).size !== flags.length) {
     throw new Error('Usage: development-stage|development-start|development-check <build-directory> [--windows-native] [--refresh-stage]');
   }
-  withDevelopmentStage({ build, requireSelection: true, reuseExisting: operation !== 'development-stage' && !flags.includes('--refresh-stage') }, result => {
+  withDevelopmentStage({ build, requireSelection: true,
+    reuseMatchingBuild: operation === 'development-stage' && !flags.includes('--refresh-stage'),
+    reuseExisting: operation !== 'development-stage' && !flags.includes('--refresh-stage') }, result => {
     const environment = { ...process.env, ...result.environment };
     console.log(JSON.stringify(result, null, 2));
     if (operation === 'development-start') {

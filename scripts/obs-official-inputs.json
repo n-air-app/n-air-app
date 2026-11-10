@@ -9,6 +9,7 @@
     "file": "OBS-Studio-30.2.3-Windows.zip",
     "url": "https://github.com/obsproject/obs-studio/releases/download/30.2.3/OBS-Studio-30.2.3-Windows.zip",
     "bytes": 158525553,
+    "inventorySha256": "8f6d8d9fee8d8fd4e836fd980535b96e0b76740f5a5de442383e4c65aa7527b9",
     "sha256": "c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b"
   },
   "dependencies": {
@@ -17,6 +18,7 @@
       "url": "https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-2024-05-08-x64.zip",
       "sha256": "773c87a0d173125ef2768aaca6f6de64a7d6053213cc9f7d3970a301152042d8",
       "bytes": 56639247,
+      "inventorySha256": "e39109f2afb3c34b67feff87d3d38851ee021f6bb354190eb56e9499d03cdc51",
       "version": "2024-05-08"
     },
     "qt6": {
@@ -24,6 +26,7 @@
       "url": "https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-qt6-2024-05-08-x64.zip",
       "sha256": "8f459af5115ce081ae24b108712327e113893f250e14a902b1bd188b43873ed1",
       "bytes": 226039144,
+      "inventorySha256": "ce576db34dcb4ea4a83e51f477402369538e612cd913a219cf7f469bb669a020",
       "version": "2024-05-08"
     }
   },

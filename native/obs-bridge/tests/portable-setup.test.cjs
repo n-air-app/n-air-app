@@ -40,23 +40,6 @@ function ps(directory, code) {
 function passed(result) { assert.equal(result.status, 0, result.stdout + result.stderr); }
 function failed(result, message) { assert.notEqual(result.status, 0); assert.match(result.stdout + result.stderr, message); }
 
-// The copied launcher resolves its own fixture root. Its selection module mocks
-// in the launcher's script scope, after loading the real validation helpers.
-// Never read or replace the working tree's .local selection in startup tests.
-function startupScript(directory, build) {
-  const scripts = path.join(directory, 'scripts');
-  fs.mkdirSync(scripts);
-  fs.copyFileSync(path.join(root, 'scripts', 'start-obs-bridge.ps1'), path.join(scripts, 'start-obs-bridge.ps1'));
-  fs.writeFileSync(path.join(scripts, 'obs-bridge-selection.ps1'), `
-    . ${quote(path.join(root, 'scripts', 'obs-bridge-selection.ps1'))}
-    function Get-ObsBridgeSelection([string]$Root) {
-      if ($Root -ne ${quote(directory)}) { throw 'Startup escaped fixture root' }
-      [pscustomobject]@{presetName='obs-bridge-official';binaryDirectory=${quote(build)};supplier='official';version='30.2.3'}
-    }
-  `);
-  return path.join(scripts, 'start-obs-bridge.ps1');
-}
-
 test('shared setup manifest pins only the consumed JSON and Node SDK contracts', () => {
   assert.equal(manifest.json.sha256, 'bac28658a4c9410faa55960a70c1ac541e8a51bbaae57dc395e23ca5abd3159a');
   assert.equal(manifest.json.bytes, 982475);
@@ -178,7 +161,7 @@ for (const mode of ['success', 'failure']) {
   }));
 }
 
-test('setup repairs inherited PowerShell module paths for subsequent native command children', windows, () => fixture(directory => {
+test('setup and standalone compile repair inherited PowerShell module paths for native command children', windows, () => fixture(directory => {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const modules = path.join(directory, 'Modules');
   const utility = path.join(modules, 'Microsoft.PowerShell.Utility');
@@ -188,7 +171,7 @@ test('setup repairs inherited PowerShell module paths for subsequent native comm
   for (const entry of ['setup', 'compile', 'test']) {
     const result = spawnSync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `
       $ErrorActionPreference='Stop';
-      . ${quote(script)};
+      ${entry === 'test' ? `. ${quote(script)};` : ''}
       . ${quote(path.join(root, 'scripts', `${entry}-obs-bridge.ps1`))};
       & (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command "Get-FileHash -LiteralPath ${quote(script)} -Algorithm SHA256 | ConvertTo-Json -Compress";
       exit $LASTEXITCODE`], {
@@ -199,109 +182,6 @@ test('setup repairs inherited PowerShell module paths for subsequent native comm
     assert.equal(JSON.parse(result.stdout.trim()).Hash.toLowerCase(),
       crypto.createHash('sha256').update(fs.readFileSync(script)).digest('hex'));
   }
-}));
-
-for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
-  test(`native start uses the requested saved data and restores environment (${mode})`, windows, () => fixture(directory => {
-    const build = path.join(directory, 'build');
-    const profile = path.join(directory, 'profile');
-    fs.mkdirSync(build);
-    for (const file of ['obs_bridge.node', 'obs_backend.exe']) fs.writeFileSync(path.join(build, file), 'fixture');
-    fs.writeFileSync(path.join(build, 'bridge-runtime-path.txt'), build);
-    const extra = mode === 'isolated' || mode === 'check-only' ? `-ProfilePath ${quote(profile)}` : '';
-    const launcher = startupScript(directory, build);
-    passed(ps(directory, `
-      $env:NAIR_CACHE_DIR='inherited-profile';
-      $env:NAIR_OBS_BACKEND='previous-backend';
-      $env:NAIR_WINDOWS_ADDON='previous-windows-addon';
-      $originalPath=$env:PATH;
-      $originalCwd=(Get-Location).Path;
-      function node {
-        if ($args[0] -eq '-p') { '26.12.1'; $global:LASTEXITCODE=0; return };
-        Write-Json (Join-Path $fixture 'call.json') @{arguments=@($args)};
-        if ($args[1] -eq 'development-start') {
-          Write-Json (Join-Path $fixture 'launch.json') @{cache=$env:NAIR_CACHE_DIR;arguments=@($args);cwd=(Get-Location).Path}
-        };
-        $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
-      };
-      try {
-        & ${quote(launcher)} -BuildDirectory ${quote(build)} ${extra} ${mode === 'check-only' ? '-CheckOnly' : ''};
-        ${mode === 'failure' ? "throw 'Expected failure missing'" : ''}
-      } catch {
-        ${mode === 'failure' ? "if ($_ -notmatch 'N Air exited with code 7') { throw }" : 'throw'}
-      };
-      if ($env:NAIR_CACHE_DIR -ne 'inherited-profile' -or $env:NAIR_OBS_BACKEND -ne 'previous-backend' -or $env:NAIR_WINDOWS_ADDON -ne 'previous-windows-addon' -or $env:PATH -ne $originalPath -or (Get-Location).Path -ne $originalCwd) { throw 'Environment was not restored' }`));
-    const launchFile = path.join(directory, 'launch.json');
-    if (mode === 'check-only') {
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'call.json'), 'utf8')).arguments,
-        [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build]);
-      assert.ok(!fs.existsSync(launchFile));
-      assert.ok(!fs.existsSync(profile));
-    } else {
-      const launch = JSON.parse(fs.readFileSync(launchFile, 'utf8'));
-      assert.equal(launch.cache, mode === 'isolated' ? profile : null);
-      assert.deepEqual(launch.arguments, [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-start', build]);
-      assert.equal(launch.cwd.toLowerCase(), directory.toLowerCase());
-      assert.equal(fs.existsSync(profile), mode === 'isolated');
-    }
-  }));
-}
-
-for (const mode of ['enabled', 'missing', 'failure', 'check-only']) {
-  test(`native start requires the Windows addon and treats WindowsNative as a compatibility no-op (${mode})`, windows, () => fixture(directory => {
-    const build = path.join(directory, 'build');
-    fs.mkdirSync(build);
-    for (const file of ['obs_bridge.node', 'obs_backend.exe']) fs.writeFileSync(path.join(build, file), 'fixture');
-    fs.writeFileSync(path.join(build, 'bridge-runtime-path.txt'), build);
-    const addon = path.join(build, 'nair_windows.node');
-    if (mode !== 'missing') fs.writeFileSync(addon, 'fixture');
-    const launcher = startupScript(directory, build);
-    passed(ps(directory, `
-      $env:NAIR_WINDOWS_ADDON='previous-windows-addon';
-      function node {
-        if ($args[0] -eq '-p') { '24.22.1'; $global:LASTEXITCODE=0; return };
-        ${mode === 'missing' ? "throw 'Windows addon is missing'" : ''};
-        Write-Json (Join-Path $fixture 'call.json') @{arguments=@($args)};
-        if ($args[1] -eq 'development-start') {
-          Write-Json (Join-Path $fixture 'launch.json') @{arguments=@($args)}
-        };
-        $global:LASTEXITCODE=${mode === 'failure' ? 7 : 0}
-      };
-      try {
-        & ${quote(launcher)} -BuildDirectory ${quote(build)} -WindowsNative ${mode === 'check-only' ? '-CheckOnly' : ''};
-        ${['missing', 'failure'].includes(mode) ? "throw 'Expected failure missing'" : ''}
-      } catch {
-        ${mode === 'missing' ? "if ($_ -notmatch 'Windows addon is missing') { throw }" : mode === 'failure' ? "if ($_ -notmatch 'N Air exited with code 7') { throw }" : 'throw'}
-      };
-      if ($env:NAIR_WINDOWS_ADDON -ne 'previous-windows-addon') { throw 'Addon environment was not restored' };
-      exit 0`));
-    const launchFile = path.join(directory, 'launch.json');
-    if (mode === 'check-only') {
-      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'call.json'), 'utf8')).arguments,
-        [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build]);
-    }
-    if (mode === 'missing' || mode === 'check-only') assert.ok(!fs.existsSync(launchFile));
-    else assert.deepEqual(JSON.parse(fs.readFileSync(launchFile, 'utf8')).arguments,
-      [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-start', build]);
-  }));
-}
-
-test('native start defaults to the selected build and rejects a different build before launch', windows, () => fixture(directory => {
-  const build = path.join(directory, 'build-official-30.2.3-ninja');
-  fs.mkdirSync(build);
-  const launcher = startupScript(directory, build);
-  passed(ps(directory, `
-    function node {
-      if ($args[0] -eq '-p') { '24.22.1'; $global:LASTEXITCODE=0; return };
-      Write-Json (Join-Path $fixture 'call.json') @{arguments=@($args)};
-      $global:LASTEXITCODE=0
-    };
-    & ${quote(launcher)} -CheckOnly`));
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'call.json'), 'utf8')).arguments,
-    [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build]);
-  failed(ps(directory, `
-    function node { throw 'NODE MUST NOT RUN' };
-    & ${quote(launcher)} -BuildDirectory (Join-Path $fixture 'other-build') -CheckOnly`), /BuildDirectory must match the official setup selection/);
 }));
 
 const compileScript = path.join(root, 'scripts', 'compile-obs-bridge.ps1');
@@ -442,39 +322,161 @@ for (const version of ['24.22.1', '26.12.1', '24.13.0', '25.0.0', '27.0.0']) {
   }));
 }
 
-test('compile builds the selected native preset before compiling application assets', windows, () => fixture(directory => {
-  passed(ps(directory, `
+{
+  test('native compile builds and stages without compiling application assets', windows, () => fixture(directory => {
+    passed(ps(directory, `
     . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
     $script:calls=@();
-    function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
+    function Get-BridgeConfigureState { @{reuse=$false} };
+    function Save-BridgeConfigureState {};
+    function Get-PresetDocument {
+      @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})}
+    };
     function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) { $script:calls+=@{exe=$exe;arguments=$arguments;cwd=$cwd;stage=$stage} };
     Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset';
     Write-Json (Join-Path $fixture 'calls.json') $script:calls`));
-  const calls = JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8'));
-  assert.deepEqual(calls.map(call => call.arguments), [
-    ['--preset', 'fixture-preset'], ['--build', '--preset', 'fixture-preset'],
-    [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-stage', path.join(directory, 'build')],
-    ['run', 'compile'],
-  ]);
-  assert.deepEqual(calls.map(call => call.cwd), [path.join(directory, 'native', 'obs-bridge'), path.join(directory, 'native', 'obs-bridge'), directory, directory]);
-  assert.equal(calls[2].exe, 'node.exe');
-  assert.equal(calls[3].exe, 'pnpm.cmd');
-}));
+    const calls = JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8'));
+    assert.deepEqual(calls.map(call => call.arguments), [
+      ['--preset', 'fixture-preset'], ['--build', '--preset', 'fixture-preset'],
+      [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-stage', path.join(directory, 'build')],
+    ]);
+    assert.deepEqual(calls.map(call => call.cwd), [path.join(directory, 'native', 'obs-bridge'), path.join(directory, 'native', 'obs-bridge'), directory]);
+    assert.deepEqual(calls.map(call => call.exe), ['fixture-cmake.exe', 'fixture-cmake.exe', 'node.exe']);
+  }));
 
-for (const failedStage of ['Native configure', 'Native build', 'Native stage', 'Application compile']) {
-  test(`compile stops on ${failedStage} failure`, windows, () => fixture(directory => {
+  test('native compile entry point validates before building without requiring pnpm', windows, () => fixture(directory => {
     const result = ps(directory, `
+    . ${quote(compileScript)};
+    $script:calls=@();
+    function Get-ObsBridgeSelection { $script:calls+='selection'; @{presetName='obs-bridge-official'} };
+    function Assert-BridgeCompileNode { $script:calls+='node' };
+    function Get-BridgeCompileToolchain($root,$preset) {
+      if ($preset -ne 'obs-bridge-official') { throw 'Selected preset ignored' };
+      $script:calls+='toolchain'; @{cmake='fixture-cmake.exe'}
+    };
+    function Get-Command($name) {
+      throw 'PNPM MUST NOT BE REQUIRED'
+    };
+    function Build-ObsBridge($root,$cmake,$preset) {
+      if ($cmake -ne 'fixture-cmake.exe' -or $preset -ne 'obs-bridge-official') { throw 'Build arguments mismatch' };
+      $script:calls+='build'
+    };
+    Invoke-ObsBridgeCompile;
+    Write-Json (Join-Path $fixture 'calls.json') $script:calls`);
+    passed(result);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8')),
+      ['selection', 'node', 'toolchain', 'build']);
+    assert.match(result.stdout, /development stage refreshed/);
+    assert.match(result.stdout, /Build N Air assets separately/);
+  }));
+
+  for (const validation of ['Get-ObsBridgeSelection', 'Assert-BridgeCompileNode', 'Get-BridgeCompileToolchain']) {
+    test(`native compile rejects failed ${validation} before building`, windows, () => fixture(directory => {
+      failed(ps(directory, `
+      . ${quote(compileScript)};
+      function Get-ObsBridgeSelection { @{presetName='obs-bridge-official'} };
+      function Assert-BridgeCompileNode {};
+      function Get-BridgeCompileToolchain { @{cmake='fixture-cmake.exe'} };
+      function ${validation} { throw 'validation fixture failure' };
+      function Build-ObsBridge { throw 'BUILD MUST NOT RUN' };
+      Invoke-ObsBridgeCompile`), /validation fixture failure/);
+    }));
+  }
+
+  for (const failedStage of ['Native configure', 'Native build', 'Native stage']) {
+    test(`native compile stops on ${failedStage} failure without running later stages`, windows, () => fixture(directory => {
+      const result = ps(directory, `
       . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
+      function Get-BridgeConfigureState { @{reuse=$false} };
+      function Save-BridgeConfigureState {};
       function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
       function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) {
         Add-Content -LiteralPath (Join-Path $fixture 'stages.txt') $stage;
         if ($stage -eq '${failedStage}') { throw 'fixture failure' }
       };
       Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset'`);
-    failed(result, /fixture failure/);
-    const stages = fs.readFileSync(path.join(directory, 'stages.txt'), 'utf8').trim().split(/\r?\n/);
-    const expected = ['Native configure', 'Native build', 'Native stage', 'Application compile'];
-    assert.deepEqual(stages, expected.slice(0, expected.indexOf(failedStage) + 1));
+      failed(result, /fixture failure/);
+      const stages = fs.readFileSync(path.join(directory, 'stages.txt'), 'utf8').trim().split(/\r?\n/);
+      const expected = ['Native configure', 'Native build', 'Native stage'];
+      assert.deepEqual(stages, expected.slice(0, expected.indexOf(failedStage) + 1));
+    }));
+  }
+}
+
+for (const linkedNode of [false, true]) {
+  test(`configure memo detects changed presets, inputs, recipes, tools and cache (${linkedNode ? 'nvm junction' : 'regular tools'})`, windows, () => fixture(directory => {
+    const native = path.join(directory, 'native', 'obs-bridge');
+    const inputs = path.join(directory, 'inputs');
+    const binary = path.join(directory, 'build');
+    for (const folder of [path.join(native, 'official'), path.join(directory, 'native', 'windows-addon'), inputs, binary,
+      path.join(directory, 'bin'), path.join(directory, 'scripts')]) fs.mkdirSync(folder, { recursive: true });
+    const cmake = path.join(inputs, 'cmake.exe');
+    const files = ['cmake.exe', 'ninja.exe', 'cl.exe', 'node.exe', 'inputs.cmake'];
+    for (const file of files) fs.writeFileSync(path.join(inputs, file), file);
+    const nodeDirectory = path.join(directory, 'nodejs');
+    if (linkedNode) fs.symlinkSync(inputs, nodeDirectory, 'junction');
+    const nodeExecutable = path.join(linkedNode ? nodeDirectory : inputs, 'node.exe');
+    const userPresets = path.join(native, 'CMakeUserPresets.json');
+    fs.writeFileSync(userPresets, JSON.stringify({ version: 3, configurePresets: [{ name: 'fixture-preset', binaryDir: binary,
+      vendor: { 'n-air-app/obs-bridge-setup/1': { owner: 'setup-obs-bridge.ps1', inputsDirectory: inputs } } }] }));
+    fs.writeFileSync(path.join(inputs, 'toolchain.json'), JSON.stringify({ inputsFile: path.join(inputs, 'inputs.cmake'),
+      ninja: path.join(inputs, 'ninja.exe'), compiler: path.join(inputs, 'cl.exe'), nodeExecutable }));
+    const recipe = path.join(native, 'official', 'fixture.cmake');
+    const verifier = path.join(directory, 'bin', 'obs-bridge-fixture.js');
+    const cache = path.join(binary, 'CMakeCache.txt');
+    const base = path.join(native, 'CMakePresets.json');
+    const manifest = path.join(directory, 'scripts', 'obs-fixture-inputs.json');
+    for (const file of [base, path.join(native, 'CMakeLists.txt'), path.join(directory, 'native', 'windows-addon', 'CMakeLists.txt'),
+      recipe, verifier, cache, manifest, path.join(binary, 'build.ninja')]) fs.writeFileSync(file, 'fixture');
+    passed(ps(directory, `
+    . ${quote(compileScript)};
+    $cmake=${quote(cmake)};
+    $initial=Get-BridgeConfigureState $fixture $cmake 'fixture-preset';
+    if ($initial.reuse) { throw 'Unrecorded configure reused' };
+    Save-BridgeConfigureState $initial;
+    if (-not (Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw 'Matching configure not reused' };
+    foreach ($file in @(${[userPresets, base, path.join(inputs, 'inputs.cmake'), recipe, verifier, cmake, nodeExecutable, cache, manifest].map(quote).join(',')})) {
+      $bytes=[IO.File]::ReadAllBytes($file);
+      try {
+        [IO.File]::AppendAllText($file, ' ');
+        if ((Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw "Changed configure reused: $file" }
+      } finally { [IO.File]::WriteAllBytes($file, $bytes) }
+    };
+    ${linkedNode ? `
+    $toolchainPath=${quote(path.join(inputs, 'toolchain.json'))};
+    $bytes=[IO.File]::ReadAllBytes($toolchainPath);
+    try {
+      $toolchain=Get-Content -LiteralPath $toolchainPath -Raw | ConvertFrom-Json;
+      $toolchain.inputsFile=${quote(path.join(nodeDirectory, 'inputs.cmake'))};
+      Write-Json $toolchainPath $toolchain;
+      $rejected=$false;
+      try { Get-BridgeConfigureState $fixture $cmake 'fixture-preset' | Out-Null }
+      catch { if ($_.Exception.Message -notlike 'Refusing reparse point:*') { throw }; $rejected=$true };
+      if (-not $rejected) { throw 'Linked owned input accepted' }
+    } finally { [IO.File]::WriteAllBytes($toolchainPath, $bytes) };` : ''}
+    Remove-Item -LiteralPath ${quote(path.join(binary, 'build.ninja'))};
+    if ((Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw 'Missing Ninja reused' };
+    Write-Utf8 ${quote(path.join(binary, '.nair-configure-state.json'))} '{}';
+    if ((Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw 'Invalid memo reused' }`));
+  }));
+}
+
+for (const failBuild of [false, true]) {
+  test(`compatible configure reuse always builds and ${failBuild ? 'does not save on failure' : 'saves on success'}`, windows, () => fixture(directory => {
+    const result = ps(directory, `
+      . ${quote(compileScript)};
+      function Get-BridgeConfigureState { @{reuse=$true} };
+      function Save-BridgeConfigureState { Add-Content -LiteralPath (Join-Path $fixture 'calls.txt') 'save' };
+      function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
+      function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) {
+        if ($stage -notin @('Native build', 'Native stage')) { throw 'Unexpected configure' };
+        Add-Content -LiteralPath (Join-Path $fixture 'calls.txt') $stage;
+        if ($stage -eq 'Native build') { ${failBuild ? "throw 'build failure'" : ''} }
+      };
+      Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset'`);
+    if (failBuild) failed(result, /build failure/);
+    else passed(result);
+    assert.deepEqual(fs.readFileSync(path.join(directory, 'calls.txt'), 'utf8').trim().split(/\r?\n/), failBuild ? ['Native build'] : ['Native build', 'save', 'Native stage']);
   }));
 }
 

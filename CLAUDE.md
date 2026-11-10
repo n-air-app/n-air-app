@@ -47,12 +47,11 @@ pnpm start          # Auto-select stable/unstable through the verified bridge la
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
 pnpm run native:setup # Prepare/select official prebuilt OBS 30.2.3 (experimental; Windows x64; no OBS build)
-pnpm run native:compile # Build native bridge, then compile app assets
-pnpm run native:start # Official bridge using the CMake-selected runtime
+pnpm run native:compile # Build native bridge/Windows addon and refresh development stage (no app build)
 pnpm run native:test # Run CTest against the built native bridge (no build/download)
 ```
 
-**OBS bridge:** Run `native:setup` → `native:compile` → `native:start`.
+**OBS bridge:** Run `pnpm run native:setup` → `pnpm run native:compile` → `pnpm run compile` → `pnpm start`.
 Setup acquires/reuses verified inputs and generates local presets, without building.
 Setup selects a preset and binary directory in `.local/obs-bridge-selection.json` only after succeeding.
 The only bridge supplier is official prebuilt OBS 30.2.3, using `obs-bridge-official`,
@@ -63,12 +62,17 @@ support only the official bridge; explicit `osn` and unknown backend values are 
 Normal start/channel/dev commands use the verified bridge launcher; test commands
 use official E2E staging, not direct Electron or an unstaged test runner.
 Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
-using the same verified deployment as electron-builder, and runs `pnpm run compile`.
+using the same verified deployment as electron-builder, and does not build app assets.
+`pnpm run compile` separately builds N Air Webpack assets. There is no `-NativeOnly` mode:
+native compile always builds/stages native products; acquisition belongs to setup.
 Start verifies and reuses the existing stage, never loading from the build directory.
 Initial startup, a stage without a receipt, or a different selected build directory creates a fresh stage.
-Native build changes in the same directory are applied by `native:compile` or `native:start -RefreshStage`.
-`-BuildDirectory` must match the official setup selection; `-CheckOnly` verifies without launching or creating a profile.
-A lease prevents stage replacement during `native:start`; failed staging/verification never falls back.
+Native build changes in the same directory are applied by `native:compile` or `pnpm start --refresh-stage`.
+`pnpm start --build-directory path` must match the official setup selection;
+`pnpm start --check-only` verifies without launching or creating a profile.
+`pnpm start --node-directory path` selects the directory containing the supported Windows x64 Node executable.
+Startup options use kebab-case flags in `bin/start-bridge.js`; the old PowerShell startup scripts and `native:start` entry are removed.
+A lease prevents stage replacement during `pnpm start`; failed staging/verification never falls back.
 After an abnormal launcher exit, inspect the lease PID before manually removing a stale lease/pending directory.
 Compile/start/test require a valid official selection; there is no missing-selection or old-supplier fallback.
 Missing selections and obsolete `current`/`streamlabs`/`upstream` selections require successful `native:setup` first.
@@ -82,14 +86,14 @@ After the 2026-11-09 VST editor restriction removal, backend build and 158 unit 
 but CTest rerun stopped before execution at configure with `derived source owner mismatch`.
 Real editor behavior/new packaging remain unverified; `dist` still contains the pre-removal package.
 Start uses verified staged build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
-To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
-An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
+To isolate data, use `pnpm start --profile-path path`; the actual userData directory is `path/nair-client`.
+An inherited `NAIR_CACHE_DIR` is ignored unless `--profile-path` is specified.
 The separate, app-owned `nair_windows.node` is mandatory for hotkeys and the
 desktop-wide screen color picker in every startup mode. Main and renderer use only
 this addon; missing paths or load failures are errors, with no legacy key/color fallback.
 Development stage, packaging and E2E require the addon in the hashed manifest and
 set `NAIR_WINDOWS_ADDON` to its verified staged/package absolute path, overriding
-inherited values. `-WindowsNative` (CLI `--windows-native`) remains a compatibility no-op.
+inherited values. `--windows-native` remains a compatibility no-op.
 `color-picker` / `node-libuiohook` dependencies are removed from `package.json`
 and `pnpm-lock.yaml`; the manifest/lockfile removal is implemented.
 `pnpm install` updated the lockfile but stopped with `EBUSY` on Electron's

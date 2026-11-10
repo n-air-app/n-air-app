@@ -9,7 +9,8 @@
 現行の対応構成と受入状態は次のとおりです。
 
 - 起動・テスト・配布は公式 prebuilt OBS 30.2.3 の bridge 専用。OSN／crash-handler 依存は manifest／lockfile から撤去し、旧 `postinstall` と additional の2ファイルは削除済み。型・enum はアプリ側で所有する。
-- start／channel／dev は検証済み bridge launcher、test は公式 E2E stage に接続済み。前提資産は `native:setup` → `native:compile` で準備し、`native:start` も公式 stage を使用する。
+- start／channel／dev は検証済み bridge launcher、test は公式 E2E stage に接続済み。前提資産は `native:setup` → `native:compile` → `compile` で準備し、`pnpm start` で公式 stage を起動する。
+- 起動の検証のみは `pnpm start --check-only`、stage 更新は `pnpm start --refresh-stage`、隔離は `pnpm start --profile-path path`。`--build-directory path` は公式選択と一致させ、`--node-directory path` は対応する Windows x64 Node のディレクトリを指定する。`--windows-native` は互換用 no-op。旧 PowerShell 起動スクリプトと `native:start` は廃止済み。
 - `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止。ローカルの OSN／crash-handler ディレクトリはないが、クリーンインストール成功と撤去後の native 再ビルド／CTest／E2E／新配布物の受入は未確認。
 - 既存 provenance 不整合と入力・build は保全し、receipt 書換えで回避しない。`licenseReview.releaseReady: false` を維持する。
 - 現行の手順：[OBS bridge の公式 prebuilt 構成と配布資産](obs-bridge-packaging.md)。
@@ -113,7 +114,7 @@ worktree を使う場合は `CLAUDE.md` に従って、その worktree の依存
 | `scripts/obs-bridge-setup-common.ps1` と setup entry | 共通取得処理を利用する独立した source supplier。取得/検証だけの setup と、成功時のみの selection 更新         |
 | `scripts/obs-bridge-selection.ps1`                   | supplier/version/preset/build path の明示的検証。古い selection をそのまま信頼しない                          |
 | `native/obs-bridge/CMakeLists.txt` と presets        | official-only/旧 flag 拒否を見直した独立分岐、source ExternalProject、libobs/Qt/plugin 接続                   |
-| compile/start/test scripts                           | supplier 別 ownership/toolchain 検証。selected build と一致する操作、verify-only 起動、失敗時の fallback 禁止 |
+| compile/test scripts と `bin/start-bridge.js`         | supplier 別 ownership/toolchain 検証。selected build と一致する操作、verify-only 起動、失敗時の fallback 禁止 |
 | `bin/obs-bridge-package.js` と E2E environment       | source 専用 provenance/layout/notices と同一検証に基づく staging・配布・E2E                                   |
 | `app/obs/runtime-owner.ts`                           | 現在拒否する upstream runtime に対する独立した検証。official marker に偽装しない                              |
 | unit/CTest/E2E fixtures                              | 取得・selection・stage・起動・配布・tamper 拒否の source supplier 用回帰テスト                                |

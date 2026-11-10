@@ -94,7 +94,11 @@ describe('Scene: nullable OBS additions', () => {
 function makeObsScene(items: { id: number }[]) {
   return {
     getItems: jest.fn(() => [...items]),
-    moveItem: jest.fn(),
+    moveItem: jest.fn((from: number, to: number) => {
+      const topFirst = items.reverse();
+      topFirst.splice(to, 0, topFirst.splice(from, 1)[0]);
+      topFirst.reverse();
+    }),
   };
 }
 
@@ -149,7 +153,7 @@ function prepare({
 }
 
 describe('Scene.reconcileNodeOrderWithObs (via moveNodes)', () => {
-  test('全アイテムに対応するOBS側アイテムがある場合、すべてmoveItemされる', () => {
+  test('整列済みの場合はmoveItemしない', () => {
     const { scene, obsScene } = prepare({
       itemIds: [
         { sceneItemId: 'item1', sourceId: 'source1', obsSceneItemId: 1 },
@@ -159,7 +163,21 @@ describe('Scene.reconcileNodeOrderWithObs (via moveNodes)', () => {
     });
 
     expect(() => scene.moveNodes(['item1'], '', 'item2')).not.toThrow();
-    expect(obsScene.moveItem).toHaveBeenCalledTimes(2);
+    expect(obsScene.moveItem).not.toHaveBeenCalled();
+  });
+
+  test('必要な移動だけ行い、後続のindexは移動後の順序で判断する', () => {
+    const { scene, obsScene } = prepare({
+      itemIds: [
+        { sceneItemId: 'item1', sourceId: 'source1', obsSceneItemId: 1 },
+        { sceneItemId: 'item2', sourceId: 'source2', obsSceneItemId: 2 },
+        { sceneItemId: 'item3', sourceId: 'source3', obsSceneItemId: 3 },
+      ],
+      obsItemIds: [1, 2, 3],
+    });
+    scene.moveNodes(['item1'], '', 'item2');
+    expect(obsScene.moveItem.mock.calls).toEqual([[2, 0], [2, 1]]);
+    expect(obsScene.getItems().map((item: { id: number }) => item.id)).toEqual([3, 2, 1]);
   });
 
   test('対応するOBS側アイテムが見つからないアイテムはスキップし、他のアイテムは処理を継続する', () => {
@@ -172,9 +190,8 @@ describe('Scene.reconcileNodeOrderWithObs (via moveNodes)', () => {
     });
 
     expect(() => scene.moveNodes(['item1'], '', 'item2')).not.toThrow();
-    // item1のみmoveItemが呼ばれる (item2はスキップ)
-    expect(obsScene.moveItem).toHaveBeenCalledTimes(1);
-    expect(obsScene.moveItem).toHaveBeenCalledWith(0, 0);
+    // item1は整列済み、item2は存在しないため移動しない
+    expect(obsScene.moveItem).not.toHaveBeenCalled();
     // スキップしたことがSentryに報告される
     expect(Sentry.captureMessage).toHaveBeenCalledWith(
       'OBS scene item not found for obsSceneItemId, skipping moveItem',

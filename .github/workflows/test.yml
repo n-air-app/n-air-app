@@ -369,9 +369,6 @@ jobs:
       - name: Build selected official OBS bridge
         run: pnpm run native:compile
 
-      - name: Recompile production after native compile
-        run: pnpm run compile:production
-
       - name: Package local
         run: pnpm run package:local -- --publish never
 

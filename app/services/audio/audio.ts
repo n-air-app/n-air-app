@@ -5,7 +5,7 @@ import {
   IObsNumberInputValue,
   TObsFormData,
 } from 'components/obs/inputs/ObsInput';
-import { debounceTime, EMPTY, filter, merge, Observable, Subject } from 'rxjs';
+import { EMPTY, Observable, Subject } from 'rxjs';
 import { InitAfter, Inject, mutation, ServiceHelper, StatefulService } from 'services/core';
 import { $t } from 'services/i18n';
 import { ScenesService } from 'services/scenes';
@@ -61,26 +61,6 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     obs.NodeObs.RegisterVolmeterCallback((objs: obs.IObsVolmeterCallbackInfo[]) =>
       this.handleVolmeterCallback(objs),
     );
-
-    (() => {
-      // Debug logging: log audio devices 1 second after audio source changes
-      const audioSourceAdded = this.sourcesService.sourceAdded.pipe(
-        filter((sourceModel) => {
-          const source = this.sourcesService.getSource(sourceModel.sourceId);
-          if (!source) return false;
-          return source.audio && !isNoAudioPropertiesManagerType(source.propertiesManagerType);
-        }),
-      );
-      const audioSourceRemoved = this.sourcesService.sourceRemoved.pipe(
-        filter((source) => !!source && source.audio),
-      );
-
-      merge(audioSourceAdded, this.audioSourceUpdated, audioSourceRemoved)
-        .pipe(debounceTime(1000))
-        .subscribe(() => {
-          console.log('[AudioService] Audio devices:', this.getDevices());
-        });
-    })(); // DEBUG
 
     this.sourcesService.sourceAdded.subscribe((sourceModel) => {
       const source = this.sourcesService.getSource(sourceModel.sourceId);

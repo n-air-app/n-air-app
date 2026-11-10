@@ -77,6 +77,7 @@ pnpm install --dir bin # binディレクトリのpnpm installも実行する(pnp
 ```powershell
 pnpm run native:setup
 pnpm run native:compile
+pnpm run compile
 ```
 
 ### 実行
@@ -85,7 +86,7 @@ OBS の実行経路は公式 prebuilt OBS 30.2.3 の bridge のみです。検�
 デバッガから起動する場合も、同じ検証済み資産と環境設定が必要です。Electron の直接起動は代用になりません。
 
 ```powershell
-pnpm run native:start
+pnpm start
 ```
 
 ### 公式 OBS bridge の準備と起動
@@ -94,20 +95,26 @@ pnpm run native:start
 OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除され、型・enum は
 アプリ側で所有します。`pnpm start`／stable／unstable／dev は検証済み bridge launcher、
 `pnpm test`／`native:test:e2e` は公式 bridge の E2E stage を使用し、OSN へ戻りません。
-通常起動・テストの前提となる入力・native・画面側資産は、上記 `native:*` で準備します。
+通常起動・テストの前提となる入力・native は `native:*`、画面側資産は `compile` で準備します。
 
 依存パッケージのインストール後、次のコマンドで取得・ビルド・起動できます。
 Windows x64 と MSVC v143 14.44 などの必要環境は [詳細手順](docs/obs-bridge-packaging.md#別pcでの開発ビルド) を参照してください。
 
 ```powershell
 pnpm run native:setup   # 初回の材料取得・設定（取得済みなら再利用）
-pnpm run native:compile # native bridge と画面側をビルド
-pnpm run native:start   # 起動
+pnpm run native:compile # native bridge・Windows addonをビルドし開発用stageを更新
+pnpm run compile        # N Airの画面側資産をビルド
+pnpm start              # 起動（stable / unstable を自動選択）
 pnpm run native:test    # ビルド済み native のテスト（任意）
 ```
 
 起動は普段の保存データを使用し、設定変更も同じ保存先に書き込みます。
-隔離して試す場合は `pnpm run native:start -ProfilePath .local\nair-obs\manual-profile` を使ってください。
+隔離して試す場合は `pnpm start --profile-path .local\nair-obs\manual-profile` を使ってください。
+`pnpm start --check-only` は起動・プロファイル作成なしで stage を検証します。
+同じ build の更新を stage に反映するには `pnpm start --refresh-stage` を使います。
+`--build-directory path` は公式 setup の選択と一致する build、`--node-directory path` は
+対応する Windows x64 Node のディレクトリを指定します。起動オプションは kebab-case に統一し、
+旧 PowerShell 起動スクリプトと `native:start` は廃止しました。
 setup は入力の取得・検証・選択のみで、OBS 自体をビルドしません。compile は native のビルドと
 stage 更新、start は stage の検証・再利用を行います。未選択・不整合・旧供給元はエラーとなり、
 OSN／旧 stage／ビルド直下へフォールバックしません。画面側だけの `pnpm run compile` では native は更新されません。
@@ -115,7 +122,7 @@ OSN／旧 stage／ビルド直下へフォールバックしません。画面�
 ホットキーと画面全体のスポイトは、自前の `nair_windows.node` を全起動モードで必須とします。
 main／renderer はこの addon 専用で、旧キー・色取得実装へ戻りません。通常 stage・配布・E2E では
 manifest の hash 検証済み addon パスを設定し、不在・改変・ロード失敗はエラーにします。
-`-WindowsNative`（CLI の `--windows-native`）は互換用 no-op で、指定は不要です。
+`--windows-native` は互換用 no-op で、指定は不要です。
 `color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
 `pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
 停止しており、実際の依存インストール完了は未確認です。これは撤去の実装済み状態であり、

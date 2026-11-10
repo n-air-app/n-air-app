@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { verifyArchiveOrigin } = require('./obs-bridge-official');
+const { verifyArchiveOrigin, verifyPinnedArchiveInventory } = require('./obs-bridge-official');
 const { verifyQtRuntime, vstRuntimeAssets } = require('./obs-bridge-official');
 
 test('official Qt SDK pin is exact and stock VST is not excluded', () => {
@@ -237,4 +237,48 @@ test('fresh pinned archive extraction rejects forged receipts, additions, deleti
     fs.writeFileSync(archive, 'changed archive');
     expect(verify).toThrow(/archive pin/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('fixed inventory rejects forged receipts and drift without archive extraction', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-inventory-test-'));
+  const prepared = path.join(directory, 'prepared');
+  const cache = path.join(directory, 'cache');
+  const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  fs.mkdirSync(prepared);
+  fs.mkdirSync(cache);
+  const file = path.join(prepared, 'obs.dll');
+  fs.writeFileSync(file, 'fixed');
+  const entries = [{ path: 'obs.dll', bytes: 5, sha256: hash('fixed') }];
+  const archive = path.join(cache, 'fixed.archive');
+  fs.writeFileSync(archive, 'pinned archive');
+  const spec = { file: 'fixed.archive', bytes: 14, sha256: hash('pinned archive'),
+    inventorySha256: hash(JSON.stringify(entries)) };
+  const verify = () => verifyPinnedArchiveInventory(spec, directory, prepared);
+  const extract = jest.spyOn(require('node:child_process'), 'execFileSync');
+  try {
+    expect(verify).not.toThrow();
+    expect(extract).not.toHaveBeenCalled();
+    fs.writeFileSync(file, 'other'); // same size, no timestamp-based trust
+    fs.writeFileSync(path.join(directory, 'prepared.receipt.json'), JSON.stringify([
+      { path: 'obs.dll', bytes: 5, sha256: hash('other') },
+    ]));
+    expect(verify).toThrow(/inventory pin mismatch/);
+    fs.writeFileSync(file, 'fixed');
+    fs.writeFileSync(path.join(prepared, 'extra'), 'extra');
+    expect(verify).toThrow(/inventory pin mismatch/);
+    fs.unlinkSync(path.join(prepared, 'extra'));
+    fs.unlinkSync(file);
+    expect(verify).toThrow(/inventory pin mismatch/);
+    fs.writeFileSync(file, 'fixed');
+    const linked = path.join(directory, 'linked');
+    fs.symlinkSync(prepared, linked, 'junction');
+    expect(() => verifyPinnedArchiveInventory(spec, directory, linked)).toThrow(/linked/);
+    expect(() => verifyPinnedArchiveInventory({ ...spec, inventorySha256: undefined }, directory, prepared))
+      .toThrow(/missing archive inventory pin/);
+    fs.writeFileSync(archive, 'forged archive');
+    expect(verify).toThrow(/archive pin mismatch/);
+  } finally {
+    extract.mockRestore();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

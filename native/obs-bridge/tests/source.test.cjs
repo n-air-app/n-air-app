@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, writeFileSync } = require('node:fs');
 const { rm } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -10,6 +10,60 @@ const { test } = require('node:test');
 const runtime = process.env.OBS_BRIDGE_RUNTIME;
 process.env.PATH = `${runtime};${process.env.PATH}`;
 const addon = require(process.env.OBS_BRIDGE_ADDON);
+
+test('protocol input arrival has no fixed polling latency before OBS initialization', () => {
+  const connection = addon.create(process.env.OBS_BRIDGE_BACKEND, [], () => {});
+  let sequence = 0;
+  const request = (args = []) => {
+    const current = ++sequence;
+    const reply = JSON.parse(connection.request(JSON.stringify({
+      version: 1, session: 'protocol-latency', sequence: current,
+      operation: 'test.unknown', args,
+    }), 10000));
+    assert.equal(reply.sequence, current);
+    assert.equal(reply.ok, false);
+  };
+  try {
+    // Exclude process/DLL startup, exercise multiple bounded reader slots.
+    request(['x'.repeat(256 * 1024)]);
+    const samples = [];
+    for (let i = 0; i < 100; i++) {
+      const start = performance.now();
+      request();
+      samples.push(performance.now() - start);
+    }
+    samples.sort((a, b) => a - b);
+    console.log(`protocol RTT: median=${samples[50].toFixed(2)}ms p95=${samples[95].toFixed(2)}ms`);
+    // A regression gate for the old 10ms polling, not an OSN parity budget.
+    assert.ok(samples[50] < 5, `Unexpected fixed receive latency: ${samples[50]}ms`);
+  } finally { connection.close(); }
+});
+
+test('invalid JSON exits naturally with the pipe writer still open', { timeout: 10000 }, async () => {
+  const child = spawn(process.env.OBS_BRIDGE_BACKEND, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdout.resume();
+  let timer;
+  try {
+    const exited = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, signal) => resolve({ code, signal }));
+      timer = setTimeout(() => reject(new Error('Input reader failed to terminate naturally')), 5000);
+    });
+    child.stdin.on('error', () => {}); // backend deliberately closes its input
+    const frame = Buffer.alloc(9);
+    frame.writeUInt32LE(1, 0);
+    frame.writeUInt32LE(1, 4);
+    frame[8] = 123; // '{', keep stdin open to exercise cancellation of ReadFile
+    child.stdin.write(frame);
+    const result = await exited;
+    assert.equal(result.signal, null);
+    assert.notEqual(result.code, 0);
+  } finally {
+    clearTimeout(timer);
+    child.stdin.destroy();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
+});
 
 test('real libobs input lifecycle uses framed synchronous transport', async () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'nair-libobs-'));

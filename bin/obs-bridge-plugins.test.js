@@ -17,6 +17,32 @@ function put(file, bytes) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, bytes);
 }
+function pluginPe() {
+  const bytes = Buffer.alloc(512);
+  bytes.write('MZ');
+  bytes.writeUInt32LE(64, 60);
+  bytes.write('PE\0\0', 64);
+  bytes.writeUInt16LE(0x8664, 68);
+  bytes.writeUInt16LE(1, 70);
+  bytes.writeUInt16LE(240, 84);
+  bytes.writeUInt16LE(0x20b, 88);
+  bytes.writeUInt32LE(384, 88 + 60);
+  bytes.writeUInt32LE(16, 88 + 108);
+  bytes.writeUInt32LE(128, 88 + 240 + 16);
+  bytes.writeUInt32LE(384, 88 + 240 + 20);
+  bytes.fill(0x42, 384);
+  return bytes;
+}
+function recordedPlugins() {
+  plugins.prepare(inputs, runtime);
+  const bytes = pluginPe();
+  for (const plugin of pins.plugins) put(path.join(binary, `official-plugins/${plugin.module}.dll`), bytes);
+  // Stub only the unrelated base runtime; plugin provenance/assets and PE
+  // validation remain real, including verification of the staged transaction.
+  jest.spyOn(official, 'verifyOfficialRuntime').mockImplementation((source, tree, options) => plugins.verify(source, tree, options));
+  plugins.record(inputs, runtime);
+  return bytes;
+}
 beforeEach(() => {
   base = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-plugin-unit-'));
   inputs = path.join(base, 'inputs');
@@ -64,7 +90,10 @@ beforeEach(() => {
   put(path.join(binary, 'obs-official-build-owner.txt'), digest(fs.readFileSync(path.join(__dirname, '../scripts/obs-official-inputs.json'))));
   plugins.derive(inputs, binary);
 });
-afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+afterEach(() => {
+  jest.restoreAllMocks();
+  fs.rmSync(base, { recursive: true, force: true });
+});
 
 test('patches only owned derived motion sources and keeps acquisition unchanged', () => {
   const patch = plugins.patchedMotion(inputs);
@@ -214,19 +243,7 @@ test.each([false, true])('actual record CLI publishes verify before re-entry (st
   }
   const before = official.spoutSourceInventory(runtime);
   const sourcesBefore = official.spoutSourceInventory(inputs);
-  const bytes = Buffer.alloc(512);
-  bytes.write('MZ');
-  bytes.writeUInt32LE(64, 60);
-  bytes.write('PE\0\0', 64);
-  bytes.writeUInt16LE(0x8664, 68);
-  bytes.writeUInt16LE(1, 70);
-  bytes.writeUInt16LE(240, 84);
-  bytes.writeUInt16LE(0x20b, 88);
-  bytes.writeUInt32LE(384, 88 + 60);
-  bytes.writeUInt32LE(16, 88 + 108);
-  bytes.writeUInt32LE(128, 88 + 240 + 16);
-  bytes.writeUInt32LE(384, 88 + 240 + 20);
-  bytes.fill(0x42, 384);
+  const bytes = pluginPe();
   for (const plugin of pins.plugins) put(path.join(binary, `official-plugins/${plugin.module}.dll`), bytes);
 
   // Jest mocks do not cross process boundaries. Reuse the lightweight checkout
@@ -267,6 +284,92 @@ process.on('exit', () => console.log(JSON.stringify({ calls })));
   expect(fs.existsSync(`${runtime}.plugins-deploy.stage`)).toBe(false);
   expect(fs.existsSync(`${runtime}.plugins-deploy.previous`)).toBe(false);
   expect(official.spoutSourceInventory(inputs)).toEqual(sourcesBefore);
+});
+
+test('verified identical compiled plugins are a read-only no-op', () => {
+  recordedPlugins();
+  const before = official.spoutSourceInventory(runtime);
+  official.verifyOfficialRuntime.mockClear();
+  const pe = jest.spyOn(official, 'normalizePe');
+  const mutations = ['cpSync', 'copyFileSync', 'writeFileSync', 'renameSync', 'mkdirSync', 'rmSync'].map(name => jest.spyOn(fs, name));
+  plugins.record(inputs, runtime);
+  expect(official.verifyOfficialRuntime.mock.calls).toEqual([[inputs, runtime, { prepared: true, checkBuild: false }]]);
+  expect(pe).toHaveBeenCalledTimes(pins.plugins.length);
+  for (const mutation of mutations) expect(mutation).not.toHaveBeenCalled();
+  expect(official.spoutSourceInventory(runtime)).toEqual(before);
+  expect(fs.existsSync(`${runtime}.plugins-deploy.stage`)).toBe(false);
+  expect(fs.existsSync(`${runtime}.plugins-deploy.previous`)).toBe(false);
+});
+
+test.each(['installed DLL', 'installed source asset', 'stale provenance'])(
+  'rejects %s before identical compiled no-op', tamper => {
+    recordedPlugins();
+    const marker = path.join(runtime, 'bin/64bit/plugins-provenance.json');
+    const receipt = JSON.parse(fs.readFileSync(marker));
+    if (tamper === 'stale provenance') {
+      receipt.origin.verifierSha256 = digest(Buffer.from('previous verifier'));
+      put(marker, JSON.stringify(receipt));
+    } else {
+      put(path.join(runtime, tamper === 'installed DLL' ? receipt.compiled[0].path : receipt.files[0].path), 'tampered');
+    }
+    const before = official.spoutSourceInventory(runtime);
+    const pe = jest.spyOn(official, 'normalizePe');
+    const mutations = ['cpSync', 'copyFileSync', 'writeFileSync', 'renameSync'].map(name => jest.spyOn(fs, name));
+    expect(() => plugins.record(inputs, runtime)).toThrow(tamper === 'stale provenance' ? /provenance mismatch/ : /installed asset mismatch/);
+    expect(pe).not.toHaveBeenCalled();
+    for (const mutation of mutations) expect(mutation).not.toHaveBeenCalled();
+    expect(official.spoutSourceInventory(runtime)).toEqual(before);
+  });
+
+test.each(['stage', 'previous'])('rejects incomplete %s deployment before identical compiled no-op', suffix => {
+  recordedPlugins();
+  fs.mkdirSync(`${runtime}.plugins-deploy.${suffix}`);
+  official.verifyOfficialRuntime.mockClear();
+  const pe = jest.spyOn(official, 'normalizePe');
+  const copy = jest.spyOn(fs, 'cpSync');
+  expect(() => plugins.record(inputs, runtime)).toThrow(/incomplete plugin deployment preserved/);
+  expect(official.verifyOfficialRuntime).toHaveBeenCalledWith(inputs, runtime, { prepared: true, checkBuild: false });
+  expect(pe).not.toHaveBeenCalled();
+  expect(copy).not.toHaveBeenCalled();
+  expect(fs.existsSync(`${runtime}.plugins-deploy.${suffix}`)).toBe(true);
+});
+
+test('rejects invalid built PE before copying a verified runtime', () => {
+  recordedPlugins();
+  put(path.join(binary, `official-plugins/${pins.plugins[0].module}.dll`), 'invalid PE');
+  const before = official.spoutSourceInventory(runtime);
+  const copy = jest.spyOn(fs, 'cpSync');
+  expect(() => plugins.record(inputs, runtime)).toThrow();
+  expect(copy).not.toHaveBeenCalled();
+  expect(official.spoutSourceInventory(runtime)).toEqual(before);
+});
+
+test('changed compiled DLL still deploys through the verified transaction', () => {
+  const bytes = recordedPlugins();
+  const changed = Buffer.from(bytes);
+  changed[changed.length - 1] ^= 1;
+  const plugin = pins.plugins[0];
+  put(path.join(binary, `official-plugins/${plugin.module}.dll`), changed);
+  official.verifyOfficialRuntime.mockClear();
+  const copy = jest.spyOn(fs, 'cpSync');
+  const write = jest.spyOn(fs, 'writeFileSync');
+  const rename = jest.spyOn(fs, 'renameSync');
+  plugins.record(inputs, runtime);
+  expect(copy).toHaveBeenCalledWith(runtime, `${runtime}.plugins-deploy.stage`, { recursive: true });
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(rename.mock.calls).toEqual([
+    [runtime, `${runtime}.plugins-deploy.previous`],
+    [`${runtime}.plugins-deploy.stage`, runtime],
+  ]);
+  expect(official.verifyOfficialRuntime.mock.calls).toEqual([
+    [inputs, runtime, { prepared: true, checkBuild: false }],
+    [inputs, `${runtime}.plugins-deploy.stage`],
+    [inputs, runtime, { prepared: true, checkBuild: false }],
+  ]);
+  expect(fs.readFileSync(path.join(runtime, `obs-plugins/64bit/${plugin.module}.dll`))).toEqual(changed);
+  expect(() => plugins.verify(inputs, runtime)).not.toThrow();
+  expect(fs.existsSync(`${runtime}.plugins-deploy.stage`)).toBe(false);
+  expect(fs.existsSync(`${runtime}.plugins-deploy.previous`)).toBe(false);
 });
 
 test('preserves old runtime when plugin deployment stage validation fails', () => {

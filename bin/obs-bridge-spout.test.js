@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { createRequire } = require('node:module');
+const vm = require('node:vm');
 const { validateSpoutInputs, verifyOfficialSpout, verifySpoutSource, spoutSourceInventory,
   compareInventory, verifyLegacyOfficialSpout } = require('./obs-bridge-official');
 
@@ -335,18 +337,197 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   expect(check).toThrow(/origin mismatch/);
 });
 
+describe('recordSpoutBuild verified no-op', () => {
+  let api;
+  let verifyRuntime;
+  let built;
+  let target;
+
+  const executable = () => {
+    const bytes = Buffer.alloc(512);
+    bytes.write('MZ');
+    bytes.writeUInt32LE(64, 60);
+    bytes.write('PE\0\0', 64);
+    bytes.writeUInt16LE(0x8664, 68);
+    bytes.writeUInt16LE(1, 70);
+    bytes.writeUInt16LE(160, 84);
+    bytes.writeUInt16LE(0x20b, 88);
+    bytes.writeUInt32LE(288, 148);
+    bytes.writeUInt32LE(5, 196);
+    bytes.writeUInt32LE(224, 264);
+    bytes.writeUInt32LE(288, 268);
+    bytes[400] = 42;
+    return bytes;
+  };
+
+  beforeEach(() => {
+    deploy();
+    put(path.join(directory, 'spout-build.cmake'), fs.readFileSync(path.join(official, 'spout-build.cmake')));
+    put(path.join(inputsDirectory, 'sdk', 'include', 'obs.h'), 'official SDK fixture');
+    built = path.join(fixture, 'official-spout', 'win-spout.dll');
+    target = path.join(runtime, inputs.compiledPlugin);
+    put(built, executable());
+    const filename = path.join(fixture, 'bin', 'obs-bridge-official.js');
+    const module = { exports: {} };
+    // Only the unrelated full OBS/RTVC/plugins boundary is replaced. Keep the
+    // real pinned Git/source, origin, installed assets/receipt and PE verifiers.
+    // An appended test-only binding avoids changing/exporting production code
+    // or replacing recordSpoutBuild's body to make lexical spies work.
+    verifyRuntime = jest.fn((base, tree, options) => {
+      module.exports.verifyOfficialSpout(tree, obsHash, undefined, undefined, options);
+      module.exports.verifySpoutBuild(base, tree, options);
+    });
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8') +
+      '\nverifyOfficialRuntime = verifyRuntime; module.exports.recordSpoutBuild = recordSpoutBuild;', {
+      require: createRequire(filename), module, __filename: filename, __dirname: path.dirname(filename),
+      Buffer, verifyRuntime,
+    }, { filename });
+    api = module.exports;
+    api.recordSpoutBuild(inputsDirectory, runtime, built);
+    verifyRuntime.mockClear();
+  });
+
+  function observeRecord(output = built) {
+    const priorTarget = fs.readFileSync(target);
+    const priorReceipt = fs.readFileSync(marker());
+    const copy = jest.spyOn(fs, 'copyFileSync');
+    const write = jest.spyOn(fs, 'writeFileSync');
+    const mkdir = jest.spyOn(fs, 'mkdirSync');
+    let error;
+    try {
+      try { api.recordSpoutBuild(inputsDirectory, runtime, output); } catch (failure) { error = failure; }
+      expect(copy).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(mkdir).not.toHaveBeenCalled();
+      expect(fs.readFileSync(target)).toEqual(priorTarget);
+      expect(fs.readFileSync(marker())).toEqual(priorReceipt);
+    } finally {
+      copy.mockRestore();
+      write.mockRestore();
+      mkdir.mockRestore();
+    }
+    return error;
+  }
+
+  test('identical compiled output validates the prior runtime then returns without copy/write', () => {
+    const receipt = readJson(marker());
+    expect(receipt.compiled).toEqual({ path: inputs.compiledPlugin, bytes: fs.statSync(built).size,
+      sha256: digest(fs.readFileSync(built)), releaseReady: false,
+      origin: api.spoutBuildOrigin(inputsDirectory, runtime) });
+    expect(observeRecord()).toBeUndefined();
+    expect(verifyRuntime.mock.calls).toEqual([[inputsDirectory, runtime, { prepared: true, checkBuild: false }]]);
+  });
+
+  test('changed compiled bytes are copied and recorded once, then become a no-op', () => {
+    const bytes = fs.readFileSync(built);
+    bytes[400] ^= 1;
+    put(built, bytes);
+    const copy = jest.spyOn(fs, 'copyFileSync');
+    const write = jest.spyOn(fs, 'writeFileSync');
+    try {
+      api.recordSpoutBuild(inputsDirectory, runtime, built);
+      expect(copy.mock.calls).toEqual([[built, target]]);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write.mock.calls[0][0]).toBe(marker());
+      expect(readJson(marker()).compiled.sha256).toBe(digest(bytes));
+      expect(fs.readFileSync(target)).toEqual(bytes);
+      expect(verifyRuntime.mock.calls).toEqual([
+        [inputsDirectory, runtime, { prepared: true, checkBuild: false }],
+        [inputsDirectory, runtime, { prepared: true, checkBuild: false }],
+      ]);
+    } finally {
+      copy.mockRestore();
+      write.mockRestore();
+    }
+    expect(observeRecord()).toBeUndefined();
+  });
+
+  test('identical bytes at a changed build output path are rejected before verification or writes', () => {
+    const other = path.join(fixture, 'other-output', 'win-spout.dll');
+    put(other, fs.readFileSync(built));
+    expect(observeRecord(other).message).toMatch(/invalid Spout build output/);
+    expect(verifyRuntime).not.toHaveBeenCalled();
+  });
+
+  test.each(['installed plugin', 'fixed asset', 'receipt', 'origin', 'source', 'OBS', 'recipe'])(
+    'rejects prior runtime tampering: %s without repair', mode => {
+      if (mode === 'installed plugin') put(target, 'tampered installed plugin');
+      else if (mode === 'fixed asset') put(firstTarget(), 'tampered fixed asset');
+      else if (mode === 'receipt' || mode === 'origin') {
+        const receipt = readJson(marker());
+        if (mode === 'receipt') receipt.inputsSha256 = 'a'.repeat(64);
+        else receipt.compiled.origin.recipeSha256 = 'a'.repeat(64);
+        put(marker(), JSON.stringify(receipt));
+      } else if (mode === 'source') put(path.join(source, 'LICENSE'), 'tampered source');
+      else if (mode === 'OBS') put(path.join(runtime, 'bin', '64bit', 'obs.dll'), 'tampered OBS');
+      else fs.appendFileSync(path.join(directory, 'spout-build.cmake'), '\nchanged');
+      const expected = { 'installed plugin': /compiled Spout asset mismatch/, 'fixed asset': /Spout asset mismatch/,
+        receipt: /Spout provenance mismatch/, origin: /compiled Spout origin mismatch/,
+        source: /Spout source pin\/clean mismatch/, OBS: /Spout OBS mismatch/, recipe: /compiled Spout origin mismatch/ };
+      expect(observeRecord().message).toMatch(expected[mode]);
+      expect(verifyRuntime).toHaveBeenCalledTimes(1);
+    });
+
+  test.each(['missing', 'linked', 'malformed', 'matching malformed'])(
+    'validates %s built PE before an identical compiled record can bypass it', mode => {
+      if (mode === 'missing') fs.unlinkSync(built);
+      else if (mode === 'linked') {
+        const directory = path.dirname(built);
+        fs.renameSync(directory, directory + '-origin');
+        fs.symlinkSync(directory + '-origin', directory, 'junction');
+      } else {
+        const bytes = fs.readFileSync(built);
+        bytes.writeUInt16LE(0x14c, 68);
+        put(built, bytes);
+        if (mode === 'matching malformed') {
+          // Installed hashes/origin remain valid and compiled would compare
+          // identical: only the real PE validator can reject this no-op.
+          put(target, bytes);
+          const receipt = readJson(marker());
+          receipt.compiled.sha256 = digest(bytes);
+          put(marker(), JSON.stringify(receipt));
+        }
+      }
+      const error = observeRecord();
+      expect(error).toBeDefined();
+      expect(error.message).toMatch(mode === 'missing' ? /ENOENT/ : mode === 'linked' ? /linked path/ : /not an x64 PE/);
+      expect(verifyRuntime).toHaveBeenCalledTimes(1);
+    });
+});
+
 test('official build is source-only, pinned, verified before compilation and deployed before backend', () => {
   const recipe = fs.readFileSync(path.join(official, 'spout-build.cmake'), 'utf8');
   expect(recipe).toContain('source/win-spout.cpp');
   expect(recipe).toContain('source/win-spout-source.cpp');
-  expect(recipe).toContain('verify-spout-source');
+  expect(recipe).toContain('add_custom_target(obs_official_spout_inputs DEPENDS');
   expect(recipe).toContain('add_dependencies(obs_official_spout obs_official_spout_inputs)');
   expect(recipe).toContain('obs_official_libobs');
   expect(recipe).toContain('SpoutLibrary.lib');
-  expect(recipe).toContain('record-spout');
+  const deployment = fs.readFileSync(path.join(official, 'plugins-build.cmake'), 'utf8');
+  expect(deployment).toContain('record-spout');
+  expect(deployment).toContain('add_custom_command(OUTPUT');
+  expect(deployment).not.toMatch(/add_custom_target\([^\n]+\n\s+COMMAND/);
   expect(recipe).not.toMatch(/handle_aborts|ExternalProject|FetchContent/);
   expect(fs.readFileSync(path.join(official, 'official-runtime.cmake'), 'utf8')).toContain('14[.]44[.]35207');
   expect(fs.readFileSync(path.join(official, '..', 'CMakeLists.txt'), 'utf8')).toContain('add_dependencies(obs_backend obs_official_spout_runtime)');
+});
+
+test('incremental graph verifies changed inputs and deploys changed modules once in order', () => {
+  const configuration = fs.readFileSync(path.join(official, 'official-runtime.cmake'), 'utf8');
+  const spout = fs.readFileSync(path.join(official, 'spout-build.cmake'), 'utf8');
+  const plugins = fs.readFileSync(path.join(official, 'plugins-build.cmake'), 'utf8');
+  expect(configuration).toContain('CONFIGURE_DEPENDS LIST_DIRECTORIES true');
+  expect(configuration.match(/verify-prepared/g)).toHaveLength(2);
+  expect(configuration).toContain('add_custom_command(OUTPUT');
+  expect(spout).not.toContain('execute_process');
+  expect(plugins).not.toContain('execute_process');
+  for (const target of ['spout', 'ndi', 'motion']) {
+    expect(plugins).toContain(`$<TARGET_FILE:obs_official_${target}>`);
+  }
+  expect(plugins.indexOf('record-spout')).toBeLessThan(plugins.indexOf('" record '));
+  expect(plugins.indexOf('" record ')).toBeLessThan(plugins.indexOf('-E touch'));
+  expect(plugins).toContain('official_runtime_dependencies');
+  expect(plugins).toContain('official_inputs_stamp');
 });
 
 test('rejects OBS, deploy script and input changes after deployment', () => {

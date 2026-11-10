@@ -114,7 +114,9 @@ function Invoke-ObsOfficialSetup {
   if (Test-Path -LiteralPath $script:inputsRoot) {
     Assert-Tree $script:inputsRoot
     if (-not (Test-Path -LiteralPath $marker)) {
-      if (@(Get-ChildItem -LiteralPath $script:inputsRoot -Force).Count) { throw 'Refusing unowned official inputs' }
+      # A fresh setup may reuse downloads, never extracted inputs or ownership
+      # receipts. Cache names and every acquired byte are checked below.
+      if (@(Get-ChildItem -LiteralPath $script:inputsRoot -Force | Where-Object { $_.Name -ne 'cache' -or -not $_.PSIsContainer }).Count) { throw 'Refusing unowned official inputs' }
     } else {
       $previous = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
       foreach ($key in $identity.Keys) {

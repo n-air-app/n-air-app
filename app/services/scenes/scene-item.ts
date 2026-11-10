@@ -179,7 +179,7 @@ export class SceneItem extends SceneItemNode {
         // value between 0 and 360.
         const effectiveRotation = ((newSettings.transform.rotation % 360) + 360) % 360;
 
-        this.getObsSceneItem().rotation = effectiveRotation;
+        obsSceneItem.rotation = effectiveRotation;
         changed.transform.rotation = effectiveRotation;
       }
     }
@@ -191,23 +191,23 @@ export class SceneItem extends SceneItemNode {
     }
 
     if (changed.visible !== undefined) {
-      this.getObsSceneItem().visible = newSettings.visible;
+      obsSceneItem.visible = newSettings.visible;
     }
 
     if (changed.scaleFilter !== undefined) {
-      this.getObsSceneItem().scaleFilter = newSettings.scaleFilter;
+      obsSceneItem.scaleFilter = newSettings.scaleFilter;
     }
 
     if (changed.blendingMode !== undefined) {
-      this.getObsSceneItem().blendingMode = newSettings.blendingMode;
+      obsSceneItem.blendingMode = newSettings.blendingMode;
     }
 
     if (changed.blendingMethod !== undefined) {
-      this.getObsSceneItem().blendingMethod = newSettings.blendingMethod;
+      obsSceneItem.blendingMethod = newSettings.blendingMethod;
     }
 
     if (changed.output !== undefined) {
-      this.getObsSceneItem().video = toRaw(newSettings.output) as obs.IVideo;
+      obsSceneItem.video = toRaw(newSettings.output) as obs.IVideo;
     }
 
     this.UPDATE({ sceneItemId: this.sceneItemId, ...changed });

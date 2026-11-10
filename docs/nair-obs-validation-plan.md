@@ -1,10 +1,20 @@
 # n-air-obs 同等化の再評価と今後の検証メモ
 
+## 起動・終了の性能後退を受けた設計レビュー（2026-11-10）
+
+現在の置換目的、通信遅延の実測、不要な診断処理、Qt/VST の依存選択、
+修正順序と性能・互換性の受け入れ条件は
+[OSN 置換の設計・性能レビュー](./obs-replacement-review.md) に整理する。
+OSN 依存撤去の実装を、性能・機能同等性の受入完了と扱わない。
+以下の2026-11-09時点の記録や過去のPASSは、新レビューの受入結果ではない。
+
 ## 現行のサポート経路と OSN 撤去の実装・受入状態（2026-11-09）
 
 - **作業ツリーの OSN 依存撤去と公式 bridge 接続は実装済み**。製品ローダー・main・配布処理は公式専用で、`osn` 指定を拒否する。`package.json`／`pnpm-lock.yaml` の OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除済み。型・enum はアプリ側で所有し、start／channel／dev は検証済み bridge launcher、test／`native:test:e2e` は公式 E2E stage に接続済み。これは実装状態であり、クリーンインストール・全 native 受入の証明ではない。
 - `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止。ローカルの OSN／crash-handler ディレクトリはないが、クリーンインストール成功は未確認。
-- **bridgeの供給元は公式prebuilt OBS 30.2.3のみ**。`pnpm run native:setup` 成功後に、選択された `obs-bridge-official` preset／`native/obs-bridge/build-official-30.2.3-ninja` を使い、`native:compile` → `native:start` の順に進める。`native:test` は選択済みの既存buildを検証し、build／downloadは行わない。
+- **bridgeの供給元は公式prebuilt OBS 30.2.3のみ**。`pnpm run native:setup` 成功後に、選択された `obs-bridge-official` preset／`native/obs-bridge/build-official-30.2.3-ninja` を使い、`pnpm run native:compile` → `pnpm run compile` → `pnpm start` の順に進める。`native:test` は選択済みの既存buildを検証し、build／downloadは行わない。
+- `pnpm start` は stable／unstable を自動選択し、検証済み公式 stage から起動する。既定は通常の N Air 保存データで、変更も書き込む。隔離は明示的に `pnpm start --profile-path .local\nair-obs\manual-profile` を指定する（userData はその `nair-client` 配下）。内部で旧 PowerShell launcher や別の `pnpm start` を呼ぶ構成ではない。
+- `pnpm start --check-only` は起動・プロファイル作成なしで stage を検証し、`pnpm start --refresh-stage` は同じ build の更新を反映する。`--build-directory path` は公式選択と一致させ、`--node-directory path` は対応する Windows x64 Node のディレクトリを指定する。`--windows-native` は互換用 no-op。起動オプションは kebab-case に統一し、旧 PowerShell 起動スクリプトと `native:start` は廃止済み。
 - setup成功時だけ `.local/obs-bridge-selection.json` を更新する。compileは検証済みstageを更新し、startはそのstageを検証・再利用する。選択欠落・旧供給元の選択はsetupが必要で、旧runtimeへのfallbackはない。
 - **旧Streamlabs portable／mux SDK／本家OBSの全ソース構築経路は廃止済み**。`native:setup:upstream` や `build-portable` を現行手順として使用しない。現行の構築・起動・配布条件は [配布設計](./obs-bridge-packaging.md) と `CLAUDE.md` を参照する。
 - 公式runtimeの全機能同等化・受入は未完了で、`licenseReview.releaseReady: false` を維持する。旧構成でのPASSは現行構成の受入結果に流用しない。
@@ -91,11 +101,11 @@
 - 配信失敗回帰：`outputs-libobs` 成功（90.54秒）。テスト内だけで動的localhostポートを確保してRTMP接続を即時切断し、実libobsの非ゼロstop通知、horizontal→defaultのサービス対応、失敗後の再開始、URL／キーを通知しないこと、同時録画の継続・停止・decodeを確認した。接続相手をworker threadへ分離し、RTMP handshake完了前の通常停止・強制停止、停止後の再開始、全出力inactiveも確認して再実行成功（90.67秒）。相手は250ms後に閉じるため、無応答の接続先を即時中断できることは示さない。libobsのRTMP stopは接続threadの終了を待つ。受信成功・再接続成功を示すものではなく、独立したローカル配信環境は構築していない。
 - 外部送信や実番組の操作前には、検証用アカウント・番組、配信先、公開範囲、実行する操作をユーザーに確認する。既存認証情報を無断利用せず、配信キー・cookie等をログや証跡へ出さない。実サービスで未実施の項目は未受入のまま記録する。
 
-### 手動検証用の起動
+### 手動検証用の起動（履歴・現行手順ではない）
 
-PowerShellで `& .\scripts\start-obs-bridge.ps1` を実行すると、構築済みブリッジを選択して `pnpm start` で起動する。既定は通常設定と分離した `.local\nair-obs\manual-profile`（初回は新規プロファイル）。既存の検証シーンを使う場合は `-ProfilePath '検証プロファイルの絶対パス'` を指定する。通常の利用プロファイルは指定しない。
+当時は PowerShell で `& .\scripts\start-obs-bridge.ps1` を実行すると、構築済みブリッジを選択して内部で `pnpm start` を呼んでいた。既定は通常設定と分離した `.local\nair-obs\manual-profile`（初回は新規プロファイル）で、既存の検証シーンには `-ProfilePath '検証プロファイルの絶対パス'` を指定し、通常の利用プロファイルは指定しなかった。この旧スクリプトは廃止済みで、現行の `pnpm start` の既定は通常保存データである。現行の隔離起動は冒頭の `--profile-path` 手順を参照する。
 
-Node.js 24がPATHにない場合は `-NodeDirectory 'C:\nvm\v24.22.1'` を追加する。`-CheckOnly` は資源・Node・pnpmの存在確認だけを行い、起動しない。終了時は環境変数と作業ディレクトリを復元する。ビルド・依存インストール・配信開始は自動実行しない。
+当時の `-NodeDirectory 'C:\nvm\v24.22.1'`、`-CheckOnly`、終了時の環境変数・作業ディレクトリ復元は旧スクリプトの仕様記録であり、現行オプションではない。現在は `--node-directory`／`--check-only` を使用する。現行起動もビルド・依存インストール・配信開始は自動実行しない。
 
 ### ソース追加画面の回帰修正
 
@@ -713,7 +723,7 @@ N Airのnode_modulesを含まない別directoryへnativeソースだけをコピ
 - 同期要求は `substream.enumEncoderTypes` / `start` / `stop` / `status`。列挙はexact encoder ID、開始はexact ID優先で旧 `h264` / `aac` aliasも受理する。不正引数は `invalid_argument`、運用上の開始失敗は `{error: string}`、成功は `{result: 'OK'}`。既存output/service/video/audio設定objectを渡す。
 - signal状態はmutexで保護する。停止は最大45秒のforce-stop排水後にcallbackをdisconnectしてreleaseする。期限超過は所有権を保持して `output_shutdown_timeout` を返し、backend processの強制終了を要求する。`backend.destroy` はSubstreamと既存Outputsの排水に同じ45秒deadlineを渡し、45秒ずつの逐次加算を防ぐ（transportの60秒期限には残りの終了処理用marginを確保）。呼出側はstart（前回出力の排水を含む）/stopに60秒のtransport期限を必要とする。映像・音声resetやcanvas削除はpending中も拒否し、libobs終了より先にサブ配信を停止する。
 - CMakeToolsの `obs_backend` ビルドと `substream-libobs` CTestで、localhost接続拒否・RTMP handshake停滞・alias/exact ID・不正要求・再試行・主配信失敗からの独立・同時録画の映像/音声・pending時reset/削除拒否・終了と新process再起動を検証した。実サーバ・実キーは使用していない。RTMP成功配信・再接続・hardware encoder・実サービス互換は未受入。
-- 履歴: この検証当時のactive buildは `native/obs-bridge/build` で、旧`build-portable`への再選択・再ビルド・CTest再実行を配布前の残件としていた。旧portable binaryには自動反映されなかった。この再選択手順は廃止済み。現行は `native:setup` 成功時に選択される `obs-bridge-official`／`native/obs-bridge/build-official-30.2.3-ninja` を使用し、`native:compile` でbuildとstageを更新、`native:test` で既存buildを検証、`native:start` で検証済みstageから起動する。旧検証結果は現行構成の再検証を代替しない。
+- 履歴: この検証当時のactive buildは `native/obs-bridge/build` で、旧`build-portable`への再選択・再ビルド・CTest再実行を配布前の残件としていた。旧portable binaryには自動反映されなかった。この再選択手順は廃止済み。現行は `native:setup` 成功時に選択される `obs-bridge-official`／`native/obs-bridge/build-official-30.2.3-ninja` を使用し、`native:compile` でbuildとstageを更新、`native:test` で既存buildを検証、`pnpm start` で検証済みstageから起動する。旧検証結果は現行構成の再検証を代替しない。
 
 ### 設定API・保存・runtime反映の調査結果
 

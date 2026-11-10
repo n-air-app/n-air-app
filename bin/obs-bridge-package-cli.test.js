@@ -1,7 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { spawnSync } = require('node:child_process');
 
 function runCli(operation, flags = [], stageError) {
   const directory = path.resolve('verified-stage');
@@ -40,7 +39,7 @@ function runCli(operation, flags = [], stageError) {
 
 test.each([[[]], [['--windows-native']]])('development start always forwards the verified Windows addon with flags %j', flags => {
   const result = runCli('development-start', flags);
-  expect(result.withDevelopmentStage).toHaveBeenCalledWith({ build: 'selected-build', requireSelection: true, reuseExisting: true }, expect.any(Function));
+  expect(result.withDevelopmentStage).toHaveBeenCalledWith({ build: 'selected-build', requireSelection: true, reuseExisting: true, reuseMatchingBuild: false }, expect.any(Function));
   expect(result.launchElectron).toHaveBeenCalledWith(result.environment, [], 'stable');
 });
 
@@ -56,12 +55,4 @@ test.each([[['--windows-native', '--windows-native']], [['--unknown']]])('reject
 
 test('verification failure never reaches Electron or a build-directory fallback', () => {
   expect(() => runCli('development-start', [], new Error('missing nair_windows.node'))).toThrow(/missing nair_windows/);
-});
-
-test('Windows PowerShell 5.1 parses and exercises the startup fixture', () => {
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', path.resolve(__dirname, '..', 'scripts', 'start-obs-bridge.test.ps1')], { encoding: 'utf8' });
-  expect(result.error).toBeUndefined();
-  expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
-  expect(result.stdout).toContain('Startup fixture checks passed.');
 });

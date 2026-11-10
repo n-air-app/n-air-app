@@ -1,10 +1,11 @@
 jest.mock('node:child_process', () => ({ spawnSync: jest.fn(() => ({ status: 0 })) }));
+jest.mock('node:fs', () => ({ statSync: jest.fn(() => ({ isFile: () => true })) }));
 jest.mock('electron', () => 'electron-fixture.exe');
 jest.mock('./obs-bridge-package', () => ({ withDevelopmentStage: jest.fn() }));
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { withDevelopmentStage } = require('./obs-bridge-package');
-const { startBridge, launchElectron } = require('./start-bridge');
+const { startBridge, launchElectron, parseStartupArgs } = require('./start-bridge');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -72,4 +73,49 @@ test('spawn errors propagate through the lease callback and signal exits are fai
   spawnSync.mockReturnValue({ status: null, signal: 'SIGTERM' });
   expect(startBridge([], {})).toBe(1);
   expect(leased).toBe(false);
+});
+
+test('startup options are consumed while escaped Electron arguments remain literal', () => {
+  expect(parseStartupArgs(['--profile-path=space & profile', '--refresh-stage', '--windows-native', '--', '--check-only']))
+    .toEqual({ options: { 'profile-path': path.resolve('space & profile'), 'refresh-stage': true, 'windows-native': true },
+      electronArgs: ['--check-only'] });
+});
+
+test.each([
+  ['--profile-path'], ['--build-directory', '--check-only'], ['--node-directory='],
+  ['--check-only=false'], ['--check-only', '--check-only'],
+])('invalid startup options fail before staging: %j', (...args) => {
+  expect(() => startBridge(args, {})).toThrow(/startup (option|switch)/i);
+  expect(withDevelopmentStage).not.toHaveBeenCalled();
+  expect(spawnSync).not.toHaveBeenCalled();
+});
+
+test('check-only verifies with refresh and selected build without launching or creating a profile', () => {
+  withDevelopmentStage.mockImplementation((options, action) => {
+    expect(options).toEqual({ reuseExisting: false, requireSelection: true, build: path.resolve('selected build') });
+    return action({ environment: {} });
+  });
+  const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    expect(startBridge(['--check-only', '--refresh-stage', '--build-directory', 'selected build', '--profile-path', 'profile'], {})).toBe(0);
+    expect(spawnSync).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); }
+});
+
+test('profile is explicit only and the inherited environment is not mutated', () => {
+  withDevelopmentStage.mockImplementation((_options, action) => action({ environment: {} }));
+  const env = { NAIR_CACHE_DIR: 'inherited-profile' };
+  startBridge([], env);
+  expect(spawnSync.mock.calls[0][2].env.NAIR_CACHE_DIR).toBeUndefined();
+  startBridge(['--profile-path', 'isolated profile'], env);
+  expect(spawnSync.mock.calls[1][2].env.NAIR_CACHE_DIR).toBe(path.resolve('isolated profile'));
+  expect(env.NAIR_CACHE_DIR).toBe('inherited-profile');
+});
+
+test('node-directory reexecutes once with channel and literal Electron arguments before staging', () => {
+  spawnSync.mockReturnValue({ status: 7 });
+  expect(startBridge(['--node-directory', 'other-node', '--check-only', '--', '--profile-path=literal'], {}, 'unstable')).toBe(7);
+  expect(withDevelopmentStage).not.toHaveBeenCalled();
+  expect(spawnSync).toHaveBeenCalledWith(path.resolve('other-node', 'node.exe'),
+    [path.join(__dirname, 'start-bridge.js'), 'unstable', '--check-only', '--', '--profile-path=literal'], expect.any(Object));
 });

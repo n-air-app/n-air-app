@@ -77,11 +77,12 @@ function prepareOfficialPackage(build, runtime, options) {
   if (!matchesManifestHash(inputsFile, ownerHash)) throw new Error('Bridge package: official build ownership mismatch');
   const verified = verifyOfficialRuntime(inputsDirectory, runtimeRoot);
   const assets = [];
-  const add = (from, to) => assets.push({ from: requireFile(from), path: to, sha256: hash(fs.readFileSync(from)) });
+  const add = (from, to, verifiedSha256) => assets.push({ from: requireFile(from), path: to,
+    sha256: verifiedSha256 || hash(fs.readFileSync(from)) });
   add(path.join(build, 'obs_bridge.node'), 'obs_bridge.node');
   add(path.join(build, 'obs_backend.exe'), path.join('runtime', 'bin', '64bit', 'obs_backend.exe'));
   add(path.join(build, 'nair_windows.node'), 'nair_windows.node');
-  for (const file of verified.files) add(file.from, path.join('runtime', file.path));
+  for (const file of verified.files) add(file.from, path.join('runtime', file.path), file.sha256);
   for (const file of ['obs-official-inputs.json', 'obs-upstream-preview-inputs.json']) {
     add(path.join(root, 'scripts', file), path.join('licenses', 'build-inputs', file));
   }
@@ -205,6 +206,18 @@ function withDevelopmentStage(options, action) {
       }
     }
     const plan = prepareBridgePackage(options);
+    // Compile-time reuse compares the CURRENT verified build, not just its path.
+    // Keep startup's receipt-only reuse separate: it intentionally needs no build.
+    if (options.reuseMatchingBuild && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
+      const receipt = readJson(requireFile(receiptPath));
+      if (receipt.version === 1 && receipt.build === options.build && receipt.manifestSha256 === plan.manifestSha256) {
+        const environment = {};
+        configurePackagedBridgeEnvironment(resources, {
+          nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 },
+        }, environment);
+        return action({ directory, environment, manifestSha256: plan.manifestSha256 });
+      }
+    }
     copyBridgePackage(plan, pending);
     if (fs.existsSync(directory)) fs.renameSync(directory, previous);
     try { fs.renameSync(path.join(pending, 'obs-bridge'), directory); } catch (error) {

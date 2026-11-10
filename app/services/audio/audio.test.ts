@@ -5,6 +5,7 @@
  * settings の直接読みに変更した(#1380)。挙動が変わりうる箇所（nvoice-character の
  * blacklist 差異、reroute_audio が undefined のケース）を中心に検証する。
  */
+import FakeTimers from '@sinonjs/fake-timers';
 import { Subject } from 'rxjs';
 import { createSetupFunction } from 'util/test-setup';
 
@@ -119,6 +120,19 @@ describe('AudioService: sourceUpdated での reroute_audio 判定', () => {
 
     return { instance, sourcesService, updateSpy, changedSpy };
   }
+
+  test('音声更新の診断目的でデバイスを列挙しない', () => {
+    const clock = FakeTimers.install();
+    try {
+      const { instance } = setupInstance();
+      instance.audioSourceUpdated.next({ sourceId: 'src1' });
+      clock.tick(1001);
+      expect(instance.getDevices).not.toHaveBeenCalled();
+      expect(require('../../../obs-api').InputFactory.create).not.toHaveBeenCalled();
+    } finally {
+      clock.uninstall();
+    }
+  });
 
   test('getPropertiesFormData を呼ばずに settings.reroute_audio から isControlledViaObs を設定する', () => {
     const { sourcesService, updateSpy, changedSpy } = setupInstance();

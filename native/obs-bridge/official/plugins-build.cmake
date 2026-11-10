@@ -1,18 +1,6 @@
 # Fixed plugin units against stock OBS SDK; no baseline DLLs or OBS rebuild.
 set(plugin_verifier "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-plugins.js")
-execute_process(COMMAND "${NODE_EXECUTABLE}" "${plugin_verifier}" derive "${OBS_OFFICIAL_INPUTS_DIR}" "${CMAKE_BINARY_DIR}"
-  RESULT_VARIABLE plugin_result OUTPUT_VARIABLE plugin_output ERROR_VARIABLE plugin_error)
-if(NOT plugin_result EQUAL 0)
-  message(FATAL_ERROR "Plugin derived source verification failed: ${plugin_output}${plugin_error}")
-endif()
-execute_process(COMMAND "${NODE_EXECUTABLE}" "${plugin_verifier}" origin "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
-  RESULT_VARIABLE plugin_result)
-if(NOT plugin_result EQUAL 0)
-  message(FATAL_ERROR "Plugin build origin verification failed")
-endif()
-add_custom_target(obs_official_plugin_inputs
-  COMMAND "${NODE_EXECUTABLE}" "${plugin_verifier}" origin "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
-  VERBATIM)
+add_custom_target(obs_official_plugin_inputs DEPENDS "${official_inputs_stamp}")
 set(ndi_source "${CMAKE_BINARY_DIR}/official-plugin-sources/ndi")
 add_library(obs_official_ndi MODULE
   "${ndi_source}/src/plugin-main.cpp"
@@ -45,7 +33,15 @@ foreach(plugin ndi motion)
 endforeach()
 set_target_properties(obs_official_ndi PROPERTIES OUTPUT_NAME "obs-ndi")
 set_target_properties(obs_official_motion PROPERTIES OUTPUT_NAME "motion-transition")
-add_custom_target(obs_official_plugins_runtime ALL
+set(official_runtime_stamp "${CMAKE_BINARY_DIR}/official-runtime-deployed.stamp")
+add_custom_command(OUTPUT "${official_runtime_stamp}"
+  COMMAND "${NODE_EXECUTABLE}" "${spout_verifier}" record-spout "${OBS_OFFICIAL_INPUTS_DIR}"
+    "${official_root}" "$<TARGET_FILE:obs_official_spout>"
   COMMAND "${NODE_EXECUTABLE}" "${plugin_verifier}" record "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
-  DEPENDS obs_official_ndi obs_official_motion obs_official_spout_runtime
+  COMMAND "${CMAKE_COMMAND}" -E touch "${official_runtime_stamp}"
+  DEPENDS obs_official_spout obs_official_ndi obs_official_motion
+    "$<TARGET_FILE:obs_official_spout>" "$<TARGET_FILE:obs_official_ndi>" "$<TARGET_FILE:obs_official_motion>"
+    "${official_inputs_stamp}" ${official_runtime_dependencies}
   VERBATIM)
+add_custom_target(obs_official_spout_runtime ALL DEPENDS "${official_runtime_stamp}")
+add_custom_target(obs_official_plugins_runtime ALL DEPENDS "${official_runtime_stamp}")

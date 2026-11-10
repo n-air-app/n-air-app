@@ -370,7 +370,7 @@ export class Scene {
         });
         return;
       }
-      obsScene.moveItem(currentIndex, index);
+      if (currentIndex !== index) obsScene.moveItem(currentIndex, index);
     });
   }
 

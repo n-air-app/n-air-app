@@ -181,6 +181,21 @@ test('Windows addon changed after preparation cannot be copied', () => {
   expect(() => copyBridgePackage(plan, resources)).toThrow(/build input changed nair_windows\.node/);
 });
 
+test('package plan uses verified runtime hashes but copy still detects subsequent changes', () => {
+  const verify = verifyOfficialRuntime.getMockImplementation();
+  verifyOfficialRuntime.mockImplementation((...args) => {
+    const result = verify(...args);
+    result.files = result.files.map(file => ({ ...file, sha256: hash(fs.readFileSync(file.from)) }));
+    return result;
+  });
+  const plan = prepare();
+  const file = path.join(runtime, 'obs.dll');
+  const asset = plan.assets.find(asset => asset.from === file);
+  expect(asset.sha256).toBe(hash(Buffer.from('obs.dll')));
+  put(file, 'modified');
+  expect(() => copyBridgePackage(plan, resources)).toThrow(/build input changed/);
+});
+
 test('rejects runtime directory junctions before following them', () => {
   const linked = path.join(fixture, 'linked-runtime');
   fs.symlinkSync(runtime, linked, process.platform === 'win32' ? 'junction' : 'dir');
@@ -279,6 +294,42 @@ test('development stage refreshes assets, removes obsolete files and leases duri
     expect(fs.existsSync(path.join(result.directory, 'obsolete.dll'))).toBe(false);
     expect(fs.readFileSync(path.join(result.directory, 'nair_windows.node'), 'utf8')).toBe('windows addon');
   });
+  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+test('development compile reuses matching current build without copying or replacing stage', () => {
+  const options = { build, runtime, source, resources, reuseMatchingBuild: true };
+  withDevelopmentStage(options, () => {});
+  verifyOfficialRuntime.mockClear();
+  const copy = jest.spyOn(fs, 'copyFileSync');
+  const rename = jest.spyOn(fs, 'renameSync');
+  try {
+    withDevelopmentStage(options, () => {});
+    expect(verifyOfficialRuntime).toHaveBeenCalledTimes(1);
+    expect(copy).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
+  } finally { copy.mockRestore(); rename.mockRestore(); }
+});
+
+test('development compile deploys changed current build in the same directory', () => {
+  const options = { build, runtime, source, resources, reuseMatchingBuild: true };
+  let before;
+  withDevelopmentStage(options, result => { before = result.manifestSha256; });
+  put(path.join(build, 'obs_backend.exe'), 'changed backend');
+  withDevelopmentStage(options, result => {
+    expect(result.manifestSha256).not.toBe(before);
+    expect(fs.readFileSync(result.environment.NAIR_OBS_BRIDGE_BACKEND, 'utf8')).toBe('changed backend');
+  });
+});
+
+test.each(['damaged stage', 'invalid build'])('development compile matching reuse rejects %s without launch', mode => {
+  const options = { build, runtime, source, resources, reuseMatchingBuild: true };
+  withDevelopmentStage(options, () => {});
+  if (mode === 'damaged stage') put(path.join(resources, 'obs-bridge', 'obs_bridge.node'), 'modified');
+  else verifyOfficialRuntime.mockImplementation(() => { throw new Error('invalid build'); });
+  const launch = jest.fn();
+  expect(() => withDevelopmentStage(options, launch)).toThrow();
+  expect(launch).not.toHaveBeenCalled();
   expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 

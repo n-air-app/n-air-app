@@ -136,6 +136,18 @@ function verifyArchiveOrigin(spec, inputs, directory) {
   return withArchive(spec, inputs, origin => compareInventory(inventory(directory), inventory(origin), 'archive'));
 }
 
+function verifyPinnedArchiveInventory(spec, inputs, directory) {
+  const archive = path.join(inputs, 'cache', spec.file);
+  if (assertPlain(archive).size !== spec.bytes || digest(fs.readFileSync(archive)) !== spec.sha256) fail('archive pin mismatch');
+  if (!/^[a-f0-9]{64}$/.test(spec.inventorySha256 || '')) fail('missing archive inventory pin');
+  // Canonical full inventory, independently pinned from the fixed archive.
+  // Local receipts, timestamps and sizes alone are never a trust root.
+  const entries = inventory(directory).map(({ path: file, bytes, sha256 }) => ({ path: file, bytes, sha256 }))
+    .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  if (new Set(entries.map(entry => entry.path.toLowerCase())).size !== entries.length
+    || digest(Buffer.from(JSON.stringify(entries))) !== spec.inventorySha256) fail('archive inventory pin mismatch');
+}
+
 function verifyInputs(inputs, pins) {
   assertPlain(inputs, true);
   const identity = readJson(path.join(inputs, 'setup-owner.json'));
@@ -178,11 +190,11 @@ function verifyInputs(inputs, pins) {
 function expectedRuntime(inputs, pins) {
   const original = path.join(inputs, 'official-original');
   const deps = path.join(inputs, 'prebuilt');
-  // Receipts alone are mutable. Re-extract the full pinned archives into private
-  // temporary directories and compare every origin, including absent/extra files.
-  verifyArchiveOrigin(pins.runtime, inputs, original);
-  verifyArchiveOrigin(pins.dependencies.prebuilt, inputs, deps);
-  verifyArchiveOrigin(pins.dependencies.qt6, inputs, path.join(inputs, 'qt6'));
+  // Check all bytes, additions and omissions against independently fixed archive
+  // inventories, without extracting thousands of temporary files on every build.
+  verifyPinnedArchiveInventory(pins.runtime, inputs, original);
+  verifyPinnedArchiveInventory(pins.dependencies.prebuilt, inputs, deps);
+  verifyPinnedArchiveInventory(pins.dependencies.qt6, inputs, path.join(inputs, 'qt6'));
   verifyQtRuntime(original, path.join(inputs, 'qt6'));
   for (const file of pins.ffmpegLibraries) assertSignerOnlyDifference(
     fs.readFileSync(path.join(original, 'bin', '64bit', file)), fs.readFileSync(path.join(deps, 'bin', file)));
@@ -463,17 +475,20 @@ function recordSpoutBuild(inputs, runtimeRoot, built) {
   const marker = path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json');
   const receipt = readJson(marker);
   const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+  const compiled = { path: pins.compiledPlugin, bytes: bytes.length, sha256: digest(bytes), releaseReady: false,
+    origin: spoutBuildOrigin(inputs, runtimeRoot) };
+  if (JSON.stringify(receipt.compiled) === JSON.stringify(compiled)) return;
   const target = path.join(runtimeRoot, pins.compiledPlugin);
   if (fs.existsSync(target)) assertPlain(target);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(built, target);
-  receipt.compiled = { path: pins.compiledPlugin, bytes: bytes.length, sha256: digest(bytes), releaseReady: false,
-    origin: spoutBuildOrigin(inputs, runtimeRoot) };
+  receipt.compiled = compiled;
   fs.writeFileSync(marker, JSON.stringify(receipt, null, 2) + '\n');
   verifyOfficialRuntime(inputs, runtimeRoot, { prepared: true, checkBuild: false });
 }
 
 module.exports = { normalizePe, assertSignerOnlyDifference, compareInventory, verifyArchiveOrigin, verifyOfficialRuntime,
+  verifyPinnedArchiveInventory,
   configHeader, matchesManifestHash, validateSpoutInputs, verifyOfficialSpout, verifySpoutSource, verifySpoutBuild,
   spoutBuildOrigin, verifyLegacyOfficialSpout, spoutSourceInventory, assertPlain, verifyQtRuntime, vstRuntimeAssets };
 

@@ -274,6 +274,8 @@ function record(inputs, runtime) {
     helpers().normalizePe(bytes);
     return { module: plugin.module, path: `obs-plugins/64bit/${plugin.module}.dll`, bytes: bytes.length, sha256: hash(bytes), built };
   });
+  const compiled = entries.map(entry => ({ module: entry.module, path: entry.path, bytes: entry.bytes, sha256: entry.sha256 }));
+  if (JSON.stringify(compiled) === JSON.stringify(receipt.compiled)) return;
   helpers().assertPlain(runtime, true);
   fs.cpSync(runtime, stage, { recursive: true });
   for (const entry of entries) {
@@ -281,7 +283,7 @@ function record(inputs, runtime) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(entry.built, target);
   }
-  receipt.compiled = entries.map(entry => ({ module: entry.module, path: entry.path, bytes: entry.bytes, sha256: entry.sha256 }));
+  receipt.compiled = compiled;
   fs.writeFileSync(path.join(stage, 'bin', '64bit', 'plugins-provenance.json'), JSON.stringify(receipt, null, 2) + '\n');
   helpers().verifyOfficialRuntime(inputs, stage);
   helpers().verifyOfficialRuntime(inputs, runtime, { prepared: true, checkBuild: false });

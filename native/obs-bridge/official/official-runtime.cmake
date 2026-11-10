@@ -25,6 +25,30 @@ execute_process(COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../..
 if(NOT official_result EQUAL 0)
   message(FATAL_ERROR "Official runtime origin verification failed: ${official_output}${official_error}")
 endif()
+# These are ordinary incremental-build dependencies, not provenance receipts.
+# Acquisition/configure and packaging still verify bytes. CONFIGURE_DEPENDS
+# detects additions/removals; existing files (including Git metadata) detect edits.
+file(GLOB_RECURSE official_input_dependencies CONFIGURE_DEPENDS LIST_DIRECTORIES true
+  "${OBS_OFFICIAL_INPUTS_DIR}/*"
+  "${CMAKE_BINARY_DIR}/official-plugin-sources/*")
+file(GLOB official_recipe_dependencies CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_LIST_DIR}/*"
+  "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-*.js"
+  "${CMAKE_CURRENT_LIST_DIR}/../../../scripts/obs-*-inputs.json")
+list(APPEND official_input_dependencies ${official_recipe_dependencies}
+  "${CMAKE_CURRENT_LIST_DIR}/../../../scripts/setup-obs-bridge.ps1")
+set(official_inputs_stamp "${CMAKE_BINARY_DIR}/official-inputs-verified.stamp")
+# The successful configure already performed exactly this verification.
+file(TOUCH "${official_inputs_stamp}")
+add_custom_command(OUTPUT "${official_inputs_stamp}"
+  COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-official.js"
+    verify-prepared "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
+  COMMAND "${CMAKE_COMMAND}" -E touch "${official_inputs_stamp}"
+  DEPENDS ${official_input_dependencies}
+  VERBATIM)
+add_custom_target(obs_official_inputs DEPENDS "${official_inputs_stamp}")
+file(GLOB_RECURSE official_runtime_dependencies CONFIGURE_DEPENDS LIST_DIRECTORIES true
+  "${official_root}/*")
 add_library(obs_official_libobs SHARED IMPORTED GLOBAL)
 set_target_properties(obs_official_libobs PROPERTIES
   IMPORTED_IMPLIB "${OBS_SDK_ROOT}/lib/obs.lib"

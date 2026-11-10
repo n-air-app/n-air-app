@@ -7,7 +7,7 @@
 `additional/additional.json`／`additional/main.mjs` は削除済みです。型・enum はアプリ側で所有します。
 start／stable／unstable／dev は `bin/start-bridge.js`、test／`native:test:e2e` は
 `bin/test-e2e.js` の検証済み公式 stage に接続済みです。前提資産は
-`native:setup` → `native:compile` で準備し、`native:start` も同じ公式 stage を使用します。
+`native:setup` → `native:compile` → `compile` で準備し、`pnpm start` で同じ公式 stage を起動します。
 `NAIR_OBS_BACKEND=osn` は拒否され、再インストールだけでは起動できません。
 bridge の供給元は公式 prebuilt OBS 30.2.3 のみです。
 Streamlabs portable／mux／full SDK と source-built upstream は削除済みです。
@@ -20,7 +20,7 @@ compile/start/test/E2E/配布に旧 supplier や OSN への暗黙の fallback �
 キー監視とデスクトップ採色は自前の `nair_windows.node` を全起動モードで必須とし、main／renderer は
 この addon だけを使用します。通常 stage・配布・E2E の manifest に addon を含め、hash 検証済み
 配置先の絶対パスを `NAIR_WINDOWS_ADDON` に設定します。継承値・旧パッケージ・build 直下へ戻りません。
-`-WindowsNative`／CLI `--windows-native` は互換用 no-op です。
+`--windows-native` は互換用 no-op です。
 `color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
 `pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
 停止しており、実際の依存インストール完了は未確認です。旧 `crash-handler` は既に撤去済みです。
@@ -442,7 +442,7 @@ Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMak
 認証やツールの導入は setup が変更しません。個別のビルド・CTest には VS Code の CMake Tools も使えます。
 
 開発手順は依存インストール → `pnpm run native:setup` → `pnpm run native:compile` →
-`pnpm run native:start` です。依存はルートと bin の両方に `pnpm install` / `pnpm install --dir bin` で準備します。
+`pnpm run compile` → `pnpm start` です。依存はルートと bin の両方に `pnpm install` / `pnpm install --dir bin` で準備します。
 
 - **供給元は公式配布済み OBS 30.2.3 のみ**です。準備には `native:setup` を使います。
   旧 Streamlabs portable/mux と upstream ソースビルドの bridge 構成は使用しません。
@@ -452,21 +452,24 @@ Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMak
 - setup 成功時だけ `.local\obs-bridge-selection.json` を更新し、失敗時は以前の選択を維持します。
   compile/start/test は有効な公式選択を必須とし、未選択や旧 `current` / `streamlabs` / `upstream` 選択から
   フォールバックしません。これらは `native:setup` の成功が必要です。
-  `-PresetName` / `-BuildDirectory` の指定も公式選択と一致させてください。
+  compile/test の `-PresetName` / `-BuildDirectory`、起動の `--build-directory path` の指定も公式選択と一致させてください。
 - レシピや検証コードの変更により既存 provenance が無効になる場合があります。
   **fresh setup の前に既存の入力・ビルドツリーを保全**してください。
   ownership receipt の書き換えや runtime バイトの手動修復で検証を回避してはいけません。
 - `native:compile` は選択した bridge を configure/build し、配布時と共通の検証・配置処理で
-  `.local\obs-bridge-stage\resources\obs-bridge` を更新してからアプリ資産をコンパイルします。
-  `native:start` は検証済み stage を使い、取得・ビルドを行いません。
+  `.local\obs-bridge-stage\resources\obs-bridge` を更新します。取得やアプリ資産のビルドは行いません。
+  アプリ資産は `compile`（開発用）または `compile:production`（配布用）で別途ビルドします。
+  `pnpm start` は検証済み stage を使い、取得・ビルドを行いません。
   初回、receipt がない stage、ビルド先変更時は新規配置します。同じビルド先の更新は
-  `native:compile` または `native:start -RefreshStage` で反映します。
+  `native:compile` または `pnpm start --refresh-stage` で反映します。
   検証失敗時に旧 stage、ビルド直下、別供給元へフォールバックしません。
   起動中は lease が stage 更新を防ぎます。異常終了後の手動除去前に lease の PID を確認してください。
-- `native:start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
-  隔離には `-ProfilePath .local\nair-obs\manual-profile` を指定します（保存先はその `nair-client` 配下）。
-  `NAIR_CACHE_DIR` は `-ProfilePath` なしでは無視します。`-CheckOnly` は起動・プロファイル作成なしの検証、
-  `-WindowsNative` は互換用 no-op です。自前 Windows addon は指定なしでも必須です。
+- `pnpm start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
+  隔離には `pnpm start --profile-path .local\nair-obs\manual-profile` を使います（保存先はその `nair-client` 配下）。
+  `NAIR_CACHE_DIR` は `--profile-path` なしでは無視します。`pnpm start --check-only` は起動・プロファイル作成なしの検証です。
+  `--node-directory path` は対応する Windows x64 Node のディレクトリを指定します。
+  `--windows-native` は互換用 no-op です。自前 Windows addon は指定なしでも必須です。
+  起動オプションは `bin/start-bridge.js` の kebab-case フラグに統一し、旧 PowerShell 起動スクリプトと `native:start` は廃止しました。
 - ビルド後の `pnpm run native:test` は既存ビルドの CTest を直列実行し、取得・ビルドは行いません。
   失敗・テスト0件はエラーとし、絞り込みは `-TestRegex '^transport$'` で指定できます。
   start／stable／unstable／dev は同じ公式 bridge の stage launcher に接続済みです。
@@ -521,10 +524,10 @@ backend ダンプの検証は専用 fixture で行い、実 backend への例外
 画面ピクセル取得を提供し、キー監視と登録 callback は main プロセスが所有します。
 全起動モードでこの addon を使用し、不在・不正パス・ロード失敗はエラーにします。
 main／renderer に旧キー・色取得実装への fallback はありません。
-`-WindowsNative` は互換用 no-op なので、隔離起動も指定なしで行えます。
+`--windows-native` は互換用 no-op なので、隔離起動も指定なしで行えます。
 
 ```powershell
-pnpm run native:start -ProfilePath .local\nair-obs\windows-profile
+pnpm start --profile-path .local\nair-obs\windows-profile
 ```
 
 Windows addon のソース・テスト・CMake 定義は `native/windows-addon/` に分離しています。
@@ -548,23 +551,23 @@ Electron EyeDropper は使用せず、Windows のデスクトップからカー�
 この試験ではフック入力をローカル通知に置換するため、実マウス・Esc の手操作は別途確認が必要です。
 隔離プロファイルの実 N Air でも製品 addon のスポイト開始・停止を3回繰り返し、
 停止後のコールバックが反映されないことと正常終了を確認しました。
-通常プロファイルの実 N Air を bridge + `-WindowsNative` で起動し、ユーザーによるスポイトの実操作確認を得ています。
+履歴: 当時は通常プロファイルの実 N Air を bridge + `-WindowsNative` で起動し、ユーザーによるスポイトの実操作確認を得ています。
 この実行も正常終了し、Electron / OBS backend の残留はありませんでした。
 他アプリ上での詳細な操作条件、複数画面・混在 DPI・HDR は追加の手動確認が必要です。
 当時は `-WindowsNative` を省略すると従来のキー・色取得経路を維持していましたが、
 現行は addon 必須であり、この切替や旧実装への fallback はありません。
-起動スクリプト終了時には、変更した環境変数を元に戻します。
+当時の PowerShell 起動スクリプトは終了時に変更した環境変数を元に戻していました。現行の起動入口は `bin/start-bridge.js` です。
 
 `color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
 実際の依存インストール完了は冒頭の `EBUSY` により未確認で、manifest／lockfile の撤去は
 必須構成の native・配布受入を証明しません。旧 `crash-handler` は既に削除され、現行の監視経路ではありません。
-フォント列挙・フォントファイル解析は通常起動も含めて新方式を使い、`-WindowsNative` の指定は不要です。
+フォント列挙・フォントファイル解析は通常起動も含めて新方式を使い、`--windows-native` の指定は不要です。
 インストール済みフォントは Windows の WPF API で列挙し、フォントファイルの情報は JS で解析します。
 フォント一覧の取得には Windows PowerShell と WPF が必要です。
 旧実装との比較では、このPCの449書体で family/style/weight/italic/oblique が一致し、
 240フォントファイルで family/subfamily/italic/bold が一致しました。
 型検査、フォント関連6スイート41テスト、開発ビルドを確認しています。
-隔離した実 N Air を `-WindowsNative` なしで起動し、449書体・262ファミリーの列挙、
+履歴: 当時は隔離した実 N Air を `-WindowsNative` なしで起動し、449書体・262ファミリーの列挙、
 メイリオのボールド イタリック選択（flags=3）、サイズ36の保持、テキスト入力と
 プロパティー再表示後の設定保持を確認しました。main/renderer とも旧フォントモジュールは
 ロードされず、通常終了後に所有プロセスの残留はありませんでした。

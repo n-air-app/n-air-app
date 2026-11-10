@@ -19,19 +19,24 @@ stage への接続は実装済みです。これはコードの状態であり�
 
 Windows x64、Node.js 24（既定24.22.1）または26、pnpm、Git、CMake/Ninja、Windows SDK と
 MSVC v143 14.44 x64/x86 が必要です。ルートと bin の依存を準備後、
-`native:setup` → `native:compile` → `native:start` の順に実行します。
-setup は入力準備・成功時のみの選択更新、compile は native と画面側のビルド・stage 更新、
+`pnpm run native:setup` → `pnpm run native:compile` → `pnpm run compile` → `pnpm start` の順に実行します。
+setup は入力準備・成功時のみの選択更新、native:compile は native のビルド・stage 更新、
+compile は N Air の画面側資産のビルド、
 start は検証済み stage の起動です。未選択・不整合時に OSN や旧 runtime へ戻りません。
 `compile`／`compile:production` 単独は native をビルドしません。
 
 start／stable／unstable／dev は `bin/start-bridge.js` で公式選択に対応する stage を検証・再利用します。
 `pnpm test` と `native:test:e2e` は同じ `bin/test-e2e.js` で公式 E2E stage を検証・配置します。
 いずれも準備済み native・アプリ資産が必要で、取得・native build は行いません。
-通常起動は普段のデータに書き込みます。隔離には `native:start -ProfilePath path` を使います。
+通常起動は普段のデータに書き込みます。隔離には `pnpm start --profile-path path` を使います。
+`pnpm start --check-only` は起動・プロファイル作成なしの検証、`pnpm start --refresh-stage` は
+同じ build の更新を stage に反映します。`--build-directory path` は公式 setup の選択と一致させ、
+`--node-directory path` は対応する Windows x64 Node のディレクトリを指定します。
+起動オプションは kebab-case に統一し、旧 PowerShell 起動スクリプトと `native:start` は廃止しました。
 ホットキー・デスクトップ採色は自前の `nair_windows.node` を必須とし、main／renderer はこの addon
 だけを使用します。通常 stage・配布・E2E の manifest に addon を含め、hash 検証済みの絶対パスを
 設定します。不在・改変・ロード失敗時はエラーとし、旧実装や build 直下へ戻りません。
-`-WindowsNative`（CLI `--windows-native`）は互換用 no-op で、指定の有無は動作を変えません。
+`--windows-native` は互換用 no-op で、指定の有無は動作を変えません。
 `color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
 `pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
 停止しており、実際の依存インストール完了は未確認です。これは撤去の実装済み状態であり、
@@ -149,10 +154,10 @@ dev-hosts は本番ドメイン（`*.nicovideo.jp` 等）を dev 環境ドメイ
 3. **コンパイルして起動する**
 
    ```bash
-   NAIR_DEV_HOSTS=1 pnpm compile && pnpm run native:start
+   NAIR_DEV_HOSTS=1 pnpm compile && pnpm start
    ```
 
-   コンパイル時に `dev-hosts.json` がプロジェクトルートに生成され、以後は **`pnpm run native:start` だけ**で dev 環境として起動します（`NAIR_DEV_HOSTS` の指定不要）。公式 bridge の setup／native build は事前に済ませてください。例の環境変数構文は bash 用です。
+   コンパイル時に `dev-hosts.json` がプロジェクトルートに生成され、以後は **`pnpm start` だけ**で dev 環境として起動します（`NAIR_DEV_HOSTS` の指定不要）。公式 bridge の setup／native build は事前に済ませてください。例の環境変数構文は bash 用です。
 
 4. **通常環境に戻す**
 
@@ -160,7 +165,7 @@ dev-hosts は本番ドメイン（`*.nicovideo.jp` 等）を dev 環境ドメイ
    pnpm compile   # NAIR_DEV_HOSTS なし
    ```
 
-   フラグなしでコンパイルすると `dev-hosts.json` が自動削除され、次回 `native:start` から本番環境として起動します。
+   フラグなしでコンパイルすると `dev-hosts.json` が自動削除され、次回 `pnpm start` から本番環境として起動します。
 
 ### パッケージビルド
 
@@ -204,8 +209,7 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 | `pnpm start:stable` / `pnpm start:unstable` | 指定チャンネルを同じ bridge launcher で起動                      |
 | `pnpm dev`                                  | webpack HMR サーバーと unstable の bridge launcher を並行実行    |
 | `pnpm run native:setup`                     | 公式入力の準備・検証・成功時の選択更新（build なし）             |
-| `pnpm run native:compile`                   | 選択済み native build・stage 更新・画面側 compile                |
-| `pnpm run native:start`                     | 検証済み公式 stage を起動（取得・build なし）                    |
+| `pnpm run native:compile`                   | 選択済み native build・stage 更新（アプリ資産のbuildなし）      |
 
 ### テスト・品質
 
