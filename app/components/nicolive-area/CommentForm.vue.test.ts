@@ -58,6 +58,8 @@ const TEST_COMMENT_MODIFIER: CommentModifier = {
 
 // Mock nicolive-logger
 const mockSendLogGif = jest_fn().mockName('sendLogGif').mockResolvedValue(undefined);
+// NicoliveFailure imports i18n, but this component test must not load native OBS.
+jest.mock('../../../obs-api', () => require('obs/compatibility-values'));
 jest.mock('services/nicolive-program/nicolive-logger', () => ({
   sendLogGif: mockSendLogGif,
 }));

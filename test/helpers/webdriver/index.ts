@@ -184,24 +184,15 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
       logLevel: CHROMEDRIVER_DEBUG ? 'debug' : 'silent',
       capabilities: {
         browserName: 'chrome',
-        // Electron 29's ChromeDriver does not provide a stable WebDriver BiDi
+        // Electron's ChromeDriver does not provide a stable WebDriver BiDi
         // session while application windows are being created and replaced.
         'wdio:enforceWebDriverClassic': true,
         'goog:chromeOptions': {
-          binary: path.join(
-            __dirname,
-            '..',
-            '..',
-            '..',
-            '..',
-            'node_modules',
-            '.bin',
-            'electron.cmd',
-          ),
+          binary: require('electron'),
           args: [
             ...appArgs,
             '--app=test-main.js',
-            `user-data-dir=${path.join(t.context.cacheDir, 'nair-client')}`,
+            `--user-data-dir=${path.join(t.context.cacheDir, 'nair-client')}`,
           ],
         },
       },
@@ -283,8 +274,8 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     }
     await killElectronInstances();
 
-    // Wait for crash-handler-process.exe and obs64.exe to exit before attempting
-    // cleanup. This ensures crash-handler.log and node-obs/logs/*.txt are closed
+    // Wait for obs_backend.exe to exit before attempting cleanup.
+    // This ensures its private stderr log is closed
     // before fs.rmSync attempts deletion.
     await waitForLogFileHandlesReleased();
 

@@ -26,14 +26,10 @@ process.env.NAIR_PRODUCT_NAME = pjson.buildProductName;
 
 console.log(`pjson.name = ${pjson.name}`); // DEBUG
 
-function getObsStudioNodeVersion() {
-  const osnVersionMatch = pjson.dependencies['obs-studio-node'].match(/\bosn-(\d+\.\d+\.\d+)/);
-  if (osnVersionMatch && osnVersionMatch.length > 1) {
-    return osnVersionMatch[1];
-  }
-  return null;
+if (process.env.NAIR_OBS_BACKEND && process.env.NAIR_OBS_BACKEND !== 'bridge') {
+  throw new Error('Only the official OBS bridge is supported');
 }
-const osnVersion = getObsStudioNodeVersion();
+process.env.NAIR_OBS_BACKEND = 'bridge';
 
 ////////////////////////////////////////////////////////////////////////////////
 // Modules and other Requires
@@ -223,35 +219,6 @@ async function clearCookies() {
   }
 }
 
-// 必要なDLLが足りないため、Visual C++ 再頒布可能パッケージを案内するダイアログを表示する
-
-async function showRequiredSystemComponentInstallGuideDialog() {
-  const result = await dialog.showMessageBox({
-    type: 'error',
-    title: `${pjson.buildProductName} の実行に必要なシステムコンポーネントが不足しています`,
-    message:
-      'Microsoftのウェブサイトから Visual C++ 再頒布可能パッケージ(x64)をインストールしてから再度起動してください。',
-    buttons: ['ブラウザでダウンロードする', 'ダウンロードページを開く', '何もせず終了'],
-    defaultId: 1,
-    cancelId: 2,
-    noLink: true,
-  });
-  switch (result.response) {
-    case 0:
-      await shell.openExternal('https://aka.ms/vc14/vc_redist.x64.exe');
-      break;
-    case 1:
-      await shell.openExternal(
-        'https://learn.microsoft.com/ja-jp/cpp/windows/latest-supported-vc-redist?view=msvc-170#latest-supported-redistributable-version',
-      );
-      break;
-    case 2:
-      break;
-  }
-  // 呼び出し元が exit を担う（crash-handler 起動前の呼び出しは app.exit() 直呼び、
-  // 起動後の呼び出しは exitWithCrashHandlerCleanup() 経由）
-}
-
 async function recollectUserSessionCookie() {
   // electron14->15 で SameSite 未指定 (unspecified) の cookie がフィルタされる問題へのパッチ。
   // API 呼び出しは session.cookies から読み取った値を X-Niconico-Session / Cookie ヘッダで
@@ -357,26 +324,15 @@ if (gotTheLock) {
 }
 
 const bridgeCrash = require('./main-process/bridge-crash');
-try {
-  const crashHandler = bridgeCrash.loadCrashHandler(process.env);
-  initialize(crashHandler);
-} catch (e) {
-  console.error('require crash-handler failed: ', e);
-  app.on('ready', async () => {
-    await showRequiredSystemComponentInstallGuideDialog();
-    app.exit(0);
-  });
-}
+initialize();
 
 remote.initialize();
 
-function initialize(crashHandler) {
+function initialize() {
   const { Updater } = require('./updater/Updater.js');
   const { randomUUID } = require('node:crypto');
   const windowStateKeeper = require('electron-window-state');
   const { URL } = require('node:url');
-
-  const pid = require('node:process').pid;
 
   app.commandLine.appendSwitch('force-ui-direction', 'ltr');
   process.env.IPC_UUID = `nair-${randomUUID()}`;
@@ -418,29 +374,8 @@ function initialize(crashHandler) {
   }
 
   ipcMain.on('get-latest-obs-log', (e) => {
-    const logDir = path.join(app.getPath('userData'), 'node-obs', 'logs');
-
-    // get the latest log file pattern: 'yyyy-mm-dd hh-mm-ss.txt'; sort by name
-    const files = fs.existsSync(logDir) ? fs.readdirSync(logDir) : [];
-    if (files.length === 0) {
-      e.returnValue = {
-        filename: 'no log file found',
-        data: null,
-      };
-      return;
-    }
-
-    files.sort();
-    const latestFilename = files.pop();
-    const latestPathname = path.join(logDir, latestFilename);
-
-    // get file body and return
-    const data = fs.readFileSync(latestPathname, 'utf8');
-    console.log('Read OBS log file:', latestPathname, data.length, 'bytes');
-    e.returnValue = {
-      filename: latestFilename,
-      data,
-    };
+    // Raw backend logs can contain credentials. Never send them to renderer/Sentry.
+    e.returnValue = bridgeCrash.getBackendLogForReport();
   });
 
   function getFileListRecursive(dir, prefix = '') {
@@ -457,13 +392,7 @@ function initialize(crashHandler) {
   }
 
   ipcMain.on('get-obs-plugin-files-list', (e) => {
-    const pluginDir = path.join(
-      app.getAppPath().replace('app.asar', 'app.asar.unpacked'),
-      'node_modules',
-      'obs-studio-node',
-      'obs-plugins',
-      '64bit',
-    );
+    const pluginDir = path.resolve(process.env.NAIR_OBS_BRIDGE_RUNTIME, '..', '..', 'obs-plugins', '64bit');
     console.log('get-obs-plugin-files-list:', pluginDir);
 
     const files = getFileListRecursive(pluginDir);
@@ -558,7 +487,7 @@ function initialize(crashHandler) {
   console.log('=================================');
   console.log('N Air');
   console.log(`Version: ${process.env.NAIR_VERSION}`);
-  console.log(`obs-studio-node version: ${osnVersion}`);
+  console.log('OBS backend: official bridge (30.2.3)');
   console.log(`OS: ${os.platform()} ${os.release()}`);
   console.log(`Arch: ${process.arch}`);
   console.log(`CPU: ${cpus[0].model}`);
@@ -628,23 +557,8 @@ function initialize(crashHandler) {
 
   const SentryElectron = require('@sentry/electron/main');
 
-  // crash-handler-process.exe を終了させてから app.exit() する。
-  // 直接 app.exit() を呼ぶと crash-handler.log がロックされたまま残り、
-  // 次の --clearCacheDir 再起動で EBUSY になる。
   function exitWithCrashHandlerCleanup(exitCode = 0) {
-    const enableCrashHandler = !process.env.DEV_SERVER || process.env.NAIR_DEBUG_CRASH_HANDLER;
-    if (enableCrashHandler && crashHandler) {
-      try {
-        crashHandler.terminateCrashHandler(pid);
-      } catch (e) {
-        console.error('[EXIT] Failed to terminate crash handler:', e);
-      }
-      // terminateCrashHandler は tryConnect (非同期 connect→write) を使うため、
-      // setTimeout でイベントループに逃がし送信完了の猶予を与える。
-      setTimeout(() => app.exit(exitCode), 500);
-    } else {
-      app.exit(exitCode);
-    }
+    app.exit(exitCode);
   }
 
   function handleFinishedReport() {
@@ -683,9 +597,7 @@ function initialize(crashHandler) {
       // sentry-trace ヘッダーで拒否される(Access-Control-Allow-Headersに含まれないため)。
       tracePropagationTargets: [],
     });
-    if (osnVersion) {
-      SentryElectron.getCurrentScope().setTag('obs-studio-node', osnVersion);
-    }
+    SentryElectron.getCurrentScope().setTag('obs-backend', 'official-bridge-30.2.3');
 
     crashReporter.start({
       productName: 'n-air-app',
@@ -751,34 +663,8 @@ function initialize(crashHandler) {
       }
       await recollectUserSessionCookie();
     }
-    const isDevMode = process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test';
-    let crashHandlerLogPath = '';
-    if (process.env.NODE_ENV !== 'production' || !!process.env.SLOBS_PREVIEW) {
-      crashHandlerLogPath = app.getPath('userData');
-    }
-
-    if (process.env.NAIR_OBS_BACKEND === 'bridge') {
-      bridgeCrash.configureBackendCrashDirectory(app.getPath('userData'));
-    }
-
-    if (!process.env.DEV_SERVER && crashHandler) {
-      crashHandler.startCrashHandler(
-        app.getAppPath(),
-        process.env.NAIR_VERSION,
-        isDevMode.toString(),
-        crashHandlerLogPath,
-        process.IPC_UUID,
-      );
-      crashHandler.registerProcess(pid, false);
-
-      ipcMain.on('register-in-crash-handler', (event, arg) => {
-        crashHandler.registerProcess(arg.pid, arg.critical);
-      });
-
-      ipcMain.on('unregister-in-crash-handler', (event, arg) => {
-        crashHandler.unregisterProcess(arg.pid);
-      });
-    }
+    bridgeCrash.configureBackendCrashDirectory(app.getPath('userData'));
+    bridgeCrash.configureBackendLog(app.getPath('userData'));
 
     const { resolveWindowBounds } = require('./main-process/window-startup-state');
 
@@ -935,7 +821,7 @@ function initialize(crashHandler) {
       }, 0);
     });
 
-    // Initialize the keylistener (the opt-in addon is owned by the main process).
+    // Initialize the required Windows addon in the main process only.
     const windowsNative = require('./main-process/windows-native');
     let keyHook;
     try {
@@ -943,11 +829,7 @@ function initialize(crashHandler) {
       keyHook.startHook();
     } catch (e) {
       console.error('Exception while loading the key listener', e);
-      if (windowsNative.isEnabled()) {
-        dialog.showErrorBox('Windows addon の初期化に失敗しました', String(e));
-      } else {
-        await showRequiredSystemComponentInstallGuideDialog();
-      }
+      dialog.showErrorBox('Windows addon の初期化に失敗しました', String(e));
       exitWithCrashHandlerCleanup();
       return;
     }
@@ -1100,17 +982,6 @@ function initialize(crashHandler) {
       });
     });
 
-    if (isDevMode) {
-      // require('devtron').install();
-      // Vue dev tools appears to cause strange non-deterministic
-      // interference with certain NodeJS APIs, especially asynchronous
-      // IO from the renderer process.  Enable at your own risk.
-      // const devtoolsInstaller = require('electron-devtools-installer');
-      // devtoolsInstaller.default(devtoolsInstaller.VUEJS_DEVTOOLS);
-      // setTimeout(() => {
-      //   openDevTools();
-      // }, 10 * 1000);
-    }
   }
 
   const haDisableFile = path.join(app.getPath('userData'), 'HADisable');

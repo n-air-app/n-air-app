@@ -3,7 +3,7 @@ import path from 'path';
 
 import * as remote from '@electron/remote';
 import { IObsListInput, TObsFormData, TObsValue } from 'components/obs/inputs/ObsInput';
-import { EFontStyle } from 'obs-studio-node';
+import { EFontStyle } from 'obs/compatibility-values';
 import { Inject } from 'services/core/injector';
 import { CustomizationService } from 'services/customization';
 import { FontLibraryService } from 'services/font-library';

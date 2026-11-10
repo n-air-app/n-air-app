@@ -6,23 +6,16 @@ let nextPickerId = 0;
 const methods = [
   'startHook', 'stopHook', 'registerCallback', 'unregisterCallback',
   'unregisterAllCallbacks', 'getScreenPixel', 'getCursorScreenPoint',
+  'startColorPicker', 'stopColorPicker',
 ];
-
-function isEnabled() {
-  return process.env.NAIR_WINDOWS_ADDON !== undefined;
-}
 
 function getKeyHook() {
   if (keyHook) return keyHook;
-  if (!isEnabled()) {
-    keyHook = require('node-libuiohook');
-    return keyHook;
-  }
 
   const addonPath = process.env.NAIR_WINDOWS_ADDON;
   if (process.platform !== 'win32' || !addonPath || !path.isAbsolute(addonPath)
-      || path.extname(addonPath).toLowerCase() !== '.node') {
-    throw new Error('NAIR_WINDOWS_ADDON must be an absolute .node path on Windows');
+      || path.basename(addonPath).toLowerCase() !== 'nair_windows.node') {
+    throw new Error('NAIR_WINDOWS_ADDON is required and must be an absolute path to nair_windows.node on Windows');
   }
   try {
     const addon = require(addonPath);
@@ -40,12 +33,8 @@ function getKeyHook() {
 
 function startColorPicker(callback, webContentsId) {
   if (typeof callback !== 'function') throw new TypeError('Expected color picker callback');
-  if (!isEnabled()) throw new Error('Native color picker requires NAIR_WINDOWS_ADDON');
   if (picker) throw new Error('Screen color picker is already active');
   const addon = getKeyHook();
-  if (typeof addon.startColorPicker !== 'function' || typeof addon.stopColorPicker !== 'function') {
-    throw new Error('Windows addon does not support the screen color picker');
-  }
   const owner = webContentsId === undefined ? undefined : require('electron').webContents.fromId(webContentsId);
   if (webContentsId !== undefined && (!owner || owner.isDestroyed())) {
     throw new Error('Screen color picker owner is unavailable');
@@ -85,4 +74,4 @@ function stopColorPicker(id) {
   getKeyHook().stopColorPicker();
 }
 
-module.exports = { getKeyHook, isEnabled, startColorPicker, stopColorPicker };
+module.exports = { getKeyHook, startColorPicker, stopColorPicker };

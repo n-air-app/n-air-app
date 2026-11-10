@@ -97,7 +97,9 @@ describe('ObsIpcHealthService', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockRelaunch).toHaveBeenCalledTimes(1);
+    expect(mockNativeRelaunch).toHaveBeenCalledTimes(1);
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockRelaunch).not.toHaveBeenCalled();
   });
 
   test('bridgeの再起動は切断済みlibobsのshutdownを待たず終了する', async () => {

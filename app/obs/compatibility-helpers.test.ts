@@ -1,7 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { runInNewContext } from 'node:vm';
-
 import { BridgeError, BridgeRequest, BridgeSession, BridgeValue } from './bridge-session';
 import { type CompatibilityFilterInfo, type CompatibilitySourceInfo, createCompatibilityHelpers } from './compatibility-helpers';
 import { createSceneFacade, SceneItemInfo } from './scene-facade';
@@ -144,7 +140,7 @@ test('getSourcesSize preserves duplicates and order and omits missing sources wi
   ]);
 });
 
-test('empty and non-array arguments preserve OSN behavior without requests', () => {
+test('empty and non-array arguments preserve the helper contract without requests', () => {
   const { helpers, scene, calls } = setup();
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});
   for (const value of [[], null, undefined, {}, 'invalid']) {
@@ -156,7 +152,7 @@ test('empty and non-array arguments preserve OSN behavior without requests', () 
   expect(calls()).toEqual([]);
 });
 
-test('helpers match module.js behavior using plain factories without loading its native addon', () => {
+test('plain factories satisfy an independent helper fixture without a native addon', () => {
   function factories() {
     const input = {
       audioMixers: 1, width: 12, height: 34, outputFlags: 3,
@@ -169,28 +165,22 @@ test('helpers match module.js behavior using plain factories without loading its
       FilterFactory: { create: jest.fn(() => filter) }, input, filter,
     };
   }
-  const legacy = factories();
   const bridge = factories();
-  const exports: Record<string, (...args: unknown[]) => unknown> = {};
-  const fakeObs = { Input: legacy.InputFactory, Filter: legacy.FilterFactory, IPC: { setServerPath: jest.fn() } };
-  runInNewContext(readFileSync(resolve(__dirname, '../../node_modules/obs-studio-node/module.js'), 'utf8'), {
-    exports, __dirname,
-    require: (name: string) => {
-      if (name === './obs_studio_client.node') return fakeObs;
-      if (name === 'path') return { resolve: (...parts: string[]) => parts.join('\\') };
-      if (name === 'fs') return { existsSync: () => false };
-      throw new Error(`Unexpected dependency: ${name}`);
-    },
-    console,
-  });
   const helpers = createCompatibilityHelpers(bridge as unknown as Parameters<typeof createCompatibilityHelpers>[0]);
   const info = { ...sourceInfo(), deinterlaceMode: 2, deinterlaceFieldOrder: 1, filters: [{ type: 'filter', name: 'filter', settings: {}, enabled: false }] };
-  exports.createSources([info]);
-  helpers.createSources([info]);
-  for (const property of ['muted', 'volume', 'syncOffset', 'deinterlaceMode', 'deinterlaceFieldOrder']) {
-    expect((bridge.input as unknown as Record<string, unknown>)[property]).toEqual((legacy.input as unknown as Record<string, unknown>)[property]);
-  }
-  expect(bridge.filter.enabled).toBe(legacy.filter.enabled);
+  expect(helpers.createSources([info])).toEqual([bridge.input]);
+  expect(bridge.InputFactory.create).toHaveBeenCalledWith('test', 'source', { text: 'あ' });
+  expect(bridge.input).toMatchObject({
+    muted: false, volume: 1, syncOffset: { sec: 0, nsec: 0 },
+    deinterlaceMode: 2, deinterlaceFieldOrder: 1,
+  });
+  expect(bridge.FilterFactory.create).toHaveBeenCalledWith('filter', 'filter', {});
+  expect(bridge.input.addFilter).toHaveBeenCalledWith(bridge.filter);
+  expect(bridge.filter.enabled).toBe(false);
   expect(bridge.filter.release).toHaveBeenCalledTimes(1);
-  expect(helpers.getSourcesSize(['source'])).toEqual(exports.getSourcesSize(['source']));
+  expect(helpers.getSourcesSize(['source', 'source'])).toEqual([
+    { name: 'source', width: 12, height: 34, outputFlags: 3 },
+    { name: 'source', width: 12, height: 34, outputFlags: 3 },
+  ]);
+  expect(bridge.InputFactory.fromName.mock.calls).toEqual([['source'], ['source']]);
 });

@@ -1,6 +1,5 @@
-import type { IVideo } from 'obs-studio-node';
-
 import { BridgeError, BridgeRequest, BridgeSession, BridgeValue } from './bridge-session';
+import type { IVideo } from './compatibility-contract';
 import { createVideoFacade, resolveVideoContext, VideoContext, VideoInfo } from './video-facade';
 
 const info: VideoInfo = {

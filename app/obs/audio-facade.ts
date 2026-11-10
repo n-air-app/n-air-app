@@ -1,6 +1,5 @@
-import type { IInput } from 'obs-studio-node';
-
 import { BridgeError, BridgeHandle, BridgeSession, BridgeValue } from './bridge-session';
+import type { IInput } from './compatibility-contract';
 import { InputSource, resolveInputSource } from './source-facade';
 
 export interface VolmeterCallbackInfo {

@@ -17,10 +17,11 @@ beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-e2e-environment-'));
   const runtime = path.join(directory, 'runtime', 'bin', '64bit');
   fs.mkdirSync(runtime, { recursive: true });
-  const files = ['obs_bridge.node', 'runtime/bin/64bit/obs_backend.exe', 'runtime/bin/64bit/obs.dll',
+  const files = ['obs_bridge.node', 'nair_windows.node', 'runtime/bin/64bit/obs_backend.exe', 'runtime/bin/64bit/obs.dll',
     'runtime/bin/64bit/official-runtime-provenance.json'].map(file => path.normalize(file));
   for (const file of files) fs.writeFileSync(path.join(directory, file), file);
   environment = { NAIR_OBS_BACKEND: 'bridge', NAIR_OBS_BRIDGE_ADDON: path.join(directory, 'obs_bridge.node'),
+    NAIR_WINDOWS_ADDON: path.join(directory, 'nair_windows.node'),
     NAIR_OBS_BRIDGE_BACKEND: path.join(runtime, 'obs_backend.exe'), NAIR_OBS_BRIDGE_RUNTIME: runtime };
   manifest = { version: 1, backend: 'bridge', supplier: 'official', runtimeDirectory: 'runtime/bin/64bit',
     files: files.map(file => ({ path: file, sha256: hash(Buffer.from(file)) })) };
@@ -28,16 +29,40 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-test.each([undefined, 'osn'])('OSN keeps the isolated test profile and ignores bridge variables: %s', backend => {
-  expect(createE2eEnvironment({ NAIR_OBS_BACKEND: backend, NAIR_OBS_BRIDGE_ADDON: 'ignored',
-    NAIR_CACHE_DIR: 'normal-profile', NAIR_WINDOWS_ADDON: 'ignored' }, 'test-profile'))
-    .toEqual({ NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile', NAIR_OBS_BACKEND: 'osn' });
+test('unconfigured default fails instead of loading OSN', () => {
+  expect(() => createE2eEnvironment({}, 'test-profile')).toThrow('NAIR_OBS_BRIDGE_ADDON');
+});
+
+test('default backend is the verified official bridge', () => {
+  const inherited = { ...environment };
+  delete inherited.NAIR_OBS_BACKEND;
+  expect(createE2eEnvironment(inherited, 'test-profile'))
+    .toEqual({ ...environment, NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile' });
 });
 
 test('bridge forwards only explicit runtime configuration, not credentials or a normal profile', () => {
-  expect(createE2eEnvironment({ ...environment, NAIR_CACHE_DIR: 'normal-profile', SECRET: 'ignored' }, 'test-profile'))
-    .toEqual({ ...environment, NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile',
-      NAIR_OBS_BRIDGE_STDERR_PATH: path.resolve('test-profile', 'obs-backend-stderr.log') });
+  expect(createE2eEnvironment({ ...environment, NAIR_CACHE_DIR: 'normal-profile', SECRET: 'ignored',
+    ELECTRON_RUN_AS_NODE: '1', NAIR_OBS_BRIDGE_STDERR_PATH: 'private-log',
+    NAIR_OBS_BRIDGE_CRASH_DIR: 'private-dumps', NAIR_WINDOWS_ADDON: 'ignored' }, 'test-profile'))
+    .toEqual({ ...environment, NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile' });
+});
+
+test.each([undefined, '', '0', 'unverified-build-addon'])('E2E derives the Windows addon from the verified package, not %s', inherited => {
+  const input = { ...environment, NAIR_WINDOWS_ADDON: inherited };
+  expect(createE2eEnvironment(input, 'test-profile').NAIR_WINDOWS_ADDON).toBe(path.join(directory, 'nair_windows.node'));
+  expect(input.NAIR_WINDOWS_ADDON).toBe(inherited);
+});
+
+test.each(['missing', 'modified', 'unlisted', 'omitted'])('E2E rejects %s Windows addon without inherited fallback', mode => {
+  const addon = path.join(directory, 'nair_windows.node');
+  if (mode === 'missing' || mode === 'omitted') fs.unlinkSync(addon);
+  if (mode === 'modified') fs.writeFileSync(addon, 'modified');
+  if (mode === 'unlisted' || mode === 'omitted') {
+    manifest.files = manifest.files.filter(file => file.path !== 'nair_windows.node');
+    writeManifest();
+  }
+  environment.NAIR_WINDOWS_ADDON = 'unverified-build-addon';
+  expect(() => createE2eEnvironment(environment, 'test-profile')).toThrow(/nair_windows\.node/);
 });
 
 test.each(['streamlabs', 'upstream', undefined])('explicit E2E paths reject unsupported supplier %s', supplier => {
@@ -60,13 +85,14 @@ test('E2E rejects modified staged binaries and invalid manifest hashes', () => {
 });
 
 test('Windows system and temporary directories survive the isolated environment', () => {
-  expect(createE2eEnvironment({ SYSTEMROOT: 'C:\\Windows', windir: 'C:\\Windows',
+  expect(createE2eEnvironment({ ...environment, SYSTEMROOT: 'C:\\Windows', windir: 'C:\\Windows',
     TEMP: 'C:\\Temp', TMP: 'C:\\Temp', PATH: 'ignored', SECRET: 'ignored' }, 'test-profile'))
-    .toEqual({ NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile', NAIR_OBS_BACKEND: 'osn',
+    .toEqual({ ...environment, NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile',
       SystemRoot: 'C:\\Windows', WINDIR: 'C:\\Windows', TEMP: 'C:\\Temp', TMP: 'C:\\Temp' });
 });
 
 test('incomplete bridge configuration and unknown selection fail without OSN fallback', () => {
   expect(() => createE2eEnvironment({ NAIR_OBS_BACKEND: 'bridge' }, 'test-profile')).toThrow('NAIR_OBS_BRIDGE_ADDON');
+  expect(() => createE2eEnvironment({ NAIR_OBS_BACKEND: 'osn' }, 'test-profile')).toThrow('only the official bridge');
   expect(() => createE2eEnvironment({ NAIR_OBS_BACKEND: 'unknown' }, 'test-profile')).toThrow('Unknown E2E OBS backend');
 });

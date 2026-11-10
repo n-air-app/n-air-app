@@ -1,7 +1,6 @@
-import type { IFader, IVolmeter } from 'obs-studio-node';
-
 import { createAudioFacade, Fader, Volmeter } from './audio-facade';
 import { BridgeError, BridgeRequest, BridgeSession, BridgeValue } from './bridge-session';
+import type { IFader, IVolmeter } from './compatibility-contract';
 import { createSourceFacade } from './source-facade';
 
 function setup() {

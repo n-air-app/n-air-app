@@ -6,7 +6,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 N Air is an Electron-based desktop streaming application for niconico live streaming, forked from Streamlabs OBS. It combines Vue.js frontend with native OBS streaming capabilities, specifically tailored for Japanese live streaming needs.
 
-**Tech Stack:** Electron 44.5.1, Vue.js 3.5.34, TypeScript 5.5.4, OBS Studio Node, Webpack 5
+**Tech Stack:** Electron 44.7.2, Vue.js 3.5.42, TypeScript 6.0.3, official OBS 30.2.3 bridge, Webpack 5
+
+**OSN removal status:** The working tree uses the official-only bridge for product
+loading, startup, E2E and packaging. `package.json` / `pnpm-lock.yaml` no longer
+include `obs-studio-node` / `crash-handler`; the legacy `postinstall` and
+`additional/additional.json` / `additional/main.mjs` are removed. OBS types/enums
+are app-owned, without OSN declaration imports. Normal start/channel/dev commands
+use `bin/start-bridge.js`, and test commands use verified official E2E staging.
+This is implementation status, not clean-install or full native acceptance:
+`pnpm install --frozen-lockfile` was blocked by `EBUSY` on Electron's
+`default_app.asar`. Local OSN/crash-handler directories are absent, but native
+E2E/new packaging after removal remain unverified. The 2026-11-10 native rebuild
+succeeded; the latest full CTest run passed 37/38, with an intermittent setup
+selection-file replacement failure still unresolved. Existing provenance
+mismatches must remain visible; preserve inputs/build trees and never rewrite receipts.
+`licenseReview.releaseReady: false` remains mandatory. Use the `native:*` workflow
+below to prepare/build the prerequisites for normal startup and testing.
+Historical restoration is documented in [docs/obs-osn-restore.md](docs/obs-osn-restore.md);
+it is not a supported fallback or an instruction to reinstall OSN alone.
 
 ## Development Commands
 
@@ -25,12 +43,12 @@ pnpm install --dir bin  # Required for pnpm start
 
 ```bash
 pnpm run compile    # Build development assets
-pnpm start          # Run application
+pnpm start          # Auto-select stable/unstable through the verified bridge launcher
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
 pnpm run native:setup # Prepare/select official prebuilt OBS 30.2.3 (experimental; Windows x64; no OBS build)
 pnpm run native:compile # Build native bridge, then compile app assets
-pnpm run native:start # Opt-in bridge using the CMake-selected runtime
+pnpm run native:start # Official bridge using the CMake-selected runtime
 pnpm run native:test # Run CTest against the built native bridge (no build/download)
 ```
 
@@ -40,8 +58,10 @@ Setup selects a preset and binary directory in `.local/obs-bridge-selection.json
 The only bridge supplier is official prebuilt OBS 30.2.3, using `obs-bridge-official`,
 `.local/obs-official-30.2.3-inputs`, and `native/obs-bridge/build-official-30.2.3-ninja`.
 The Streamlabs portable/mux and source-built upstream bridge configurations are removed.
-A failed setup leaves the previous selection unchanged. Normal `pnpm start`, `pnpm test`,
-and package builds without an explicit bridge opt-in retain legacy OSN.
+A failed setup leaves the previous selection unchanged. Product startup and packaging
+support only the official bridge; explicit `osn` and unknown backend values are rejected.
+Normal start/channel/dev commands use the verified bridge launcher; test commands
+use official E2E staging, not direct Electron or an unstaged test runner.
 Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
 using the same verified deployment as electron-builder, and runs `pnpm run compile`.
 Start verifies and reuses the existing stage, never loading from the build directory.
@@ -64,14 +84,25 @@ Real editor behavior/new packaging remain unverified; `dist` still contains the 
 Start uses verified staged build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
 To isolate data, pass `-ProfilePath path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `-ProfilePath` is specified.
-Pass `-WindowsNative` to explicitly try the separate `nair_windows.node` hotkey addon
-and its desktop-wide screen color picker; existing key/color native packages remain the default.
+The separate, app-owned `nair_windows.node` is mandatory for hotkeys and the
+desktop-wide screen color picker in every startup mode. Main and renderer use only
+this addon; missing paths or load failures are errors, with no legacy key/color fallback.
+Development stage, packaging and E2E require the addon in the hashed manifest and
+set `NAIR_WINDOWS_ADDON` to its verified staged/package absolute path, overriding
+inherited values. `-WindowsNative` (CLI `--windows-native`) remains a compatibility no-op.
+`color-picker` / `node-libuiohook` dependencies are removed from `package.json`
+and `pnpm-lock.yaml`; the manifest/lockfile removal is implemented.
+`pnpm install` updated the lockfile but stopped with `EBUSY` on Electron's
+`default_app.asar`, so actual dependency installation completion remains unverified.
+Historical opt-in desktop tests do not establish acceptance of the mandatory default:
+The 2026-11-10 native rebuild and focused Windows/Electron tests succeeded;
+full product runtime/E2E and new packaging acceptance remain unverified.
 Font enumeration and file metadata use Windows WPF and JS in all startup modes,
 without font-manager/node-fontinfo native binaries. Windows PowerShell/WPF is required
 for the installed font selector.
-Bridge startup replaces the old crash-handler with main-process renderer monitoring
+Startup replaces the old crash-handler with main-process renderer monitoring
 and local-only backend minidumps under userData/CrashDumps/obs-backend.
-Legacy OSN startup retains the old handler. Backend dumps may contain credentials:
+There is no legacy crash-handler startup branch. Backend dumps and raw logs may contain credentials:
 never upload/share them and delete them after investigation. Forced termination does not generate a dump.
 After compiling, `native:test` runs all CTest tests serially
 with failure output and fails if no tests are found, without downloading or building.
@@ -79,25 +110,36 @@ Use `-TestRegex '^transport$'` to select tests; `-PresetName` must match the off
 For individual rebuilds/tests, VS Code CMake Tools is also available.
 `compile` builds only Webpack assets.
 The official bridge build requires the separately installed
-MSVC v143 14.44 (VS 2022 17.14) toolset; setup refuses unverified newer toolsets.
+MSVC v143 14.44.35207 (VS 2022 17.14 family) toolset on a VS 2026 (18.x) host,
+Windows SDK 10.0.26100.0 and VS-bundled CMake >= 4.1.0.
+Setup refuses other hosts and unverified newer toolsets. The current `windows-2022`
+CI jobs do not provision this pinned host/toolchain, so native CI acceptance is blocked.
 Setup-generated inputs and local presets are not committed. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
 
 **Build & Package:**
 
 ```bash
 pnpm run compile:production     # Production build
-pnpm run package                # Package for distribution (stable)
-pnpm run package:public-unstable  # Package unstable build
+pnpm run package:local          # Local package verification from an existing official build
+pnpm run package                # Stable distribution: blocked pending release review
+pnpm run package:public-unstable  # Unstable distribution: blocked pending release review
 pnpm run install:dist            # Install + launch whatever installer is already in dist/ unattended (any package:* output)
 pnpm run package:local:install   # compile:production + package:local + install:dist chained
 ```
 
 > **Note:** `install:dist` and `package:local:install` show a UAC elevation prompt once (the NSIS installer requires `perMachine: true`), so they cannot run fully unattended in CI or a background agent session — only run them when a human is present to click through the UAC prompt.
 
+Packaging always verifies/stages the official bridge; `NAIR_OBS_BACKEND=bridge`
+is no longer an opt-in requirement. It does not acquire inputs or build native products.
+Public and internal configurations and the release script are gated by
+`licenseReview.releaseReady: false`; local packaging is not publication acceptance.
+RTVC is acquired independently with pinned hashes; Spout helpers/locales come from
+pinned plugin/SDK sources, never the installed OSN package.
+
 **Testing:**
 
 ```bash
-pnpm test           # OSN E2E/API suite (i18n check + TypeScript compile + node:test)
+pnpm test           # i18n + test TypeScript compile + verified official E2E/API staging
 pnpm run native:test:e2e # Selected bridge E2E/API suite (same checks; supports --test-name-pattern)
 pnpm run native:test # Native bridge CTest (uses existing build)
 pnpm run test:unit  # Unit tests (Jest for app + bin)
@@ -128,7 +170,10 @@ pnpm format         # ESLint fix + Stylelint fix + sort-package-json
 - `app/components/shared/` - Reusable components
 - `app/components/windows/` - Window management
 
-**OBS Integration:** Native OBS Studio Node bindings for video streaming, source management, scene collections, and filters
+**OBS Integration:** App-owned synchronous types/enums in `app/obs/compatibility-contract.ts`
+and `compatibility-values.ts`, exposed through `obs-api`. The communication-only
+`obs_bridge.node` talks to separate `obs_backend.exe` / official libobs; the main
+window owns the backend and child windows use reference/service RPC.
 
 **Multi-Window Architecture:** Main window + child windows with IPC communication via Electron Remote
 
@@ -241,13 +286,17 @@ test("service behavior", () => {
 
 ## Dependencies Notes
 
-**Native Modules:** Several native dependencies hosted on GitHub releases (obs-studio-node, font-manager, etc.)
+**Native Modules:** Official bridge products are prepared separately from pnpm dependencies.
+App-owned `nair_windows.node` is the mandatory key/color implementation, independent of libobs.
+Do not use `color-picker` / `node-libuiohook` as a fallback or reinstall them for startup;
+the replacement policy removes those dependencies. WPF/JS replaces font-manager/node-fontinfo.
+OSN/crash-handler dependencies and legacy additional processing are removed; neither is a supported runtime path.
 **Package Manager:** Must use pnpm (managed via Corepack), lockfiles committed (pnpm-lock.yaml at root and bin/)
 **Node Version:** Build tooling accepts Node.js 24 (>=24.14.0) or 26. Node.js 24.22.1 remains the default pinned in `.node-version` and used by CI (`actions/setup-node`'s `node-version-file`). Bridge setup downloads the fixed Node.js 24.22.1 SDK independently of the executing Node version; Electron's bundled runtime and `@types/node` remain on Node.js 24. Node.js 26 validation does not replace full build/package acceptance on the default version.
-**`@types/node` version:** Intentionally pinned to the Node.js 24 major (see `.github/dependabot.yml` ignore rule), independent of the tooling Node version above. `app/` code runs inside Electron's bundled Node.js runtime, not the tooling Node — Electron 44.5.1 bundles Node.js 24.21.0, so `@types/node` must track that major to avoid type-checking against Node APIs that don't actually exist in the running Electron process. Bump this only alongside an Electron major upgrade that changes the bundled Node version.
+**`@types/node` version:** Intentionally pinned to the Node.js 24 major (see `.github/dependabot.yml` ignore rule), independent of the tooling Node version above. `app/` code runs inside Electron's bundled Node.js runtime, not the tooling Node — the recorded Electron 44.7.2 validation used bundled Node.js 24.21.0, so `@types/node` must track that major to avoid type-checking against Node APIs that don't actually exist in the running Electron process. Bump this only alongside an Electron major upgrade that changes the bundled Node version.
 **Manually-managed dependencies:** `electron`, `electron-chromedriver`, `electron-builder`, `electron-updater`, `@sentry/electron`, and `@sentry/vue` are excluded from Dependabot (see `.github/dependabot.yml` ignore rule) and must be updated manually, each for a different reason:
 
-- `electron`: obs-studio-node 0.25.56 uses Node-API (NAPI_VERSION=7), so a different Electron major does not necessarily require rebuilding it. Its distributed binary and the other native addons were verified to load under Electron 44.5.1, including OSN IPC and renderer/@electron/remote access. This does not guarantee full OBS/streaming compatibility: manually verify startup, sources, recording/streaming, shutdown, and packaged output before releasing an Electron upgrade.
+- `electron`: verify the bridge Node-API addon, separate backend, main/child RPC and remaining native addons against the actual bundled runtime. Historical OSN binary-load checks are not acceptance of the official-only migration. Manually verify startup, sources, recording/streaming, shutdown, and packaged output before releasing an Electron upgrade.
 - `electron-chromedriver`: the ChromeDriver build for E2E tests, which must always match the `electron` version exactly — bumped together with it.
 - `electron-builder` / `electron-updater`: a past update once broke the packaged app so it could no longer run after installation, so these are now bumped only with careful manual verification of the packaged output.
 - `@sentry/electron` / `@sentry/vue`: `@sentry/electron`'s version pairs 1:1 with an internal SDK version shared by the browser-side SDKs (`@sentry/vue`, etc.), but the version numbers themselves don't match (e.g. electron 7.x ↔ vue 10.x), so updating them independently risks a runtime mismatch that Dependabot can't account for. `@sentry/webpack-plugin` is unaffected — it's a build-time sourcemap-upload tool with no version pairing constraint, so it updates normally via the regular minor/patch group.

@@ -1,8 +1,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-function loadCrashHandler(env, load = require) {
-  return env.NAIR_OBS_BACKEND === 'bridge' ? null : load('crash-handler');
+function getBackendLogForReport() {
+  // SourcesService attaches the IPC response to Sentry. Never expose raw logs.
+  return { filename: 'local-only OBS bridge log', data: null };
+}
+
+function configureBackendLog(userData, env = process.env) {
+  delete env.NAIR_OBS_BRIDGE_STDERR_PATH;
+  const directory = path.join(userData, 'Logs', 'obs-backend');
+  fs.mkdirSync(directory, { recursive: true });
+  // The native transport creates this unique file using CREATE_NEW. Do not pre-create it.
+  env.NAIR_OBS_BRIDGE_STDERR_PATH = path.join(directory, `${Date.now()}-${process.pid}-${require('node:crypto').randomUUID()}.log`);
+  return env.NAIR_OBS_BRIDGE_STDERR_PATH;
 }
 
 function configureBackendCrashDirectory(userData, env = process.env) {
@@ -47,4 +57,4 @@ function watchRenderer(window, { app, dialog, isClosing, report, state = { handl
   return onGone;
 }
 
-module.exports = { loadCrashHandler, configureBackendCrashDirectory, watchRenderer };
+module.exports = { getBackendLogForReport, configureBackendLog, configureBackendCrashDirectory, watchRenderer };

@@ -6,7 +6,7 @@ import {
   TObsFormData,
   TObsValue,
 } from 'components/obs/inputs/ObsInput';
-import { EOrderMovement } from 'obs-studio-node';
+import { EOrderMovement } from 'obs/compatibility-values';
 import { $t } from 'services/i18n';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
@@ -145,6 +145,7 @@ export class SourceFiltersService extends Service {
   ) {
     const source = this.sourcesService.getSource(sourceId)!;
     const obsFilter = obs.FilterFactory.create(filterType, filterName, settings || {});
+    if (!obsFilter) throw new Error(`Failed to create OBS filter: ${filterName} (${filterType})`);
 
     const obsSource = source.getObsInput();
     obsSource.addFilter(obsFilter);

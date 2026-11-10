@@ -6,34 +6,33 @@ jest.mock('./NamedPipeClient');
 
 beforeEach(() => jest.clearAllMocks());
 
-test.each([undefined, 'osn'])('legacy selection %s uses the existing named pipe', async backend => {
-  const native = jest.fn();
+test.each([undefined, 'bridge'])('selection %s uses native substream without a named pipe', async backend => {
+  const native = jest.fn(() => ({ status: 'stopped' }));
   const client = new SubstreamClient(backend, native);
-  const pipe = (NamedPipeClient as jest.MockedClass<typeof NamedPipeClient>).mock.instances[0];
-  (pipe.call as jest.Mock).mockResolvedValue({ status: 'stopped' });
-  expect(NamedPipeClient).toHaveBeenCalledWith('\\\\.\\pipe\\NAirSubstream');
+  expect(NamedPipeClient).not.toHaveBeenCalled();
   await expect(client.call('status')).resolves.toEqual({ status: 'stopped' });
-  expect(pipe.call).toHaveBeenCalledWith('status', {});
-  expect(native).not.toHaveBeenCalled();
+  expect(native).toHaveBeenCalledWith('status', {});
   client.close();
-  expect(pipe.close).toHaveBeenCalled();
+});
+
+test.each(['osn', 'unknown'])('rejects backend %s', backend => {
+  expect(() => new SubstreamClient(backend)).toThrow('official bridge');
+  expect(NamedPipeClient).not.toHaveBeenCalled();
 });
 
 test('bridge selection dispatches the same command and parameters without opening the legacy pipe', async () => {
   const native = jest.fn(() => ({ result: 'OK' }));
   const client = new SubstreamClient('bridge', native);
-  const pipe = (NamedPipeClient as jest.MockedClass<typeof NamedPipeClient>).mock.instances[0];
   const argument = { service: { server: 'rtmp://127.0.0.1/live', key: 'synthetic' } };
   await expect(client.call('start', argument)).resolves.toEqual({ result: 'OK' });
   expect(native).toHaveBeenCalledWith('start', argument);
-  expect(pipe.call).not.toHaveBeenCalled();
+  expect(NamedPipeClient).not.toHaveBeenCalled();
 });
 
 test('native transport failure never falls back to OSN or the old plugin', async () => {
   const client = new SubstreamClient('bridge', () => { throw new Error('Disconnected'); });
-  const pipe = (NamedPipeClient as jest.MockedClass<typeof NamedPipeClient>).mock.instances[0];
   await expect(client.call('status')).rejects.toThrow('Disconnected');
-  expect(pipe.call).not.toHaveBeenCalled();
+  expect(NamedPipeClient).not.toHaveBeenCalled();
 });
 
 test('missing native extension is an explicit error', async () => {

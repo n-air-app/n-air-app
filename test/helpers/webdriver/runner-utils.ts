@@ -226,10 +226,9 @@ async function getRawElectronTasks() {
   return tasks.filter(
     (task: any) =>
       task.imageName === 'electron.exe' ||
-      task.imageName === 'crash-handler-process.exe' ||
-      // obs64.exe holds an open handle on node-obs/logs/*.txt until it exits;
+      // obs_backend.exe holds the private stderr log until it exits;
       // without waiting for it, cleanup can hit EBUSY on Windows.
-      task.imageName === 'obs64.exe',
+      task.imageName === 'obs_backend.exe',
   );
 }
 
@@ -264,10 +263,9 @@ export async function killElectronInstances() {
   })));
 }
 
-// Processes that keep an open handle on files under the cache dir (e.g.
-// node-obs/logs/*.txt, crash-handler.log) until they exit. Cleanup must wait
+// Processes that keep an open handle on private backend logs until they exit. Cleanup must wait
 // for these to fully exit, or fs.rmSync can fail with EBUSY on Windows.
-const LOCK_HOLDING_IMAGE_NAMES = ['crash-handler-process.exe', 'obs64.exe'];
+const LOCK_HOLDING_IMAGE_NAMES = ['obs_backend.exe'];
 
 function isLockHoldingTask(task: any) {
   return LOCK_HOLDING_IMAGE_NAMES.includes(task.imageName) && !ignoreTaskPIDs.includes(task.pid);

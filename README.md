@@ -23,7 +23,7 @@ N Air は Streamlabs OBS をベースにした、生放送に便利な機能が�
 
 npm パッケージをインストールし、さまざまなスクリプトを実行するには Node が必要です。
 
-Node.js 24.14.0 以上、25 未満が必要です：<https://nodejs.org/>
+Node.js 24（24.14.0 以上、25 未満）または 26（27 未満）を使用します。既定は `.node-version` の 24.22.1 です：<https://nodejs.org/>
 
 リポジトリルートの `.node-version` に厳密なバージョンを固定しています。[fnm](https://github.com/Schniz/fnm) や [nvm](https://github.com/nvm-sh/nvm) など `.node-version` に対応したバージョン管理ツールを使っていれば、`cd` するだけで自動的に切り替わります(`--use-on-cd` 相当の設定が必要です)。
 
@@ -72,22 +72,29 @@ pnpm install
 pnpm install --dir bin # binディレクトリのpnpm installも実行する(pnpm start に必要)
 ```
 
-4. webpack を使用してアセットをコンパイルする。
+4. 公式 OBS bridge の入力を準備し、native と画面側をビルドする。
 
-```bash
-pnpm run compile
+```powershell
+pnpm run native:setup
+pnpm run native:compile
 ```
 
 ### 実行
 
-Visual Studio Code を使用している場合は、組み込みのデバッガを使用してアプリケーションを実行できます（デフォルトの F5 ボタン）。
-それ以外の場合は以下のコマンドにより実行可能です。
+OBS の実行経路は公式 prebuilt OBS 30.2.3 の bridge のみです。検証済み stage を使って起動します。
+デバッガから起動する場合も、同じ検証済み資産と環境設定が必要です。Electron の直接起動は代用になりません。
 
-```
-pnpm start
+```powershell
+pnpm run native:start
 ```
 
-### native版（OBS bridge）の実行
+### 公式 OBS bridge の準備と起動
+
+**作業ツリーの OSN 依存撤去と bridge 接続は実装済みです。** `package.json`／`pnpm-lock.yaml` の
+OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除され、型・enum は
+アプリ側で所有します。`pnpm start`／stable／unstable／dev は検証済み bridge launcher、
+`pnpm test`／`native:test:e2e` は公式 bridge の E2E stage を使用し、OSN へ戻りません。
+通常起動・テストの前提となる入力・native・画面側資産は、上記 `native:*` で準備します。
 
 依存パッケージのインストール後、次のコマンドで取得・ビルド・起動できます。
 Windows x64 と MSVC v143 14.44 などの必要環境は [詳細手順](docs/obs-bridge-packaging.md#別pcでの開発ビルド) を参照してください。
@@ -101,7 +108,19 @@ pnpm run native:test    # ビルド済み native のテスト（任意）
 
 起動は普段の保存データを使用し、設定変更も同じ保存先に書き込みます。
 隔離して試す場合は `pnpm run native:start -ProfilePath .local\nair-obs\manual-profile` を使ってください。
-通常の `pnpm start` は従来の OSN のままです。
+setup は入力の取得・検証・選択のみで、OBS 自体をビルドしません。compile は native のビルドと
+stage 更新、start は stage の検証・再利用を行います。未選択・不整合・旧供給元はエラーとなり、
+OSN／旧 stage／ビルド直下へフォールバックしません。画面側だけの `pnpm run compile` では native は更新されません。
+
+ホットキーと画面全体のスポイトは、自前の `nair_windows.node` を全起動モードで必須とします。
+main／renderer はこの addon 専用で、旧キー・色取得実装へ戻りません。通常 stage・配布・E2E では
+manifest の hash 検証済み addon パスを設定し、不在・改変・ロード失敗はエラーにします。
+`-WindowsNative`（CLI の `--windows-native`）は互換用 no-op で、指定は不要です。
+`color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
+`pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
+停止しており、実際の依存インストール完了は未確認です。これは撤去の実装済み状態であり、
+受入完了ではありません。過去の opt-in 実機確認は、この必須構成の再ビルド・
+実起動・E2E・新配布物の受入を証明しません。
 
 ### 開発者向け設定
 
@@ -109,10 +128,21 @@ pnpm run native:test    # ビルド済み native のテスト（任意）
 
 ### OBS bridge のローカル配布検証
 
-旧 OSN が既定です。`NAIR_OBS_BACKEND=bridge` の opt-in のみ、構築済み addon / backend / 修正版 runtime を
-hash 検証して asar 外へ配置します。取得・native build は自動実行しません。
-ライセンスと対応ソースの配布レビューは未受入のため、公開・自動更新を無効化したローカル検証用です。
+配布処理は公式 bridge を既定として、構築済み addon / backend / runtime を
+hash 検証して asar 外へ配置します。`NAIR_OBS_BACKEND=bridge` の opt-in は不要です。
+`nair_windows.node` も必須の検証・配置対象で、継承された `NAIR_WINDOWS_ADDON` は
+検証済み配布先の絶対パスで上書きします。旧パッケージや build 直下への fallback はありません。
+取得・native build は自動実行しません。ライセンスと対応ソースのレビューは未受入で、
+`licenseReview.releaseReady: false` を維持し、公開・社内配布・リリース処理は阻止します。
+`package:local` はローカル検証用であり、配布受入の完了を意味しません。
 入力、main 接続 API、installer 不要の検証、未受入項目は [配布資産の手順](docs/obs-bridge-packaging.md) を参照してください。
+
+`pnpm install --frozen-lockfile` は Electron の `default_app.asar` に対する `EBUSY` で停止しました。
+ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功は未確認です。
+今回の撤去後の native 再ビルド／CTest／E2E／新配布物の受入も未確認です。旧 receipt は pin／verifier の
+変更で無効になり得るため、入力・build を保全して新規 setup し、receipt の書換えで回避しないでください。
+旧 OSN の将来的な再導入は [OSN 復元ガイド](docs/obs-osn-restore.md) にまとめています。
+これは現行の実行手順や依存パッケージだけの再インストール手順ではありません。
 
 ## ライセンス
 

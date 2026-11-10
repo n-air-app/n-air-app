@@ -6,11 +6,14 @@
 **現行で実行できる手順ではありません。** source-built upstream のスクリプト・CMake 構成・供給元対応は削除済みです。
 `native:setup:upstream` も存在しません。この資料の追加によって実行経路を復元するものではありません。
 
-現行の対応構成は次のままです。
+現行の対応構成と受入状態は次のとおりです。
 
-- 通常起動・通常テスト・bridge 非指定の配布：legacy OSN。
-- 明示的に選択する実験 bridge：公式 prebuilt OBS 30.2.3 のみ。
+- 起動・テスト・配布は公式 prebuilt OBS 30.2.3 の bridge 専用。OSN／crash-handler 依存は manifest／lockfile から撤去し、旧 `postinstall` と additional の2ファイルは削除済み。型・enum はアプリ側で所有する。
+- start／channel／dev は検証済み bridge launcher、test は公式 E2E stage に接続済み。前提資産は `native:setup` → `native:compile` で準備し、`native:start` も公式 stage を使用する。
+- `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止。ローカルの OSN／crash-handler ディレクトリはないが、クリーンインストール成功と撤去後の native 再ビルド／CTest／E2E／新配布物の受入は未確認。
+- 既存 provenance 不整合と入力・build は保全し、receipt 書換えで回避しない。`licenseReview.releaseReady: false` を維持する。
 - 現行の手順：[OBS bridge の公式 prebuilt 構成と配布資産](obs-bridge-packaging.md)。
+- 旧 OSN の再導入は別の [OSN 復元ガイド](obs-osn-restore.md)。本資料の source supplier 復元とは異なる。
 
 公式経路でも SDK 用に OBS ソースを取得しますが、これは libobs/runtime 全体のソースビルド経路ではありません。
 `upstream-adapter`、`NAIR_OBS_UPSTREAM`、`OBS_UPSTREAM_DEPS_DIR` などの残存名も、ソース構築 supplier が使えることを意味しません。
@@ -115,7 +118,8 @@ worktree を使う場合は `CLAUDE.md` に従って、その worktree の依存
 | `app/obs/runtime-owner.ts`                           | 現在拒否する upstream runtime に対する独立した検証。official marker に偽装しない                              |
 | unit/CTest/E2E fixtures                              | 取得・selection・stage・起動・配布・tamper 拒否の source supplier 用回帰テスト                                |
 
-通常 OSN と公式 prebuilt の既定動作は維持し、source supplier は明示的 opt-in にします。
+公式 prebuilt の既定動作は維持し、source supplier は明示的 opt-in にします。
+OSN を復元することや OSN を既定に戻すことは、source supplier 再導入の前提ではありません。
 削除ファイルだけの復元では、現在の official-only selection/package/runtime owner の検証を通りません。
 旧経路へ暗黙に fallback させたり、検証を外して接続する設計にはしないでください。
 
@@ -134,7 +138,7 @@ worktree を使う場合は `CLAUDE.md` に従って、その worktree の依存
 - native：transport/protocol、source/filter/scene、browser/画像/media の実フレーム・音声、encoder/録画/配信、preview/RTVC、Qt/VST と追加 plugin。
 - 実機：画面・window・camera・mic/loopback、hardware encoder、実 VST editor、Spout/NDI の受信・再接続、Motion の描画。
 - 配布物：実際の packaged Electron から asset inventory と runtime を検証し、開発環境の DLL/path に頼らず起動・終了できること。
-- 回帰：legacy OSN と公式 prebuilt の起動・テスト・配布が変わらないこと。性能と長時間運用は別途比較する。
+- 回帰：公式 prebuilt の起動・テスト・配布と安全性検証が変わらないこと。OSN も別途再導入する場合だけその経路を追加検証する。性能と長時間運用は別途比較する。
 
 ネイティブの個別 build/test は VS Code CMake Tools を使用できます。
 再導入後に pnpm scripts を整備する場合も、setup・build・test・start の責務を分離します。

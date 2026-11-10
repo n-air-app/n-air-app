@@ -1,9 +1,32 @@
 {
-  "schema": 1,
-  "baselinePackage": "@streamlabs/obs-studio-node@0.25.56",
+  "schema": 2,
+  "releaseReady": false,
+  "inputIdentity": {
+    "provider": "n-air-app",
+    "downloads": [
+      {
+        "file": "nair-rtvc-source-1.0.5.dll",
+        "url": "https://github.com/n-air-app/rtvc_plugin/releases/download/1.0.5/nair-rtvc-source.dll",
+        "bytes": 38912,
+        "sha256": "1fdbcb9b839e24641c7028efeeb37937750e077d97f3b892e04092beb5ebedad"
+      },
+      {
+        "file": "rtvc-2.0.1.vvfx",
+        "url": "https://github.com/n-air-app/rtvc_runtime/releases/download/2.0.1/rtvc.vvfx",
+        "bytes": 23726592,
+        "sha256": "ffd4939be3f63fe17f570a476e018a4b0a6372bb8165d88b5cd74f6632ac762f"
+      },
+      {
+        "file": "rtvc-onemkl.zip",
+        "url": "https://github.com/n-air-app/rtvc_runtime/releases/download/assets/onemkl.zip",
+        "bytes": 182493543,
+        "sha256": "adbcd8388598f92bdfe5f39db7b6e2796fd34527e974bb93b94626d0bbda74c4"
+      }
+    ]
+  },
   "pluginVersion": "1.0.5",
   "runtimeVersion": "2.0.1",
-  "provenance": "Locally installed baseline assets described by additional/additional.json; URLs are provenance only and are not fetched.",
+  "provenance": "Independent pin-verified N Air provider downloads from additional/additional.json; oneMKL archive and individual deployed files are pinned separately.",
   "files": [
     {
       "source": "obs-plugins\\64bit\\nair-rtvc-source.dll",

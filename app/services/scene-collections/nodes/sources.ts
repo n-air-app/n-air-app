@@ -239,6 +239,8 @@ export class SourcesNode extends Node<ISchema, {}> {
       try {
         const settings = applyPathConvertForPreset(sourceInfo.type, sourceInfo.settings);
         obsInput = obs.InputFactory.create(sourceInfo.type, sourceInfo.id, settings);
+        if (!obsInput) throw new Error(`Failed to create OBS input: ${sourceInfo.id} (${sourceInfo.type})`);
+        const input = obsInput;
 
         // Apply basic source properties (equivalent to createSources lines 1563-1570)
         if (obsInput.audioMixers) {
@@ -259,9 +261,11 @@ export class SourcesNode extends Node<ISchema, {}> {
                 filterInfo.name,
                 filterInfo.settings,
               );
-              if (obsFilter) {
+              if (!obsFilter) throw new Error(`Failed to create OBS filter: ${filterInfo.name} (${filterInfo.type})`);
+              try {
                 obsFilter.enabled = filterInfo.enabled === undefined ? true : filterInfo.enabled;
-                obsInput!.addFilter(obsFilter);
+                input.addFilter(obsFilter);
+              } finally {
                 obsFilter.release();
               }
             } catch (filterError) {
@@ -274,6 +278,7 @@ export class SourcesNode extends Node<ISchema, {}> {
           });
         }
       } catch (e) {
+        obsInput?.release();
         console.warn(`Failed to create input for source "${sourceInfo.name}":`, e);
         this.addLoadError({
           type: 'source',

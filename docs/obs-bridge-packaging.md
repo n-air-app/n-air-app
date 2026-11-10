@@ -2,15 +2,39 @@
 
 ## 現行の対応構成
 
-通常の起動・テスト・bridge 非指定の配布は legacy OSN を使用します。
-実験 bridge の供給元は公式 prebuilt OBS 30.2.3 のみです。
+通常の起動・テスト・配布は公式 bridge 専用です。作業ツリーの `package.json`／`pnpm-lock.yaml` から
+`obs-studio-node`／`crash-handler` 依存を撤去し、旧 `postinstall` と
+`additional/additional.json`／`additional/main.mjs` は削除済みです。型・enum はアプリ側で所有します。
+start／stable／unstable／dev は `bin/start-bridge.js`、test／`native:test:e2e` は
+`bin/test-e2e.js` の検証済み公式 stage に接続済みです。前提資産は
+`native:setup` → `native:compile` で準備し、`native:start` も同じ公式 stage を使用します。
+`NAIR_OBS_BACKEND=osn` は拒否され、再インストールだけでは起動できません。
+bridge の供給元は公式 prebuilt OBS 30.2.3 のみです。
 Streamlabs portable／mux／full SDK と source-built upstream は削除済みです。
 ソース経路を将来再導入するための参考資料は [本家 OBS ソースビルド経路の再導入ガイド](obs-source-build.md) にあります（現行で実行できる手順ではありません）。
+旧 OSN の型・実行・資産を一体として再導入する歴史的参照は [OSN 復元ガイド](obs-osn-restore.md) にあります。
 `native:setup` は公式入力を準備・選択する唯一の入口です。
 選択なし／旧 `current`・`streamlabs`・`upstream` 選択は setup 成功が必要です。
-compile/start/test/E2E/opt-in 配布に旧 supplier や OSN への暗黙の fallback はありません。
+compile/start/test/E2E/配布に旧 supplier や OSN への暗黙の fallback はありません。
 
-公開受入は未完了で `licenseReview.releaseReady: false` を維持します。
+キー監視とデスクトップ採色は自前の `nair_windows.node` を全起動モードで必須とし、main／renderer は
+この addon だけを使用します。通常 stage・配布・E2E の manifest に addon を含め、hash 検証済み
+配置先の絶対パスを `NAIR_WINDOWS_ADDON` に設定します。継承値・旧パッケージ・build 直下へ戻りません。
+`-WindowsNative`／CLI `--windows-native` は互換用 no-op です。
+`color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
+`pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
+停止しており、実際の依存インストール完了は未確認です。旧 `crash-handler` は既に撤去済みです。
+
+公開受入は未完了で `licenseReview.releaseReady: false` を維持します。公開・社内配布設定と
+release script は阻止し、`package:local` のローカル検証だけを許可します。
+**撤去の実装済み状態と、クリーンインストール・native 受入は区別します。**
+`pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止しました。
+ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功は未確認です。
+今回の撤去後の native 再ビルド／CTest／E2E／新配布物の受入も未確認です。
+既存 provenance 不整合は保持し、入力・build 全体を保全して fresh setup します。
+receipt の書換えや runtime バイトの修復で検証を迂回しないでください。
+以下の日付付き build／CTest／E2E／配布の成功記録は当時の構成の結果であり、今回の撤去・既定化を証明しません。
+過去の Windows addon の opt-in 実機確認も、必須既定構成の再ビルド・実起動・E2E・新配布物の受入ではありません。
 2026-11-09 の VST 制限撤去後、backend ビルドと関連 unit 158件は成功しましたが、
 CTest は configure の `derived source owner mismatch` で実行前に停止しています。
 実 editor／新配布物は未検証で、`dist` は制限撤去前の版です。
@@ -33,7 +57,7 @@ RPC と plugin 更新は QApplication の所有スレッドで実行し、匿名
 アイドル／部分 header／部分 body 待機中にも Qt イベントを処理します。
 終了は OBS destruction task を待ち、Qt の close/deleteLater を処理してから
 OBS module／audio を破棄します。Qt ホストを持たない旧source-built upstreamの
-bridge構成は削除済みです。通常のOSN経路は変更しません。
+bridge構成は削除済みです。旧 OSN の実行分岐は現行の対応経路ではありません。
 
 **編集画面の独自制限はありません。** 開く／閉じるボタンと自動表示設定は
 stock plugin のプロパティに従い、環境変数による opt-in は不要です。
@@ -184,8 +208,8 @@ NSIS パッケージと `dist/win-unpacked` を作成しました。フロント
 `obs-bridge-official`, inputs `.local/obs-official-30.2.3-inputs`, and build
 `native/obs-bridge/build-official-30.2.3-ninja`. Setup does not configure/build OBS.
 Use CMake Tools to configure/build that preset and run its tests, then the normal
-stage/start workflow. Official prebuilt is the only bridge supplier; legacy OSN
-remains the normal application default. Failed setup never changes the selection. Setup is explicit:
+stage/start workflow. Official prebuilt is the only supported product backend;
+legacy OSN is not a startup/package fallback. Failed setup never changes the selection. Setup is explicit:
 compile/start/package never acquire missing inputs.
 
 The bridge/backend, Windows addon and Spout input plugin are compiled. libobs/stock plugins/browser/
@@ -206,7 +230,16 @@ RTVC uses the stock deployment layout through a separate official deployment
 script and this explicit marker. Old mux/source-built runtime markers are rejected;
 historical generated trees and receipts are preserved, not repaired.
 
-Spout2 uses `native/obs-bridge/official/spout-inputs.json` (schema 2).
+RTVC is acquired independently by `scripts/acquire-obs-official-assets.ps1`
+using `native/obs-bridge/patches/rtvc-inputs.json` (schema 2). The N Air provider
+downloads plugin 1.0.5, runtime 2.0.1 and oneMKL; archive sizes/SHA256 and each
+deployed file are pinned separately. Acquisition verifies the cache and input
+inventory and records `rtvc-input-provenance.json` under the official inputs'
+`rtvc-assets`. It never reads installed OSN assets. Failed/incomplete input stages
+are preserved, not silently merged or repaired. The old `additional` postinstall
+and its two tracked files are removed; they are not an official acquisition step.
+
+Spout2 uses `native/obs-bridge/official/spout-inputs.json` (schema 3).
 Setup clones plugin revision `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22`
 and recursively initializes SDK revision `a26f74a11d43ef74778d73b6741d6805462702c0`
 into the dedicated `spout-source`. HEAD, canonical remotes, the SDK gitlink,
@@ -216,9 +249,9 @@ Acquisition receipts are serialized entirely by Node and written as UTF-8,
 avoiding Windows PowerShell 5 nested-array wrappers. Source license pins are
 compared with the verified HEAD blobs (Spout2's text attributes may check out
 CRLF); the exact working-tree inventory is still independently verified.
-The three OSN
-0.25.56 helper DLLs are byte-identical to the pinned SDK binaries. They, three
-locales and two source licenses remain fixed size/SHA256 assets.
+The three helper DLLs are acquired from the pinned SDK's `BUILD/Binaries/x64`,
+and locales from the pinned plugin's `data/locale`. No installed OSN package is
+an input. Helpers, three locales and two source licenses have fixed size/SHA256.
 The incompatible OSN `win-spout.dll` is never copied. CMake's
 `obs_official_spout` compiles the two unmodified input-plugin translation units
 against the official SDK/import library, pinned SpoutLibrary ABI and the same
@@ -240,7 +273,8 @@ Building `obs_official_spout` alone compiles but does not deploy: use the defaul
 target or `obs_official_spout_runtime`. Only the exact historical schema-1
 copied-plugin overlay is migratable: setup verifies its fixed old provenance,
 all base/RTVC/Spout bytes and complete inventory, then rechecks before a
-transactional swap to schema-2 **prepared** (not compiled) assets. The original
+transactional swap to the then-current schema-2 **prepared** (not compiled) assets. This is a historical
+migration description, not permission to rewrite old receipts for schema 3. The original
 is retained at `official-runtime.schema1-spout-backup` and its path is reported.
 An existing backup/stage or any altered/unknown legacy tree stops migration
 without overwriting it; inspect preserved directories before proceeding.
@@ -269,7 +303,9 @@ and manual acceptance. Official archive notices are preserved, but complete
 corresponding sources and redistribution review are not claimed complete.
 Do not use this supplier as a release replacement or downgrade saved profiles.
 
-## 性能差の是正（2026-11-05）
+## 性能差の是正（履歴：2026-11-05）
+
+この節の OSN 経路維持・検証成功は当時の記録です。今回の OSN 撤去後の受入ではありません。
 
 - ブラウザーの `BrowserHWAccel` をモジュール初期化前にOBS private dataへ渡します。未設定は有効、保存済みの無効設定は保持します。保存済みプロセス優先度もbackend起動時に適用します。
 - 簡易出力は実際に登録されたエンコーダープロパティに合わせ、NVENCの `preset2`、QSVの `target_usage`、AMFの現行／旧キー・型を適用します。旧NVENCプリセットは新規既定値で隠さず、旧設定のフォーム表示・保存も維持します。詳細出力のJSONはそのまま渡します。
@@ -298,7 +334,7 @@ workerのreset末尾にある停止callbackは、状態が `STOPPED` のまま�
 
 この検証はビルドディレクトリを使用し、通常の `obs-bridge-stage` は更新していません。実アプリで変更を試す前に選択中の構成をcompile／再ステージしてください。
 
-## ローカル検証結果
+## 過去のローカル検証結果（今回の撤去後の受入ではない）
 
 Windows x64 の公式構成で、次を確認済みです。
 
@@ -322,7 +358,7 @@ stock OBS構成では、保存済み映像設定でD3D11を初期化してから
 通常のソース設定UIからDXGI（`1`）／WGC（`2`）を選択できます。非対応候補は選択肢から除外します。
 既存の文字列 `monitor_id` と保存済み方式は保持し、旧GDIの整数 `monitor` のみある設定は
 Windowsの同じ列挙位置の画面IDに移行します。無効な番号は未選択（`DUMMY`）にし、
-別画面を自動取得しません。通常のOSN経路は変更しません。
+別画面を自動取得しません。当時は通常のOSN経路を変更していませんでした。
 初回の実機画面成功は修正前のGDI版です。初期化順序修正後の明示許可テストでは、
 同じRDP環境の3840×2560画面を自動／DXGI／WGCで各約6秒、640×360のH.264に録画し、
 全体復号・非黒・テストウィンドウによるフレーム変化を確認しました。
@@ -345,10 +381,15 @@ E2Eの集計には対象名に一致しない空のテストファイルも含�
 自然終了の厳密な保証、インストール済み配布物の受入検証を代替しません。
 Streamlabs portable／muxとソースビルドupstreamのbridge構成は削除済みです。
 
-# OBS bridge の opt-in 配布資産
+# OBS bridge の既定配布資産
 
-通常の `package:*` は従来の obs-studio-node を使用します。bridge へ暗黙に切り替えません。
-`NAIR_OBS_BACKEND=bridge` を明示した electron-builder の構成だけが、既存の build 済み資産を検証してコピーします。
+electron-builder の構成は未指定でも公式 bridge の既存 build 済み資産を検証してコピーします。
+`NAIR_OBS_BACKEND=bridge` の opt-in は不要で、それ以外の指定は拒否します。
+OSN／crash-handler の node_modules は配布対象から除外します。
+`nair_windows.node` は必須資産として asar 外の `resources/obs-bridge/` に配置し、
+manifest の SHA256 と inventory を検証します。不在・改変はエラーです。
+main の環境設定は継承された `NAIR_WINDOWS_ADDON` を検証済み配布先の絶対パスで上書きします。
+公開・社内構成は `assertPublicationReady` で停止し、local 構成だけが未受入資産のローカル検証を許可します。
 この処理は SDK / 依存物の取得・インストール・CMake / native build を行いません。
 アドオンは通信専用 N-API、libobs は別プロセス `obs_backend.exe` です。
 
@@ -361,12 +402,12 @@ Streamlabs portable／muxとソースビルドupstreamのbridge構成は削除�
 
 ## E2E / unit の実行
 
-従来の `pnpm test` は OSN がデフォルトです。両経路の切り分けでは全件実行せず、
-まず同じ1件を以下のように実行できます。アプリ資産は事前に `pnpm run compile` で更新してください。
+E2E runner と環境生成は公式 bridge のみを受け付けます。`osn` 指定は拒否します。
+`pnpm test` と `native:test:e2e` は同じ `bin/test-e2e.js` の公式 stage wrapper を使用します。
+まず1件に絞る場合は次を使います。setup／native build／stage の準備を済ませ、
+アプリ資産も事前に `pnpm run compile` で更新してください。
 
 ```powershell
-pnpm run compile-tests
-node bin\test-e2e.js osn --test-name-pattern '^Duplicate scene$' test-dist\test\e2e\scenes.js
 pnpm run native:test:e2e --test-name-pattern '^Duplicate scene$' test-dist\test\e2e\scenes.js
 ```
 
@@ -380,14 +421,16 @@ unit の成功は実際の libobs / UI を使う検証の代わりにはなり�
 bridge は setup で選択したビルド済み構成を使用し、取得・native ビルドは行いません。
 通常起動の stage とは別の `.local\obs-bridge-e2e\resources` へ検証済み資産を配置し、
 テスト終了まで lease を保持します。配置・検証が失敗した場合は OSN へフォールバックしません。
-ChromeDriver へは bridge の明示的なパスと manifest ハッシュのみを追加で渡し、
+ChromeDriver へは bridge の明示的なパスと manifest ハッシュに加え、同じ検証済み E2E stage の
+`nair_windows.node` の絶対パスを `NAIR_WINDOWS_ADDON` として渡し、
 通常プロファイルや認証用環境変数は引き継ぎません。プロファイルは従来どおりテスト専用です。
 Windows の COM / DirectShow 処理に必要な `SystemRoot` / `WINDIR` と、
-一時ファイル用の `TEMP` / `TMP` は両経路で引き継ぎます（環境変数名の大小文字は区別しません）。
+一時ファイル用の `TEMP` / `TMP` は引き継ぎます（環境変数名の大小文字は区別しません）。
 bridge の stderr はテスト専用プロファイルの親ディレクトリに `obs-backend-stderr.log` として保存し、
 正常終了時はプロファイルと一緒に削除します。起動失敗時は調査用に残しますが、秘密情報を含む可能性があるため共有しないでください。
 起動途中の失敗でもテスト用プロセスを終了し、強制終了処理の完了を待ちます。
-WindowsNative はこの入口では有効にしません。
+Windows addon は E2E でも必須です。継承された addon パスや opt-in 指定は使用せず、
+検証済み package パスから導出します。不在・検証失敗はエラーで、旧実装へ戻りません。
 2026-11-04 に本家30.2.3＋bridgeで `Duplicate scene` の単独実行が成功しました。
 これは全 E2E や録画・配信の受入検証を代替しません。
 
@@ -423,10 +466,11 @@ Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMak
 - `native:start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
   隔離には `-ProfilePath .local\nair-obs\manual-profile` を指定します（保存先はその `nair-client` 配下）。
   `NAIR_CACHE_DIR` は `-ProfilePath` なしでは無視します。`-CheckOnly` は起動・プロファイル作成なしの検証、
-  `-WindowsNative` は別 Windows addon の明示的な opt-in です。
+  `-WindowsNative` は互換用 no-op です。自前 Windows addon は指定なしでも必須です。
 - ビルド後の `pnpm run native:test` は既存ビルドの CTest を直列実行し、取得・ビルドは行いません。
   失敗・テスト0件はエラーとし、絞り込みは `-TestRegex '^transport$'` で指定できます。
-  通常の `pnpm start` / `pnpm test` と明示的な bridge opt-in のない配布は従来の OSN を維持します。
+  start／stable／unstable／dev は同じ公式 bridge の stage launcher に接続済みです。
+  test は別の公式 E2E stage を使用します。撤去後の受入状態は冒頭を参照してください。
 
 この文書更新では setup・ビルド・テスト・起動を実行していません。
 公式構成の機能互換・実環境の録画／配信・配布版の受入検証は未完了で、
@@ -434,7 +478,7 @@ Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMak
 
 ### 起動時のカメラ設定補完
 
-シーン復元時のカメラ設定補完は OSN / bridge 共通で、`video_device_id` が未設定または空の
+シーン復元時のカメラ設定補完は、`video_device_id` が未設定または空の
 ソースだけを対象にします。設定済みソースでは、補完のためのデバイス列挙・設定フォーム取得を
 行いません。未設定ソースは従来どおり先頭デバイスで補完します。
 これは不要な起動時取得を省く変更で、DirectShow の列挙自体を高速化するものではありません。
@@ -442,7 +486,7 @@ Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMak
 
 ### 起動時の映像設定適用
 
-OSN / bridge 共通で、映像コンテキストの初期化時に保存設定の補完・初回適用・読み戻しを行います。
+映像コンテキストの初期化時に保存設定の補完・初回適用・読み戻しを行います。
 その読み戻し値とサービスの状態が一致する場合は、直後の重複した映像設定適用を省きます。
 異なる場合は従来どおり再適用し、保存設定とグローバル値の更新は維持します。
 初回の libobs 映像初期化や、設定変更時の映像設定適用を省くものではありません。
@@ -453,7 +497,7 @@ bridge 起動では旧 `crash-handler` をロード・起動せず、Electron ma
 異常終了を監視して再起動・終了を案内します。同時に複数の画面が停止しても案内は一度だけです。
 renderer が所有する Windows Job Object により、renderer 終了時は backend とその子プロセスも終了します。
 backend との通信切断は既存の IPC 監視で検出します。再起動を選ぶと、切断済み libobs の保存・解放を
-待たずに終了するため、未保存の変更は失われる場合があります。旧 OSN 起動の監視経路は維持します。
+待たずに終了するため、未保存の変更は失われる場合があります。旧 OSN crash-handler 分岐は対応経路ではありません。
 
 backend の未処理 Windows 例外と libobs fatal は、`userData/CrashDumps/obs-backend/` に
 `MiniDumpNormal` の `.mdmp` をローカル保存します。保存先は main が準備し、
@@ -470,15 +514,17 @@ CMake Tools で native をビルドし、`backend-crash-dump`（10ケース）�
 child renderer crash → 終了、正常終了を確認し、いずれも旧所有プロセスの残留はありませんでした。
 backend ダンプの検証は専用 fixture で行い、実 backend への例外注入と配布版での crash 検証は未実施です。
 
-### Windows 機能の実験的な置き換え
+### Windows 機能の必須 addon と過去の限定検証
 
 共通 native ビルドは、OBS 通信用 `obs_bridge.node` とは別に、libobs に依存しない
 `nair_windows.node` を構築します。Windows 標準 API によるキー押下・解放、カーソル座標、
 画面ピクセル取得を提供し、キー監視と登録 callback は main プロセスが所有します。
-明示指定時だけ新 addon を利用します。指定した addon のロード失敗はエラーにし、旧実装へ暗黙に戻しません。
+全起動モードでこの addon を使用し、不在・不正パス・ロード失敗はエラーにします。
+main／renderer に旧キー・色取得実装への fallback はありません。
+`-WindowsNative` は互換用 no-op なので、隔離起動も指定なしで行えます。
 
 ```powershell
-pnpm run native:start -WindowsNative -ProfilePath .local\nair-obs\windows-profile
+pnpm run native:start -ProfilePath .local\nair-obs\windows-profile
 ```
 
 Windows addon のソース・テスト・CMake 定義は `native/windows-addon/` に分離しています。
@@ -487,13 +533,16 @@ OBS bridge はこのプロジェクトを `add_subdirectory` で組み込み、�
 Windows addon の CMake プロジェクト単体でも構成でき、OBS SDK は不要です。
 両 addon の Node-API ロード補助は `native/common/delay_load.cpp` を共有します。
 
-このモードではホットキーと画面のスポイトを新 addon に切り替えます。
+ホットキーと画面のスポイトはこの addon 専用です。
 Electron EyeDropper は使用せず、Windows のデスクトップからカーソル位置の色を取得します。
 他アプリのウィンドウも選択対象とし、プレビューは最前面・非アクティブで表示します。
 左クリックで確定、Esc で取消し、画面破棄・renderer 終了時にも選択を中断します。
 選択セッションは main が所有し、終了済みセッションの取消・遅延コールバックは無視します。
 通常のデスクトップが対象です。UAC のセキュアデスクトップやキャプチャ保護された内容の取得は保証しません。
-Windows addon 関連の CTest 5件（実デスクトップ採色・色選択・入力・Node addon・Electron remote）を確認しています。
+以下は必須既定化前の限定検証記録です。必須構成の再ビルド・実起動・E2E・新配布物の受入を
+証明するものではなく、これらの新たな受入は未確認です。既存の OSN 撤去・native provenance の
+阻止条件と入力／build 保全・receipt 書換え禁止は冒頭のとおり維持します。
+当時、Windows addon 関連の CTest 5件（実デスクトップ採色・色選択・入力・Node addon・Electron remote）を確認しました。
 実デスクトップ試験は所有する既知色ウィンドウだけを採色し、実プレビューの最前面・非アクティブ表示、
 プレビューとの重なり除去、取消・再開始・資源解放を確認します。カーソル移動・グローバル入力注入・画像保存は行いません。
 この試験ではフック入力をローカル通知に置換するため、実マウス・Esc の手操作は別途確認が必要です。
@@ -502,10 +551,13 @@ Windows addon 関連の CTest 5件（実デスクトップ採色・色選択・�
 通常プロファイルの実 N Air を bridge + `-WindowsNative` で起動し、ユーザーによるスポイトの実操作確認を得ています。
 この実行も正常終了し、Electron / OBS backend の残留はありませんでした。
 他アプリ上での詳細な操作条件、複数画面・混在 DPI・HDR は追加の手動確認が必要です。
-`-WindowsNative` を省略した起動は従来のキー・色取得経路を維持します。
+当時は `-WindowsNative` を省略すると従来のキー・色取得経路を維持していましたが、
+現行は addon 必須であり、この切替や旧実装への fallback はありません。
 起動スクリプト終了時には、変更した環境変数を元に戻します。
 
-キー・色・クラッシュ監視の既存 native 依存パッケージはまだ削除していません。
+`color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
+実際の依存インストール完了は冒頭の `EBUSY` により未確認で、manifest／lockfile の撤去は
+必須構成の native・配布受入を証明しません。旧 `crash-handler` は既に削除され、現行の監視経路ではありません。
 フォント列挙・フォントファイル解析は通常起動も含めて新方式を使い、`-WindowsNative` の指定は不要です。
 インストール済みフォントは Windows の WPF API で列挙し、フォントファイルの情報は JS で解析します。
 フォント一覧の取得には Windows PowerShell と WPF が必要です。
@@ -540,7 +592,9 @@ Windows private font 登録で扱います。OBS 本体・プラグインは変�
 旧シーン E2E は5シーンと7テキストソースの復元、warning/error ダイアログがないことを確認します。
 非インストールフォントの実描画、同一ファミリーの競合、失われた絶対パスの再取得は未検証であり、
 この E2E の成功だけでカスタムフォント互換性の完全な検証とはしません。
-クラッシュ監視の置き換えと配布パッケージへの Windows addon の組み込みは、この段階の対象外です。
+上記の過去の検証段階では、クラッシュ監視の置き換えと配布パッケージへの Windows addon の組み込みは対象外でした。
+現行ではクラッシュ監視は置き換え済みで、配布も Windows addon の検証・配置を必須としますが、
+この新構成の配布受入を過去の結果から主張しません。
 キー状態は約5ms間隔で監視するため、それより短い押下を必ず検出する保証はありません。
 以前の隔離した実 N Air では、新 addon の F24 押下・解放通知と、旧キー addon がロードされないことを確認しました。
 試験していた Electron EyeDropper の色反映・Esc 取消は動作しましたが、他ウィンドウを含む画面全体の
@@ -552,7 +606,7 @@ main から remote IPC に送信済みの callback は native の登録解除だ
 実際のホットキー設定、既知色パッチとの一致、複数画面・DPI・HDR の差異は追加の手動確認が必要です。
 
 既存の隔離データを通常の保存先へ自動移行することはありません。
-通常の `pnpm start` は従来の OSN のままです。bridgeの起動先は公式setupの選択先に
+起動経路は公式 bridge に接続済みですが、撤去後の受入状態は冒頭を参照してください。bridgeの起動先は公式setupの選択先に
 限られ、旧手動buildの指定は拒否します。配布とbridge E2Eの明示build指定は
 選択ファイルとは独立して検証できますが、公式runtimeの所有・provenance検証は省略しません。
 別PCへのコピーには取得物や cache ではなく、clone とセットアップをやり直してください。
@@ -571,7 +625,8 @@ MSVC 14.50 ではビルドは成功しても fade/cut 録画が全黒になる�
 取得済み入力は `.local/obs-official-30.2.3-inputs` に保持し、成功時だけ
 `.local/obs-bridge-selection.json` に `obs-bridge-official` と
 `native/obs-bridge/build-official-30.2.3-ninja` を選択します。
-明示した配布用 build パスも公式選択に従い、旧 mux／full SDK／upstream 入力は使用しません。
+明示した配布／E2E用 build パスは選択ファイルと独立して検証できますが、公式 runtime のみを許可します。
+通常起動／compile／native:test の build は選択と一致させます。旧 mux／full SDK／upstream 入力は使用しません。
 
 固定 archive、SDK source の revision、取得 receipt と全 inventory／SHA256、
 派生 source の owner、recipe／patch／verifier の hash を照合します。
@@ -590,10 +645,12 @@ SHA256 は整合性検証であり、署名・信頼できる出所やライセ�
 
 ## asar 外の配置と main 接続
 
-`resources\obs-bridge` に addon、`runtime` 全体、`licenses`、`package-manifest.json` を配置します。
-backend は `runtime\obs_backend.exe` として配置します。固定 libobs は録画 / Replay 用の
+`resources\obs-bridge` に必須の `obs_bridge.node`／`nair_windows.node`、`runtime` 全体、
+`licenses`、`package-manifest.json` を配置します。
+backend は `runtime\bin\64bit\obs_backend.exe` として配置します。固定 libobs は録画 / Replay 用の
 `obs-ffmpeg-mux.exe` を backend 実行ファイルと同じ directory から探すため、両者を同じ場所に保持します。
-既存 OSN node_modules / assets / LICENSE の構成は変更しません。PDB や既存 resources も削除しません。
+OSN／crash-handler の node_modules は同梱せず、独立取得・構築した公式資産を使います。
+必要な PDB／resources／原典 notices は保持します。旧資産との混在を許可するものではありません。
 コピーは electron-builder の共通 `afterPack` から実行し、すべての派生構成に適用します。
 `extraMetadata.nairObsBackend=bridge` と `nairObsBridge={directory:'obs-bridge',manifestSha256:...}` を app package.json に保存します。
 
@@ -609,8 +666,10 @@ require("./bin/obs-bridge-package").configurePackagedBridgeEnvironment(
 
 package manifest の SHA256 を package metadata と照合し、全資産の hash を照合してから
 `NAIR_OBS_BACKEND=bridge` / `NAIR_OBS_BRIDGE_ADDON` / `NAIR_OBS_BRIDGE_BACKEND` /
-`NAIR_OBS_BRIDGE_RUNTIME` を絶対パスで設定します。子 window は main の環境を継承します。
-OSN package は環境を変更しません。インストール先の任意絶対パスを metadata に埋め込みません。
+`NAIR_OBS_BRIDGE_RUNTIME` を絶対パスで設定します。`NAIR_WINDOWS_ADDON` も必須の
+検証済み配布先の絶対パスで上書きします。子 window は main の環境を継承します。
+bridge metadata のない package や `osn` 指定は拒否します。
+インストール先の任意絶対パスを metadata に埋め込みません。
 SHA256 はコピー整合性の検証であり、署名や信頼できる出所の代わりではありません。
 addon / backend には既存の署名済み build attestation が無いため、本処理だけで build 元ソースとの一致を証明しません。
 
@@ -628,7 +687,7 @@ pnpm exec eslint bin\obs-bridge-package.js bin\obs-bridge-package-cli.js bin\obs
 stage はまだ存在しない `resources\obs-bridge` へコピーし、manifest / 全資産検証と環境設定まで実行します。
 既存 directory は上書きしません。これは electron-builder と同じコピー関数の資産受入試験であり、
 Electron / installer の全 build、製品 UI 起動、配信動作、署名・配布受入の成功を意味しません。
-通常の local package を作る場合だけ `NAIR_OBS_BACKEND=bridge` を設定して既存 `package:local` を使用します。
+local package は `package:local` を使用します。`NAIR_OBS_BACKEND=bridge` の指定は不要です。
 既存 `package:*` は bin 依存 install を含むので、取得禁止環境の試験では実行しません。
 
 ## ライセンス / 権利表示と未受入
@@ -701,7 +760,8 @@ UTF-16 の DLL import 一覧であり、license 本文ではありません。�
 告知が見つかったことと許諾条件が満たされたことを分離し、manifest は
 `completeSources=false` と `releaseReady=false` を維持します。
 
-manifest の `licenseReview.releaseReady=false` は未受入を明示します。bridge opt-in 構成では
+manifest の `licenseReview.releaseReady=false` は未受入を明示します。現行の公式専用構成では
 `publish` と更新 channel の公開を無効化し、ローカル検証用に限定します。
+公開・社内の electron-builder 構成と release script は、build skip を含め gate で停止します。
 この module は法的な配布許可を認定しません。原典だけでは依存ライセンスの完全性を保証できないため、
-上記を解消してレビューするまで public release してはいけません。
+上記を解消してレビューするまで公開・社内配布を行ってはいけません。

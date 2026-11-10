@@ -36,7 +36,7 @@ function safePath(directory, relative) {
 
 function selectedBuild(options) {
   const explicit = options.build || process.env.NAIR_OBS_BRIDGE_BUILD;
-  if (explicit) return path.resolve(explicit);
+  if (explicit && !options.requireSelection) return path.resolve(explicit);
   const selectionFile = path.join(root, '.local', 'obs-bridge-selection.json');
   if (!fs.existsSync(selectionFile)) throw new Error('Bridge package: no selected build; run pnpm run native:setup first');
   const selection = readJson(requireFile(selectionFile));
@@ -46,7 +46,9 @@ function selectedBuild(options) {
     || !path.isAbsolute(selection.binaryDirectory)) {
     throw new Error('Bridge package: unsupported or invalid selection; run pnpm run native:setup for the official runtime');
   }
-  return path.resolve(selection.binaryDirectory);
+  const selected = path.resolve(selection.binaryDirectory);
+  if (explicit && path.resolve(explicit) !== selected) throw new Error('Bridge package: build must match the official selection');
+  return selected;
 }
 
 /** Prepare only existing build products; never build, download or change the legacy OSN. */
@@ -78,7 +80,7 @@ function prepareOfficialPackage(build, runtime, options) {
   const add = (from, to) => assets.push({ from: requireFile(from), path: to, sha256: hash(fs.readFileSync(from)) });
   add(path.join(build, 'obs_bridge.node'), 'obs_bridge.node');
   add(path.join(build, 'obs_backend.exe'), path.join('runtime', 'bin', '64bit', 'obs_backend.exe'));
-  if (fs.existsSync(path.join(build, 'nair_windows.node'))) add(path.join(build, 'nair_windows.node'), 'nair_windows.node');
+  add(path.join(build, 'nair_windows.node'), 'nair_windows.node');
   for (const file of verified.files) add(file.from, path.join('runtime', file.path));
   for (const file of ['obs-official-inputs.json', 'obs-upstream-preview-inputs.json']) {
     add(path.join(root, 'scripts', file), path.join('licenses', 'build-inputs', file));
@@ -120,7 +122,7 @@ function verifyPackagedBridge(directory, manifestSha256) {
     names.add(file.path);
   }
   const runtime = manifest.runtimeDirectory;
-  for (const file of ['obs_bridge.node', path.join(runtime, 'obs_backend.exe'), path.join(runtime, 'obs.dll'),
+  for (const file of ['obs_bridge.node', 'nair_windows.node', path.join(runtime, 'obs_backend.exe'), path.join(runtime, 'obs.dll'),
     path.join(runtime, 'official-runtime-provenance.json')]) {
     if (!names.has(file)) throw new Error(`Bridge package: missing manifest asset ${file}`);
   }
@@ -148,7 +150,8 @@ function copyBridgePackage(plan, resourcesPath) {
 
 /** Call in Electron main before creating any windows; child processes inherit these paths. */
 function configurePackagedBridgeEnvironment(resourcesPath, metadata, environment = process.env) {
-  if (metadata.nairObsBackend !== 'bridge') return false;
+  if (environment.NAIR_OBS_BACKEND && environment.NAIR_OBS_BACKEND !== 'bridge') throw new Error('Bridge package: only the official bridge is supported');
+  if (metadata.nairObsBackend !== 'bridge') throw new Error('Bridge package: official bridge metadata is required');
   if (metadata.nairObsBridge?.directory !== 'obs-bridge') throw new Error('Bridge package: invalid package metadata');
   const directory = path.join(resourcesPath, 'obs-bridge');
   const manifest = verifyPackagedBridge(directory, metadata.nairObsBridge.manifestSha256);
@@ -159,16 +162,12 @@ function configurePackagedBridgeEnvironment(resourcesPath, metadata, environment
   }
   Object.assign(environment, {
     NAIR_OBS_BACKEND: 'bridge',
+    NAIR_WINDOWS_ADDON: path.join(directory, 'nair_windows.node'),
     NAIR_OBS_BRIDGE_ADDON: path.join(directory, 'obs_bridge.node'),
     NAIR_OBS_BRIDGE_BACKEND: path.join(runtime, 'obs_backend.exe'),
     NAIR_OBS_BRIDGE_RUNTIME: runtime,
     NAIR_OBS_BRIDGE_PACKAGE_SHA256: metadata.nairObsBridge.manifestSha256,
   });
-  if (environment.NAIR_WINDOWS_ADDON !== undefined) {
-    const addon = path.join(directory, 'nair_windows.node');
-    requireFile(addon);
-    environment.NAIR_WINDOWS_ADDON = addon;
-  }
   return true;
 }
 
@@ -225,4 +224,10 @@ function withDevelopmentStage(options, action) {
   }
 }
 
-module.exports = { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment, withDevelopmentStage };
+function assertPublicationReady(plan = prepareBridgePackage()) {
+  if (plan.manifest.supplier !== 'official' || plan.manifest.licenseReview?.releaseReady !== true) {
+    throw new Error('Official OBS bridge publication is blocked: licenseReview.releaseReady must be true; use package:local for local validation');
+  }
+}
+
+module.exports = { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment, withDevelopmentStage, assertPublicationReady };

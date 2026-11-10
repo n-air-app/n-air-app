@@ -23,10 +23,9 @@ export function bridgeRuntimePaths(environment: NodeJS.ProcessEnv): BridgeRuntim
 }
 
 /** No mixed fallback: a selected bridge either owns every API or fails explicitly. */
-export function loadProductObs(options: ProductBridgeOptions, loadLegacy: () => object): object {
+export function loadProductObs(options: ProductBridgeOptions): object {
   const selection = options.environment.NAIR_OBS_BACKEND;
-  if (!selection || selection === 'osn') return loadLegacy();
-  if (selection !== 'bridge') throw new BridgeError('invalid_backend', 'Unknown OBS backend selection');
+  if (selection && selection !== 'bridge') throw new BridgeError('invalid_backend', 'Unknown OBS backend selection: only the official bridge is supported');
   if (!options.mainWindow) return options.createChildRpc();
   const paths = bridgeRuntimePaths(options.environment);
   const owner = createRuntimeOwner(paths, options.loadAddon, options.callbackError, options.environment);

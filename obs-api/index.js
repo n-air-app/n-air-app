@@ -10,9 +10,9 @@ const obs = loadProductObs({
   callbackError: error => console.error('[OBS bridge] Callback failed', error),
   installOwnerRpc: installMainBridgeRpc,
   createChildRpc: createChildBridgeRpc,
-}, () => window['require']('obs-studio-node'));
+});
 
-/* Use for...in operator to perfectly mirror the osn module */
+/* Export the bridge compatibility surface. */
 for (const entry in obs) {
   exports[entry] = obs[entry];
 }

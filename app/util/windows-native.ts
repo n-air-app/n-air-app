@@ -16,10 +16,6 @@ export interface IWindowsNative extends IWindowsKeyHook {
   getCursorScreenPoint(): { x: number; y: number };
 }
 
-export function isWindowsNativeEnabled(): boolean {
-  return remote.process.env.NAIR_WINDOWS_ADDON !== undefined;
-}
-
 export function getWindowsNative(): IWindowsNative {
   return remote.require(path.join(remote.app.getAppPath(), 'main-process', 'windows-native.js')).getKeyHook();
 }

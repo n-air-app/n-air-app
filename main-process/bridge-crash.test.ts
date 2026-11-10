@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-const { loadCrashHandler, configureBackendCrashDirectory, watchRenderer } = require('./bridge-crash');
+const { getBackendLogForReport, configureBackendLog, configureBackendCrashDirectory, watchRenderer } = require('./bridge-crash');
 
 function setup(response = 1) {
   const window = { webContents: new EventEmitter() };
@@ -15,12 +15,19 @@ function setup(response = 1) {
   return { window, app, dialog, report, onGone, close: () => { closing = true; } };
 }
 
-test('bridge never loads the old native handler; legacy startup still does', () => {
-  const load = jest.fn().mockReturnValue({ legacy: true });
-  expect(loadCrashHandler({ NAIR_OBS_BACKEND: 'bridge' }, load)).toBeNull();
-  expect(load).not.toHaveBeenCalled();
-  expect(loadCrashHandler({}, load)).toEqual({ legacy: true });
-  expect(load).toHaveBeenCalledWith('crash-handler');
+test('each startup gets a unique local-only path for native CREATE_NEW, ignoring overrides', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-backend-log-'));
+  try {
+    const env = { NAIR_OBS_BRIDGE_STDERR_PATH: 'inherited' };
+    const first = configureBackendLog(directory, env);
+    fs.writeFileSync(first, 'private log', { flag: 'wx' });
+    const second = configureBackendLog(directory, env);
+    expect(second).not.toBe(first);
+    expect(path.dirname(second)).toBe(path.join(directory, 'Logs', 'obs-backend'));
+    expect(fs.existsSync(second)).toBe(false);
+    expect(fs.readFileSync(first, 'utf8')).toBe('private log');
+    expect(env.NAIR_OBS_BRIDGE_STDERR_PATH).toBe(second);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('dump directory is inside the isolated userData and overrides inherited paths', () => {
@@ -34,6 +41,25 @@ test('dump directory is inside the isolated userData and overrides inherited pat
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('OBS log report never reads or returns backend stderr for Sentry attachments', () => {
+  const read = jest.spyOn(fs, 'readFileSync');
+  try {
+    expect(getBackendLogForReport()).toEqual({ filename: 'local-only OBS bridge log', data: null });
+    expect(read).not.toHaveBeenCalled();
+  } finally { read.mockRestore(); }
+});
+
+test('stderr directory failure fails closed and clears inherited destination', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-backend-log-'));
+  try {
+    const file = path.join(directory, 'file');
+    fs.writeFileSync(file, '');
+    const env: Record<string, string> = { NAIR_OBS_BRIDGE_STDERR_PATH: 'inherited' };
+    expect(() => configureBackendLog(file, env)).toThrow();
+    expect(env.NAIR_OBS_BRIDGE_STDERR_PATH).toBeUndefined();
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
 test('directory failure disables dump capture rather than using an inherited path', () => {

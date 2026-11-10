@@ -1,70 +1,9 @@
-// export * from 'obs-studio-node/module'
-import { EOutputCode, EVideoCodes, IVideo } from 'obs-studio-node/module';
+import type { IVideo } from '../app/obs/compatibility-contract';
+import type { EOutputCode, EVideoCodes } from '../app/obs/compatibility-values';
+import type { SceneVector } from '../app/obs/scene-facade';
 
-export {
-  addItems,
-  createSources,
-  EBlendingMethod,
-  EBlendingMode,
-  EColorSpace,
-  EDeinterlaceFieldOrder,
-  EDeinterlaceMode,
-  EFaderType,
-  EFontStyle,
-  EFPSType,
-  EInteractionFlags,
-  EIPCError,
-  EMonitoringType,
-  EMouseButtonType,
-  ENumberType,
-  EOutputCode,
-  EPathType,
-  EPropertyType,
-  ERangeType,
-  ERenderingMode,
-  EScaleType,
-  ESceneDupType,
-  ESourceFlags,
-  ESourceOutputFlags,
-  ETextType,
-  EVideoCodes,
-  EVideoFormat,
-  FaderFactory,
-  FilterFactory,
-  getSourcesSize,
-  Global,
-  IBooleanProperty,
-  IButtonProperty,
-  ICallbackData,
-  IColorProperty,
-  IEditableListProperty,
-  IFader,
-  IFilter,
-  IFontProperty,
-  IInput,
-  IListProperty,
-  InputFactory,
-  INumberProperty,
-  IPathProperty,
-  IPC,
-  IProperty,
-  IScene,
-  ISceneItem,
-  ISceneItemInfo,
-  ISettings,
-  ISource,
-  ITextProperty,
-  ITimeSpec,
-  ITransition,
-  IVideo,
-  IVideoInfo,
-  IVolmeter,
-  SceneFactory,
-  TransitionFactory,
-  Video,
-  VideoFactory,
-  VolmeterFactory,
-} from 'obs-studio-node/module';
+export * from '../app/obs/compatibility-contract';
+export * from '../app/obs/compatibility-values';
 
 export interface IGetSettingsData {
   nameSubCategory: string;
@@ -229,7 +168,7 @@ export const NodeObs: {
     context: IVideo,
   ): void;
   OBS_content_destroyDisplay(key: string): void;
-  OBS_content_getDisplayPreviewOffset(key: string): IVec2;
+  OBS_content_getDisplayPreviewOffset(key: string): SceneVector;
   OBS_content_getDisplayPreviewSize(key: string): { width: number; height: number };
   OBS_content_createSourcePreviewDisplay(
     window: Buffer,

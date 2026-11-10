@@ -233,9 +233,12 @@ function verifyQtRuntime(original, sdk) {
 }
 
 function validateSpoutInputs(inputs) {
-  if (inputs.schema !== 2 || inputs.releaseReady !== false || inputs.compiledPlugin !== 'obs-plugins/64bit/win-spout.dll'
+  if (inputs.schema !== 3 || inputs.releaseReady !== false || inputs.compiledPlugin !== 'obs-plugins/64bit/win-spout.dll'
     || ![inputs.pluginSource, inputs.sdkSource].every(spec => spec && /^https:\/\/github\.com\/[\w-]+\/[\w-]+$/.test(spec.repository)
-      && /^[a-f0-9]{40}$/.test(spec.revision)) || inputs.sdkSource.path !== 'deps/Spout2' || typeof inputs.baselinePackage !== 'string'
+      && /^[a-f0-9]{40}$/.test(spec.revision)) || inputs.sdkSource.path !== 'deps/Spout2'
+    || Object.hasOwn(inputs, 'baselinePackage') || Object.hasOwn(inputs, 'baselineArchive')
+    || JSON.stringify(inputs.inputIdentity) !== JSON.stringify({ provider: 'pinned-spout-source',
+      pluginRevision: inputs.pluginSource.revision, sdkRevision: inputs.sdkSource.revision })
     || !Array.isArray(inputs.files) || !inputs.files.length) fail('invalid Spout inputs');
   const destinations = new Set(['bin/64bit/spout-provenance.json', inputs.compiledPlugin]);
   const sources = new Set();
@@ -244,13 +247,17 @@ function validateSpoutInputs(inputs) {
     && value.split('/').every(part => part && part !== '.' && part !== '..' && !/[. ]$/.test(part)
       && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
   for (const file of inputs.files) {
-    if (!safe(file.source) || !safe(file.destination) || !['baseline', 'license'].includes(file.origin)
+    if (!safe(file.source) || !safe(file.destination) || !['sdk', 'source', 'license'].includes(file.origin)
       || !Number.isSafeInteger(file.size) || file.size <= 0 || !/^[a-f0-9]{64}$/.test(file.sha256)) fail('unsafe Spout asset');
     const destination = file.destination.toLowerCase();
     const source = `${file.origin}/${file.source}`.toLowerCase();
     if (destinations.has(destination) || sources.has(source)) fail('duplicate Spout asset');
     if (file.origin === 'license' ? !destination.startsWith('licenses/spout/')
       : !/^(obs-plugins\/64bit\/|bin\/64bit\/|data\/obs-plugins\/win-spout\/locale\/)/.test(destination)) fail('invalid Spout destination');
+    if (file.origin === 'sdk' && (!/^BUILD\/Binaries\/x64\/(Spout|SpoutDX|SpoutLibrary)\.dll$/.test(file.source)
+      || file.destination !== `bin/64bit/${path.posix.basename(file.source)}`)) fail('invalid Spout SDK asset');
+    if (file.origin === 'source' && (!/^data\/locale\/[\w-]+\.ini$/.test(file.source)
+      || file.destination !== `data/obs-plugins/win-spout/locale/${path.posix.basename(file.source)}`)) fail('invalid Spout locale');
     destinations.add(destination);
     sources.add(source);
   }
@@ -270,7 +277,8 @@ function verifyOfficialSpout(runtimeRoot, obsSha256, inputsPath = path.join(root
   const receipt = readJson(marker);
   if (receipt.schema !== inputs.schema || receipt.inputsSha256 !== digest(fs.readFileSync(inputsPath))
     || receipt.deployScriptSha256 !== digest(fs.readFileSync(deployScript)) || receipt.builtObsSha256 !== obsSha256
-    || receipt.releaseReady !== false || receipt.baselinePackage !== inputs.baselinePackage
+    || receipt.releaseReady !== false || Object.hasOwn(receipt, 'baselinePackage')
+    || JSON.stringify(receipt.inputIdentity) !== JSON.stringify(inputs.inputIdentity)
     || JSON.stringify(receipt.files) !== JSON.stringify(inputs.files)) fail('Spout provenance mismatch');
   const obs = path.join(runtimeRoot, 'bin', '64bit', 'obs.dll');
   assertPlain(obs);
@@ -297,7 +305,15 @@ function verifyLegacyOfficialSpout(runtimeRoot, obsSha256) {
   const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
   const files = [{ origin: 'baseline', source: 'obs-plugins/64bit/win-spout.dll',
     destination: 'obs-plugins/64bit/win-spout.dll', size: 18432,
-    sha256: '84c37577a5d3a5e9d6cedc1493af855cf3fdb07a3bd11c78b7221b011bbe8b46' }, ...pins.files];
+    sha256: '84c37577a5d3a5e9d6cedc1493af855cf3fdb07a3bd11c78b7221b011bbe8b46' }, ...pins.files.map(file => {
+    if (file.origin === 'license') return file;
+    const historical = file.destination.endsWith('/pt-BR.ini') ? { size: 804,
+      sha256: '092613cc4103bf14604ab2d97a421b44c37ebbb34603dbbb5f7eb1ef4a2cd311' }
+      : file.destination.endsWith('/zh-CN.ini') ? { size: 496,
+        sha256: '469a08d2a56ad63bde072114ea3e32913bd1eafe09adb751388efb752b7be09f' } : {};
+    return { ...file, origin: 'baseline', source: file.origin === 'sdk'
+      ? `obs-plugins/64bit/${path.posix.basename(file.source)}` : file.destination, ...historical };
+  })];
   const expected = { schema: 1, baselinePackage: '@streamlabs/obs-studio-node@0.25.56', builtObsSha256: obsSha256,
     inputsSha256: '76a8ce854d60affbd9dbe39c917b1314675c0e3d5a44e99d61f39a94af786e1d',
     deployScriptSha256: 'cf748b2e63e4e9cbb7e159439692c6aab9fe678224b14a5862fee61292fbe545', files };
@@ -397,10 +413,11 @@ function verifySpoutSource(inputs, inputsPath = path.join(root, 'native', 'obs-b
     || JSON.stringify(receipt.sdkSource) !== JSON.stringify(pins.sdkSource)) fail('Spout acquisition receipt mismatch');
   const files = inventory(source, '', true);
   compareInventory(files, receipt.files, 'Spout source');
-  // These OSN helpers are byte-identical to the pinned SDK binaries/ABI.
-  for (const file of pins.files.filter(file => file.origin === 'baseline' && file.destination.endsWith('.dll'))) {
-    const origin = path.join(sdk, 'BUILD', 'Binaries', 'x64', path.basename(file.source));
-    if (assertPlain(origin).size !== file.size || digest(fs.readFileSync(origin)) !== file.sha256) fail('Spout helper SDK ABI origin mismatch');
+  // Independently pinned helpers come from the fixed SDK; locales from the
+  // fixed plugin checkout. No installed OSN assets participate in preparation.
+  for (const file of pins.files.filter(file => ['sdk', 'source'].includes(file.origin))) {
+    const origin = path.join(file.origin === 'sdk' ? sdk : source, file.source);
+    if (assertPlain(origin).size !== file.size || digest(fs.readFileSync(origin)) !== file.sha256) fail('Spout source asset origin mismatch');
   }
   for (const file of pins.files.filter(file => file.origin === 'license')) {
     const directory = file.source.includes('obs-spout2-plugin') ? source : sdk;

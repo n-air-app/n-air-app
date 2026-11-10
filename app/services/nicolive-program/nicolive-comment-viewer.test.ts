@@ -67,6 +67,8 @@ const setup = createSetupFunction({
 
 const subscriptionsToCleanup: Array<{ unsubscribe(): void }> = [];
 
+// Keep failure/client translation imports outside the product/native OBS loader.
+jest.mock('../../../obs-api', () => require('obs/compatibility-values'));
 jest.mock('services/nicolive-program/nicolive-program', () => ({
   NicoliveProgramService: {},
 }));

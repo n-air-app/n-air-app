@@ -1,15 +1,14 @@
 import path from 'path';
 
-const addonPath = path.resolve('windows-native-test.node');
+const addonPath = path.resolve('nair_windows.node');
 const mockAddon = {
   startHook: jest.fn(), stopHook: jest.fn(), registerCallback: jest.fn(),
   unregisterCallback: jest.fn(), unregisterAllCallbacks: jest.fn(),
   getScreenPixel: jest.fn(), getCursorScreenPoint: jest.fn(),
   startColorPicker: jest.fn(), stopColorPicker: jest.fn(),
 };
-jest.mock('node-libuiohook', () => ({ legacy: true }));
 jest.mock('electron', () => ({ webContents: { fromId: jest.fn() } }));
-jest.mock(require('path').resolve('windows-native-test.node'), () => mockAddon, { virtual: true });
+jest.mock(require('path').resolve('nair_windows.node'), () => mockAddon, { virtual: true });
 const originalPath = process.env.NAIR_WINDOWS_ADDON;
 
 beforeEach(() => {
@@ -21,17 +20,22 @@ afterAll(() => {
   else process.env.NAIR_WINDOWS_ADDON = originalPath;
 });
 
-test('uses the product dependency only without an explicit opt-in', () => {
-  const wrapper = require('./windows-native');
-  expect(wrapper.isEnabled()).toBe(false);
-  expect(wrapper.getKeyHook()).toEqual({ legacy: true });
-});
+test.each([undefined, '', 'nair_windows.node', path.resolve('wrong.dll'), path.resolve('other.node')])(
+  'rejects missing or invalid required paths: %s', value => {
+    if (value !== undefined) process.env.NAIR_WINDOWS_ADDON = value;
+    expect(() => require('./windows-native').getKeyHook()).toThrow('absolute path to nair_windows.node on Windows');
+  },
+);
 
-test.each(['', 'relative.node', path.resolve('wrong.dll')])('rejects invalid explicit paths: %s', value => {
-  process.env.NAIR_WINDOWS_ADDON = value;
-  const wrapper = require('./windows-native');
-  expect(wrapper.isEnabled()).toBe(true);
-  expect(() => wrapper.getKeyHook()).toThrow('absolute .node path');
+test('rejects unsupported platforms', () => {
+  process.env.NAIR_WINDOWS_ADDON = addonPath;
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  try {
+    expect(() => require('./windows-native').getKeyHook()).toThrow('on Windows');
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
 });
 
 test('loads and caches the main-owned addon', () => {
@@ -41,19 +45,20 @@ test('loads and caches the main-owned addon', () => {
   expect(wrapper.getKeyHook()).toBe(mockAddon);
 });
 
-test('explicit load failures do not silently use the product dependency', () => {
-  process.env.NAIR_WINDOWS_ADDON = path.resolve('nonexistent-windows-addon.node');
+test('load failures do not silently use another dependency', () => {
+  process.env.NAIR_WINDOWS_ADDON = path.resolve('missing-addon', 'nair_windows.node');
   expect(() => require('./windows-native').getKeyHook()).toThrow('Failed to load NAIR_WINDOWS_ADDON');
 });
 
-test('rejects addons with an incomplete API', () => {
+test.each(Object.keys(mockAddon))('rejects an incomplete API: %s', method => {
   process.env.NAIR_WINDOWS_ADDON = addonPath;
-  const stopHook = mockAddon.stopHook;
-  delete (mockAddon as Partial<typeof mockAddon>).stopHook;
+  const api = mockAddon as Record<string, jest.Mock>;
+  const original = api[method];
+  delete api[method];
   try {
-    expect(() => require('./windows-native').getKeyHook()).toThrow('Missing Windows addon API: stopHook');
+    expect(() => require('./windows-native').getKeyHook()).toThrow(`Missing Windows addon API: ${method}`);
   } finally {
-    mockAddon.stopHook = stopHook;
+    api[method] = original;
   }
 });
 
@@ -103,20 +108,45 @@ describe('screen color picker ownership', () => {
     const owner = new (require('events').EventEmitter)();
     owner.isDestroyed = () => false;
     require('electron').webContents.fromId.mockReturnValue(owner);
-    require('./windows-native').startColorPicker(jest.fn(), 21);
+    const callback = jest.fn();
+    require('./windows-native').startColorPicker(callback, 21);
     mockAddon.startColorPicker.mock.calls[0][0]({ event: 'cancel' });
+    mockAddon.startColorPicker.mock.calls[0][0]({ event: 'mouseClick', hex: '#123456' });
+    expect(callback).toHaveBeenCalledTimes(1);
     expect(owner.eventNames()).toEqual([]);
   });
 
   test('failed starts release ownership', () => {
+    const owner = new (require('events').EventEmitter)();
+    owner.isDestroyed = () => false;
+    require('electron').webContents.fromId.mockReturnValue(owner);
     const wrapper = require('./windows-native');
     mockAddon.startColorPicker.mockImplementationOnce(() => { throw new Error('failed'); });
-    expect(() => wrapper.startColorPicker(jest.fn())).toThrow('failed');
+    expect(() => wrapper.startColorPicker(jest.fn(), 21)).toThrow('failed');
+    expect(owner.eventNames()).toEqual([]);
     expect(() => wrapper.startColorPicker(jest.fn())).not.toThrow();
   });
 
-  test('does not use the legacy addon without opt-in', () => {
+  test.each([undefined, { isDestroyed: () => true }])('rejects an unavailable owner: %j', owner => {
+    require('electron').webContents.fromId.mockReturnValue(owner);
+    expect(() => require('./windows-native').startColorPicker(jest.fn(), 21)).toThrow('owner is unavailable');
+    expect(mockAddon.startColorPicker).not.toHaveBeenCalled();
+  });
+
+  test('failed stops release ownership and ignore late callbacks', () => {
+    const wrapper = require('./windows-native');
+    const callback = jest.fn();
+    const id = wrapper.startColorPicker(callback);
+    const lateCallback = mockAddon.startColorPicker.mock.calls[0][0];
+    mockAddon.stopColorPicker.mockImplementationOnce(() => { throw new Error('stop failed'); });
+    expect(() => wrapper.stopColorPicker(id)).toThrow('stop failed');
+    expect(() => wrapper.startColorPicker(jest.fn())).not.toThrow();
+    lateCallback({ event: 'mouseClick', hex: '#123456' });
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  test('requires the addon for color selection too', () => {
     delete process.env.NAIR_WINDOWS_ADDON;
-    expect(() => require('./windows-native').startColorPicker(jest.fn())).toThrow('requires NAIR_WINDOWS_ADDON');
+    expect(() => require('./windows-native').startColorPicker(jest.fn())).toThrow('NAIR_WINDOWS_ADDON is required');
   });
 });

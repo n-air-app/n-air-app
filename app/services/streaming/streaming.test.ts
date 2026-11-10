@@ -1693,6 +1693,17 @@ test('logStreamEndが冪等である（2回呼んでもrecordEventは1回のみ�
 });
 
 describe('handleOBSOutputSignalのEncoderError処理', () => {
+  beforeEach(() => {
+    // Earlier tests replace this module's factory; supply the full app-owned
+    // output codes explicitly for signal handling without loading native OBS.
+    jest.doMock('../../../obs-api', () => ({
+      ...jest.requireActual('obs/compatibility-values'),
+      NodeObs: {
+        OBS_service_connectOutputSignals: noop,
+      },
+    }));
+  });
+
   test('録画中のEncoderErrorで空き容量が少ない場合はencoderErrorLowDiskSpaceを表示する', async () => {
     setup({
       injectee: createInjectee({ isRecordingDiskSpaceLow: () => true }),

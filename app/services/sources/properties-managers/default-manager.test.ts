@@ -1,5 +1,4 @@
 jest.mock('util/font-info', () => ({ getFontInfo: jest.fn() }));
-jest.mock('obs-studio-node', () => ({ EFontStyle: { Bold: 1, Italic: 2 } }));
 jest.mock('services/core/injector', () => ({ Inject: () => () => {} }));
 jest.mock('services/customization', () => ({}));
 jest.mock('services/font-library', () => ({}));

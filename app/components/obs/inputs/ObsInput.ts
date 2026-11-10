@@ -1,5 +1,6 @@
 import { $t } from 'services/i18n/index';
 import {
+  isButtonProperty,
   isEditableListProperty,
   isFontProperty,
   isListProperty,
@@ -341,7 +342,7 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
   if (!obsProps.count()) return [];
 
   let obsProp = obsProps.first();
-  do {
+  while (obsProp) {
     let obsType: TObsType = 'OBS_PROPERTY_TEXT';
 
     switch (obsProp.type) {
@@ -449,7 +450,8 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
     }
 
     formData.push(formItem);
-  } while ((obsProp = obsProp.next()));
+    obsProp = obsProp.next();
+  }
 
   return formData;
 }
@@ -473,8 +475,8 @@ export function setPropertiesFormData(obsSource: obs.ISource, form: TObsFormData
 
   for (const button of buttons) {
     if (!properties) continue;
-    const obsButtonProp = properties.get(button.name) as obs.IButtonProperty;
-    obsButtonProp.buttonClicked(obsSource);
+    const obsButtonProp = properties.get(button.name);
+    if (obsButtonProp && isButtonProperty(obsButtonProp)) obsButtonProp.buttonClicked(obsSource);
   }
 
   const settings: Dictionary<any> = {};

@@ -1,4 +1,11 @@
-/** OSN values used by obs-api; importing this module never loads the native addon. */
+/** App-owned OBS wire/UI values; importing this module never loads a native addon. */
+export enum EOrderMovement {
+  Up = 0,
+  Down = 1,
+  Top = 2,
+  Bottom = 3,
+}
+
 export enum ESourceFlags {
   Unbuffered = 1,
   ForceMono = 2,
@@ -221,6 +228,7 @@ export enum EMouseButtonType {
 }
 
 export const compatibilityValues = {
+  EOrderMovement,
   ESourceFlags,
   EMonitoringType,
   EDeinterlaceFieldOrder,

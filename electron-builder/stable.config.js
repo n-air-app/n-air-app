@@ -2,11 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { prepareBridgePackage, copyBridgePackage } = require('../bin/obs-bridge-package');
+const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../bin/obs-bridge-package');
 
 const backend = process.env.NAIR_OBS_BACKEND;
-if (backend && !['osn', 'bridge'].includes(backend)) throw new Error('Unknown NAIR_OBS_BACKEND');
-const bridgePackage = backend === 'bridge' ? prepareBridgePackage() : null;
+if (backend && backend !== 'bridge') throw new Error('Only the official OBS bridge is supported');
+const bridgePackage = prepareBridgePackage();
 
 /** @type {import('electron-builder').Configuration} */
 const config = {
@@ -16,6 +16,10 @@ const config = {
   files: [
     'bundles',
     'node_modules',
+    '!node_modules/obs-studio-node/**',
+    '!node_modules/crash-handler/**',
+    '!node_modules/color-picker/**',
+    '!node_modules/node-libuiohook/**',
     'vendor',
     'app/i18n',
     'updater/index.html',
@@ -39,6 +43,7 @@ const config = {
     'assets',
   ],
   detectUpdateChannel: false,
+  beforePack: async () => { assertPublicationReady(bridgePackage); },
   afterPack: async (context) => {
     if (bridgePackage) {
       if (context.electronPlatformName !== 'win32' || context.arch !== 1) {
@@ -93,7 +98,7 @@ const config = {
 };
 
 if (bridgePackage) {
-  // License/source distribution review is still pending; opt-in packages are local-only.
+  // No publisher is enabled until the official runtime release review is complete.
   config.publish = null;
   config.extraMetadata.nairObsBackend = 'bridge';
   config.extraMetadata.nairObsBridge = {

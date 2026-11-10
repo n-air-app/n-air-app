@@ -1,6 +1,5 @@
 import * as remote from '@electron/remote';
 import { Subject } from 'rxjs';
-import { AppService } from 'services/app';
 import { Inject } from 'services/core/injector';
 import { Service } from 'services/core/service';
 import { $t } from 'services/i18n';
@@ -9,11 +8,10 @@ import { getLastObsOp } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
 
 /**
- * OBS backend（旧obs64.exeまたはobs_backend.exe）との通信切断を
+ * 公式OBS backend（obs_backend.exe）との通信切断を
  * アプリ全体で1度だけ検知・通知するサービス。
  *
- * 切断は obs64.exe(libobs) 側のクラッシュに起因し、obs-studio-node に再接続APIが
- * 存在しないため復旧できない（n-air-app#1380）。したがってできることは
+ * 切断後はbridgeの既存オブジェクトを復旧できないため、できることは
  * 「早く検知してユーザーに再起動を促す」ことのみ。
  *
  * 注意: plain Service なので isLost を子ウィンドウから参照してはいけない
@@ -21,7 +19,6 @@ import { SentryReport } from 'util/sentry-report';
  *  子ウィンドウのローカルインスタンスの値=false が返る）。
  */
 export class ObsIpcHealthService extends Service {
-  @Inject() private appService: AppService;
   @Inject() private windowsService: WindowsService;
 
   /** IPC 切断が検知されたときに1度だけ発火する。引数は検知元の識別子 */
@@ -76,13 +73,9 @@ export class ObsIpcHealthService extends Service {
       defaultId: 0,
     });
     if (choice.response === 0) {
-      if (process.env.NAIR_OBS_BACKEND === 'bridge') {
-        // 切断後のlibobs保存・解放は実行できないため、通常のshutdownを待たない。
-        remote.app.relaunch();
-        remote.app.exit(1);
-      } else {
-        this.appService.relaunch();
-      }
+      // 切断後のlibobs保存・解放は実行できないため、通常のshutdownを待たない。
+      remote.app.relaunch();
+      remote.app.exit(1);
     }
     // 「いいえ」の場合も lost は解除しない: 再接続手段が無いため
     // ポーリング再開も再通知もしない（n-air-app#1380）

@@ -1,5 +1,4 @@
 jest.mock('util/system-fonts', () => ({ getAvailableFontsSync: jest.fn() }));
-jest.mock('obs-studio-node', () => ({ EFontStyle: { Bold: 1, Italic: 2 } }));
 jest.mock('components/shared/Dropdown.vue', () => ({}));
 jest.mock('./ObsFontSizeSelector.vue', () => ({}));
 

@@ -13,6 +13,7 @@ import { isNoAudioPropertiesManagerType, ISource, Source, SourcesService, TSourc
 import Utils, { uuidv4 } from 'services/utils';
 import { WindowsService } from 'services/windows';
 import { getKeys } from 'util/getKeys';
+import { isListProperty } from 'util/properties-type-guards';
 
 import * as obs from '../../../obs-api';
 
@@ -289,29 +290,20 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
 
   getDevices(): IAudioDevice[] {
     const devices: IAudioDevice[] = [];
-    const obsAudioInput = obs.InputFactory.create('wasapi_input_capture', uuidv4());
-    const obsAudioOutput = obs.InputFactory.create('wasapi_output_capture', uuidv4());
-
-    (obsAudioInput.properties.get('device_id') as obs.IListProperty).details.items.forEach((item) => {
-      devices.push({
-        id: item.value as string,
-        description: item.name,
-        type: 'input',
-      });
-    });
-
-    (obsAudioOutput.properties.get('device_id') as obs.IListProperty).details.items.forEach(
-      (item) => {
-        devices.push({
-          id: item.value as string,
-          description: item.name,
-          type: 'output',
+    for (const type of ['input', 'output'] as const) {
+      const input = obs.InputFactory.create(`wasapi_${type}_capture`, uuidv4());
+      if (!input) continue;
+      try {
+        const property = input.properties?.get('device_id');
+        if (!property || !isListProperty(property)) continue;
+        property.details.items.forEach((item) => {
+          if (typeof item.value !== 'string') return;
+          devices.push({ id: item.value, description: item.name, type });
         });
-      },
-    );
-
-    obsAudioInput.release();
-    obsAudioOutput.release();
+      } finally {
+        input.release();
+      }
+    }
     return devices;
   }
 

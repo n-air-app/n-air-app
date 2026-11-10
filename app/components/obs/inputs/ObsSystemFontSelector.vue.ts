@@ -1,7 +1,7 @@
 import Dropdown from 'components/shared/Dropdown.vue';
 import groupBy from 'lodash/groupBy';
 import sortBy from 'lodash/sortBy';
-import { EFontStyle } from 'obs-studio-node';
+import { EFontStyle } from 'obs/compatibility-values';
 import { getAvailableFontsSync, IFontDescriptor } from 'util/system-fonts';
 import { defineComponent, PropType } from 'vue';
 

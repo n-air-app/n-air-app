@@ -35,9 +35,60 @@ jest.mock('services/core/service-helper', () => ({
 
 const setup = createSetupFunction();
 
+jest.mock('../../../obs-api', () => ({
+  addItems: jest.fn(),
+  EScaleType: { Disable: 0 },
+  EBlendingMode: { Normal: 0 },
+  EBlendingMethod: { Default: 0 },
+}));
+
 beforeEach(() => {
   jest.resetModules();
   jest.clearAllMocks();
+});
+
+describe('Scene: nullable OBS additions', () => {
+  test('addがnullの場合state、選択、イベントを変更しない', () => {
+    setup();
+    const { Scene } = require('./scene');
+    const added = jest.fn();
+    const selected = jest.fn();
+    const context = {
+      sourcesService: { getSource: () => ({ getObsInput: () => ({}) }) },
+      canAddSource: () => true,
+      getObsScene: () => ({ add: () => null }),
+      ADD_SOURCE_TO_SCENE: added,
+      selectionService: { select: selected },
+    };
+    expect(Scene.prototype.addSource.call(context, 'source')).toBeNull();
+    expect(added).not.toHaveBeenCalled();
+    expect(selected).not.toHaveBeenCalled();
+  });
+
+  test('addItemsの失敗したスロットを消費して次の成功項目との対応を維持する', () => {
+    setup();
+    const { Scene } = require('./scene');
+    const obs = require('../../../obs-api');
+    obs.addItems.mockReturnValue([null, { id: 42, position: { x: 1, y: 2 } }]);
+    const added = jest.fn();
+    const attributes = jest.fn();
+    const context = {
+      id: 'scene',
+      sourcesService: { getSource: (id: string) => ({ sourceId: id }) },
+      getObsScene: () => ({}),
+      ADD_SOURCE_TO_SCENE: added,
+      getItem: () => ({ loadItemAttributes: attributes }),
+      createFolder: jest.fn(),
+      getSelection: () => ({ moveTo: jest.fn() }),
+    };
+    Scene.prototype.addSources.call(context, [
+      { sceneNodeType: 'item', id: 'failed', sourceId: 'source1' },
+      { sceneNodeType: 'item', id: 'success', sourceId: 'source2' },
+    ]);
+    expect(added).toHaveBeenCalledTimes(1);
+    expect(added).toHaveBeenCalledWith('success', 'source2', 42, 'horizontal', { x: 1, y: 2 });
+    expect(attributes).toHaveBeenCalledWith(expect.objectContaining({ id: 'success' }));
+  });
 });
 
 function makeObsScene(items: { id: number }[]) {

@@ -2,20 +2,11 @@ import path from 'path';
 
 jest.mock('@electron/remote', () => ({
   app: { getAppPath: () => 'C:\\N Air\\resources\\app.asar' },
-  process: { env: {} },
   getCurrentWebContents: () => ({ id: 21 }),
   require: jest.fn(() => ({ getKeyHook: jest.fn(() => ({ native: true })) })),
 }));
 
 beforeEach(() => jest.resetModules());
-
-test('detects explicit opt-in including an invalid empty path', () => {
-  const remote = require('@electron/remote');
-  const util = require('./windows-native');
-  expect(util.isWindowsNativeEnabled()).toBe(false);
-  remote.process.env.NAIR_WINDOWS_ADDON = '';
-  expect(util.isWindowsNativeEnabled()).toBe(true);
-});
 
 test('gets the addon through the main-owned wrapper rather than loading .node in the renderer', () => {
   const remote = require('@electron/remote');
@@ -24,6 +15,7 @@ test('gets the addon through the main-owned wrapper rather than loading .node in
   expect(remote.require).toHaveBeenCalledWith(path.join(
     'C:\\N Air\\resources\\app.asar', 'main-process', 'windows-native.js',
   ));
+  expect(remote.require).toHaveBeenCalledTimes(1);
 });
 
 describe('pickScreenColor', () => {
@@ -40,6 +32,7 @@ describe('pickScreenColor', () => {
 
   test('accepts a native screen color', async () => {
     const pending = require('./windows-native').pickScreenColor(new AbortController().signal);
+    expect(picker.startColorPicker).toHaveBeenCalledWith(expect.any(Function), 21);
     callback({ event: 'mouseClick', hex: '#123456' });
     await expect(pending).resolves.toBe('#123456');
   });
@@ -72,9 +65,29 @@ describe('pickScreenColor', () => {
     const controller = new AbortController();
     const pending = require('./windows-native').pickScreenColor(controller.signal);
     callback({ event: 'mouseClick', hex: '#123456' });
+    callback({ event: 'error', error: 'late failure' });
     await pending;
     controller.abort();
     expect(picker.stopColorPicker).not.toHaveBeenCalled();
+  });
+
+  test('abort during synchronous start stops the session once its ID is available', async () => {
+    const controller = new AbortController();
+    picker.startColorPicker.mockImplementation(() => {
+      controller.abort();
+      return 7;
+    });
+    await expect(require('./windows-native').pickScreenColor(controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(picker.stopColorPicker).toHaveBeenCalledTimes(1);
+    expect(picker.stopColorPicker).toHaveBeenCalledWith(7);
+  });
+
+  test('main wrapper load failures reject without starting another picker', async () => {
+    const remote = require('@electron/remote');
+    remote.require.mockImplementationOnce(() => { throw new Error('addon unavailable'); });
+    await expect(require('./windows-native').pickScreenColor(new AbortController().signal)).rejects.toThrow('addon unavailable');
+    expect(remote.require).toHaveBeenCalledTimes(1);
+    expect(picker.startColorPicker).not.toHaveBeenCalled();
   });
 
   test('stop failures reject rather than leave a pending promise', async () => {

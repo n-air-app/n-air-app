@@ -51,8 +51,7 @@ function loadOwner() {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText, filename);
   };
-  try { return require(path.join(obsDirectory, 'runtime-owner.ts')); }
-  finally {
+  try { return require(path.join(obsDirectory, 'runtime-owner.ts')); } finally {
     if (previous) Module._extensions['.ts'] = previous;
     else delete Module._extensions['.ts'];
   }
@@ -312,7 +311,13 @@ async function browserFixture() {
 }
 
 async function nodeFixture() {
-  assert.equal(process.versions.node.split('.')[0], '24', 'Run this standalone fixture with Node.js 24');
+  const nodeContract = require('../../../scripts/obs-bridge-setup-inputs.json').node;
+  const [major, minor, patch] = process.versions.node.split('.').map(Number);
+  const [minimumMajor, minimumMinor, minimumPatch] = nodeContract.minimumVersion.split('.').map(Number);
+  assert.ok(nodeContract.supportedMajors.includes(major)
+    && (major > minimumMajor || (major === minimumMajor
+      && (minor > minimumMinor || (minor === minimumMinor && patch >= minimumPatch)))),
+  `Run this standalone fixture with supported Node.js ${nodeContract.supportedMajors.join('/')} >= ${nodeContract.minimumVersion}`);
   assert.equal(process.platform, 'win32', 'The bridge fixture requires Windows');
   const paths = {
     addon: process.env.OBS_BRIDGE_ADDON || path.join(root, 'native', 'obs-bridge', 'build', 'obs_bridge.node'),

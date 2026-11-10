@@ -27,6 +27,8 @@ jest.mock('services/sources', () => {
 });
 
 jest.mock('../../../obs-api', () => ({
+  InputFactory: { create: jest.fn() },
+  EPropertyType: { List: 6 },
   NodeObs: {
     RegisterVolmeterCallback: jest.fn(),
   },
@@ -56,6 +58,46 @@ const setup = createSetupFunction({
 beforeEach(() => {
   jest.resetModules();
   jest.clearAllMocks();
+});
+
+describe('AudioService.getDevices', () => {
+  function prepareDevices() {
+    setup({ injectee: { SourcesService: makeSourcesServiceMock() } });
+    const obs = require('../../../obs-api');
+    const instance = require('./audio').AudioService.instance();
+    return { obs, instance };
+  }
+
+  test('生成に失敗した入力を省略して出力デバイスを取得する', () => {
+    const { obs, instance } = prepareDevices();
+    const release = jest.fn();
+    obs.InputFactory.create.mockReturnValueOnce(null).mockReturnValueOnce({
+      properties: { get: () => ({ type: obs.EPropertyType.List, details: { items: [
+        { value: 'speaker', name: 'Speaker' },
+      ] } }) },
+      release,
+    });
+    expect(instance.getDevices()).toEqual([{ id: 'speaker', description: 'Speaker', type: 'output' }]);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  test('プロパティが無い場合も一時入力を解放する', () => {
+    const { obs, instance } = prepareDevices();
+    const release = jest.fn();
+    obs.InputFactory.create.mockReturnValue({ properties: undefined, release });
+    expect(instance.getDevices()).toEqual([]);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  test('プロパティ取得の例外時も一時入力を解放する', () => {
+    const { obs, instance } = prepareDevices();
+    const release = jest.fn();
+    obs.InputFactory.create.mockReturnValue({
+      properties: { get: () => { throw new Error('property failure'); } }, release,
+    });
+    expect(() => instance.getDevices()).toThrow('property failure');
+    expect(release).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('AudioService: sourceUpdated での reroute_audio 判定', () => {

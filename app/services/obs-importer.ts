@@ -169,6 +169,9 @@ export class ObsImporterService extends Service {
           const sourceId = this.sourcesService.getSourcesByName(source.name!)[0]!.sourceId;
 
           const filter = this.filtersService.add(sourceId, filterJSON.id, filterJSON.name);
+          if (!filter) {
+            throw new Error(`Imported filter not found: ${filterJSON.name} (${filterJSON.id})`);
+          }
           filter.enabled = filterJSON.enabled;
 
           // Setting properties

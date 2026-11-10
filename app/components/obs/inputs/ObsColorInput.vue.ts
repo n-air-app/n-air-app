@@ -1,41 +1,11 @@
 import { dialog } from '@electron/remote';
 import isEqual from 'lodash/isEqual';
 import Utils from 'services/utils';
-import { isWindowsNativeEnabled, pickScreenColor } from 'util/windows-native';
+import { pickScreenColor } from 'util/windows-native';
 import { defineComponent, PropType } from 'vue';
 
 import ColorPicker from './ColorPicker.vue';
 import { IObsInput, TObsType } from './ObsInput';
-
-interface IColorPickerOptions {
-  onMouseMoveEnabled?: boolean;
-  showPreview?: boolean;
-  showText?: boolean;
-  previewSize?: number;
-}
-
-interface IColorPickerData {
-  event: 'mouseClick' | 'mouseMove';
-  hex: string;
-}
-
-interface IColorPicker {
-  startColorPicker(
-    callback: (data: IColorPickerData) => void,
-    cancelCallback: () => void,
-    options?: IColorPickerOptions
-  ): void;
-}
-
-let colorPicker: IColorPicker | undefined;
-const windowsNativeEnabled = isWindowsNativeEnabled();
-if (!windowsNativeEnabled) {
-  try {
-    colorPicker = require('color-picker');
-  } catch (e) {
-    // color-picker not available
-  }
-}
 
 const eyedroppers = new WeakMap<object, AbortController>();
 
@@ -134,49 +104,27 @@ const ObsColorInput = defineComponent({
       this.setValueImpl(color);
     },
     async startEyedropper() {
-      if (windowsNativeEnabled) {
-        if (eyedroppers.has(this)) return;
-        const controller = new AbortController();
-        eyedroppers.set(this, controller);
-        try {
-          const hex = await pickScreenColor(controller.signal);
-          if (!controller.signal.aborted) {
-            const rgb = this.hexToRGB(hex);
-            this.setValue({ ...rgb, a: 1 });
-            this.closePicker();
-          }
-        } catch (error) {
-          if (!controller.signal.aborted && (error as { name?: string })?.name !== 'AbortError') {
-            console.error('Failed to open the screen color picker', error);
-            dialog.showErrorBox(
-              '画面の色を取得できません',
-              'スポイトを開始できませんでした。カラーパレットで色を選択してください。',
-            );
-          }
-        } finally {
-          if (eyedroppers.get(this) === controller) eyedroppers.delete(this);
+      if (eyedroppers.has(this)) return;
+      const controller = new AbortController();
+      eyedroppers.set(this, controller);
+      try {
+        const hex = await pickScreenColor(controller.signal);
+        if (!controller.signal.aborted) {
+          const rgb = this.hexToRGB(hex);
+          this.setValue({ ...rgb, a: 1 });
+          this.closePicker();
         }
-        return;
+      } catch (error) {
+        if (!controller.signal.aborted && (error as { name?: string })?.name !== 'AbortError') {
+          console.error('Failed to open the screen color picker', error);
+          dialog.showErrorBox(
+            '画面の色を取得できません',
+            'スポイトを開始できませんでした。カラーパレットで色を選択してください。',
+          );
+        }
+      } finally {
+        if (eyedroppers.get(this) === controller) eyedroppers.delete(this);
       }
-      if (!colorPicker) return;
-      colorPicker.startColorPicker(
-        (data) => {
-          if (data.event === 'mouseClick') {
-            const rgb = this.hexToRGB(`#${data.hex}`);
-            this.setValue({ ...rgb, a: 1 });
-            this.pickerVisible = false;
-          }
-        },
-        () => {
-          // Cancel callback
-        },
-        {
-          onMouseMoveEnabled: true,
-          showPreview: true,
-          showText: false,
-          previewSize: 35,
-        },
-      );
     },
     hexToRGB(hex: string): { r: number; g: number; b: number } {
       const h = hex.replace(/^#/, '');

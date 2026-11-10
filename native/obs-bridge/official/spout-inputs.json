@@ -1,7 +1,10 @@
 {
-  "schema": 2,
-  "baselinePackage": "@streamlabs/obs-studio-node@0.25.56",
-  "baselineArchive": "https://github.com/n-air-app/native-deps/releases/download/osn0.25.56/osn-0.25.56-release-win64.tar.gz",
+  "schema": 3,
+  "inputIdentity": {
+    "provider": "pinned-spout-source",
+    "pluginRevision": "09c4f7fea9194eae51cc64eac3a2eecc4bf97a22",
+    "sdkRevision": "a26f74a11d43ef74778d73b6741d6805462702c0"
+  },
   "pluginSource": {
     "repository": "https://github.com/streamlabs/obs-spout2-plugin",
     "revision": "09c4f7fea9194eae51cc64eac3a2eecc4bf97a22"
@@ -15,46 +18,46 @@
   "releaseReady": false,
   "files": [
     {
-      "origin": "baseline",
-      "source": "obs-plugins/64bit/Spout.dll",
+      "origin": "sdk",
+      "source": "BUILD/Binaries/x64/Spout.dll",
       "destination": "bin/64bit/Spout.dll",
       "size": 201728,
       "sha256": "c096406f983a2b1f56fc1d5cca54098ad7243708b52cd34cc2333bc72abf9ccc"
     },
     {
-      "origin": "baseline",
-      "source": "obs-plugins/64bit/SpoutDX.dll",
+      "origin": "sdk",
+      "source": "BUILD/Binaries/x64/SpoutDX.dll",
       "destination": "bin/64bit/SpoutDX.dll",
       "size": 147968,
       "sha256": "7584f98b51cc80d50d7255eab51ddef4b954ab4bb28c3e5b6f43cb680f82b3bc"
     },
     {
-      "origin": "baseline",
-      "source": "obs-plugins/64bit/SpoutLibrary.dll",
+      "origin": "sdk",
+      "source": "BUILD/Binaries/x64/SpoutLibrary.dll",
       "destination": "bin/64bit/SpoutLibrary.dll",
       "size": 195584,
       "sha256": "f9cad1eb9934257f47f4219f74dd83cbb781b2b0689e9faf2a76cd7fa75a406c"
     },
     {
-      "origin": "baseline",
-      "source": "data/obs-plugins/win-spout/locale/en-US.ini",
+      "origin": "source",
+      "source": "data/locale/en-US.ini",
       "destination": "data/obs-plugins/win-spout/locale/en-US.ini",
       "size": 684,
       "sha256": "74b440766e7146d263b870dd4a0ae742d6b7be9c446d379e84a15355f21f62c2"
     },
     {
-      "origin": "baseline",
-      "source": "data/obs-plugins/win-spout/locale/pt-BR.ini",
+      "origin": "source",
+      "source": "data/locale/pt-BR.ini",
       "destination": "data/obs-plugins/win-spout/locale/pt-BR.ini",
-      "size": 804,
-      "sha256": "092613cc4103bf14604ab2d97a421b44c37ebbb34603dbbb5f7eb1ef4a2cd311"
+      "size": 785,
+      "sha256": "e7d69b1f4632af5770822ef23cf65b6f49de334f4d1339318ded402a8328337a"
     },
     {
-      "origin": "baseline",
-      "source": "data/obs-plugins/win-spout/locale/zh-CN.ini",
+      "origin": "source",
+      "source": "data/locale/zh-CN.ini",
       "destination": "data/obs-plugins/win-spout/locale/zh-CN.ini",
-      "size": 496,
-      "sha256": "469a08d2a56ad63bde072114ea3e32913bd1eafe09adb751388efb752b7be09f"
+      "size": 481,
+      "sha256": "daec2861b411df2df5de63783defa37f207069dd656df75f949294908d5dc205"
     },
     {
       "origin": "license",

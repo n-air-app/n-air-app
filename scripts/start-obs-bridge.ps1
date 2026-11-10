@@ -3,6 +3,7 @@ param(
   [string]$ProfilePath,
   [string]$NodeDirectory,
   [string]$BuildDirectory,
+  # Compatibility no-op: verified nair_windows.node is mandatory in every startup mode.
   [switch]$WindowsNative,
   [switch]$RefreshStage,
   [switch]$CheckOnly
@@ -43,7 +44,7 @@ try {
   }
   Get-Command pnpm -ErrorAction Stop | Out-Null
   Write-Host "OBS backend: bridge"
-  Write-Host "Windows functions: $(if ($WindowsNative) { 'nair_windows.node (experimental)' } else { 'existing native packages' })"
+  Write-Host 'Windows functions: verified nair_windows.node (required)'
   if ($ProfilePath) {
     Write-Host "Profile: $(Join-Path $ProfilePath 'nair-client') (isolated)"
   } else {
@@ -62,7 +63,6 @@ try {
   try {
     $operation = if ($CheckOnly) { 'development-check' } else { 'development-start' }
     $arguments = @((Join-Path $root 'bin\obs-bridge-package-cli.js'), $operation, $BuildDirectory)
-    if ($WindowsNative) { $arguments += '--windows-native' }
     if ($RefreshStage) { $arguments += '--refresh-stage' }
     & node @arguments
     if ($LASTEXITCODE -ne 0) {

@@ -2,6 +2,7 @@
 
 ## 目次
 
+- [公式 OBS bridge と OSN 撤去の状態](#公式-obs-bridge-と-osn-撤去の状態)
 - [環境変数](#環境変数)
 - [dev-hosts（dev環境接続）](#dev-hostsdev環境接続)
 - [主要なnpmスクリプト](#主要なnpmスクリプト)
@@ -9,24 +10,59 @@
 
 ---
 
+## 公式 OBS bridge と OSN 撤去の状態
+
+既定経路は公式 prebuilt OBS 30.2.3 の bridge 専用です。`package.json`／`pnpm-lock.yaml` の
+OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除済みで、型・enum は
+アプリ側で所有します。start／stable／unstable／dev の bridge launcher と test の公式 E2E
+stage への接続は実装済みです。これはコードの状態であり、クリーンインストール・native 受入の証明ではありません。
+
+Windows x64、Node.js 24（既定24.22.1）または26、pnpm、Git、CMake/Ninja、Windows SDK と
+MSVC v143 14.44 x64/x86 が必要です。ルートと bin の依存を準備後、
+`native:setup` → `native:compile` → `native:start` の順に実行します。
+setup は入力準備・成功時のみの選択更新、compile は native と画面側のビルド・stage 更新、
+start は検証済み stage の起動です。未選択・不整合時に OSN や旧 runtime へ戻りません。
+`compile`／`compile:production` 単独は native をビルドしません。
+
+start／stable／unstable／dev は `bin/start-bridge.js` で公式選択に対応する stage を検証・再利用します。
+`pnpm test` と `native:test:e2e` は同じ `bin/test-e2e.js` で公式 E2E stage を検証・配置します。
+いずれも準備済み native・アプリ資産が必要で、取得・native build は行いません。
+通常起動は普段のデータに書き込みます。隔離には `native:start -ProfilePath path` を使います。
+ホットキー・デスクトップ採色は自前の `nair_windows.node` を必須とし、main／renderer はこの addon
+だけを使用します。通常 stage・配布・E2E の manifest に addon を含め、hash 検証済みの絶対パスを
+設定します。不在・改変・ロード失敗時はエラーとし、旧実装や build 直下へ戻りません。
+`-WindowsNative`（CLI `--windows-native`）は互換用 no-op で、指定の有無は動作を変えません。
+`color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
+`pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
+停止しており、実際の依存インストール完了は未確認です。これは撤去の実装済み状態であり、
+native・配布受入の完了ではありません。旧 `crash-handler` は既に撤去済みです。
+詳細は [配布・起動手順](obs-bridge-packaging.md)、旧接続の歴史的参照は [OSN 復元ガイド](obs-osn-restore.md) を参照してください。
+
+`pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止しました。
+ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功は未確認です。
+撤去後の native 再ビルド／CTest／E2E／配布受入も未確認で、過去の成功や既存 `dist` は今回の証拠ではありません。
+過去の `-WindowsNative` opt-in による実機確認も、必須既定構成の新たな実起動・配布受入ではありません。
+既存 provenance 不整合は保持し、pin／verifier 変更時は入力・build 全体を保全して fresh setup します。
+receipt を書き換えず、`licenseReview.releaseReady: false` を維持してください。
+
 ## 環境変数
 
 ### 開発・デバッグ用
 
-| 変数名                            | 用途                                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DEV_SERVER`                      | webpack devServer の URL（`pnpm dev` で自動設定。`http://localhost:8080/index.dev.html`）。設定するとlocalhost APIプロキシ・フェイクモード・DevTools自動起動が有効になる |
-| `NAIR_DEV_HOSTS`                  | dev-hosts設定ファイルの選択インデックス（`.dev-hosts-path` の行番号、1始まり）。詳細は[dev-hostsセクション](#dev-hostsdev環境接続)を参照                                 |
-| `NAIR_LOGIN_URL`                  | OAuth ログインURLのオーバーライド                                                                                                                                        |
-| `NAIR_PRODUCTION_DEBUG`           | 本番ビルドでも DevTools や dev機能を有効化                                                                                                                               |
-| `NAIR_REPORT_TO_SENTRY`           | 非本番ビルドで Sentry への送信を有効化                                                                                                                                   |
-| `NAIR_DISABLE_MAIN_LOGGING`       | メインプロセスの `console.log` 転送を抑制                                                                                                                                |
-| `NAIR_DEBUG_CRASH_HANDLER`        | `DEV_SERVER` 時にもクラッシュハンドラを有効化                                                                                                                            |
-| `NAIR_FORCE_AUTO_UPDATE`          | 非本番ビルドで自動更新を強制有効化                                                                                                                                       |
-| `NAIR_FAKE_PROGRAM`               | フェイク番組モードを有効化（`DEV_SERVER` と組み合わせて使用）                                                                                                            |
+| 変数名                            | 用途                                                                                                                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEV_SERVER`                      | webpack devServer の URL（`pnpm dev` で自動設定。`http://localhost:8080/index.dev.html`）。設定するとlocalhost APIプロキシ・フェイクモード・DevTools自動起動が有効になる         |
+| `NAIR_DEV_HOSTS`                  | dev-hosts設定ファイルの選択インデックス（`.dev-hosts-path` の行番号、1始まり）。詳細は[dev-hostsセクション](#dev-hostsdev環境接続)を参照                                         |
+| `NAIR_LOGIN_URL`                  | OAuth ログインURLのオーバーライド                                                                                                                                                |
+| `NAIR_PRODUCTION_DEBUG`           | 本番ビルドでも DevTools や dev機能を有効化                                                                                                                                       |
+| `NAIR_REPORT_TO_SENTRY`           | 非本番ビルドで Sentry への送信を有効化                                                                                                                                           |
+| `NAIR_DISABLE_MAIN_LOGGING`       | メインプロセスの `console.log` 転送を抑制                                                                                                                                        |
+| `NAIR_DEBUG_CRASH_HANDLER`        | 旧 OSN crash-handler 用の歴史的変数。現行 bridge の監視を有効化する変数ではない                                                                                                  |
+| `NAIR_FORCE_AUTO_UPDATE`          | 非本番ビルドで自動更新を強制有効化                                                                                                                                               |
+| `NAIR_FAKE_PROGRAM`               | フェイク番組モードを有効化（`DEV_SERVER` と組み合わせて使用）                                                                                                                    |
 | `NAIR_ENABLE_TCP_API`             | 本番ビルドで TCP API (`127.0.0.1:28194`) を有効化（`1`/`true` のみ有効）。開発ビルドでは常に有効。一般ユーザー向けには設定画面「一般」タブの「TCP API を有効にする」トグルを使用 |
-| `NAIR_UPDATE_I18N_NOT_FOUND_KEYS` | 未翻訳キーを `i18n-not-found-keys.txt` に出力                                                                                                                            |
-| `NDGR_SERVER`                     | モデレーター表示サーバー URL のオーバーライド                                                                                                                            |
+| `NAIR_UPDATE_I18N_NOT_FOUND_KEYS` | 未翻訳キーを `i18n-not-found-keys.txt` に出力                                                                                                                                    |
+| `NDGR_SERVER`                     | モデレーター表示サーバー URL のオーバーライド                                                                                                                                    |
 
 ### チャンネル・ブランディング（自動設定）
 
@@ -52,6 +88,17 @@
 | ------------------------- | -------------------------------------------- |
 | `NAIR_TEST_STREAM_SERVER` | E2E ストリーミングテスト用 RTMP サーバー URL |
 | `NAIR_TEST_STREAM_KEY`    | E2E ストリーミングテスト用ストリームキー     |
+
+### OBS bridge
+
+| 変数名                                                                          | 用途                                                                                                             |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `NAIR_OBS_BACKEND`                                                              | 未指定でも bridge 専用。`bridge` 以外は拒否。OSN 切替スイッチではない                                            |
+| `NAIR_OBS_BRIDGE_BUILD`                                                         | 配布／E2E用の明示 build。公式 provenance 検証は必須。通常起動の build は setup の選択と一致させる                |
+| `NAIR_OBS_BRIDGE_ADDON` / `NAIR_OBS_BRIDGE_BACKEND` / `NAIR_OBS_BRIDGE_RUNTIME` | 検証済み launcher／packaged helper が設定する絶対パス。任意 DLL の手動指定で検証を迂回しない                     |
+| `NAIR_OBS_BRIDGE_PACKAGE_SHA256`                                                | stage manifest の整合性検証用                                                                                    |
+| `NAIR_WINDOWS_ADDON`                                                            | launcher／packaged helper／E2E が検証済み `nair_windows.node` の絶対パスを設定。継承値を使う opt-in ではなく必須 |
+| `NDI_RUNTIME_DIR_V5`                                                            | 外部 NDI runtime のディレクトリ。DLL は同梱せず、ユーザー指定を保持                                              |
 
 ---
 
@@ -102,10 +149,10 @@ dev-hosts は本番ドメイン（`*.nicovideo.jp` 等）を dev 環境ドメイ
 3. **コンパイルして起動する**
 
    ```bash
-   NAIR_DEV_HOSTS=1 pnpm compile && pnpm start
+   NAIR_DEV_HOSTS=1 pnpm compile && pnpm run native:start
    ```
 
-   コンパイル時に `dev-hosts.json` がプロジェクトルートに生成され、以後は **`pnpm start` だけ**で dev 環境として起動します（`NAIR_DEV_HOSTS` の指定不要）。
+   コンパイル時に `dev-hosts.json` がプロジェクトルートに生成され、以後は **`pnpm run native:start` だけ**で dev 環境として起動します（`NAIR_DEV_HOSTS` の指定不要）。公式 bridge の setup／native build は事前に済ませてください。例の環境変数構文は bash 用です。
 
 4. **通常環境に戻す**
 
@@ -113,11 +160,14 @@ dev-hosts は本番ドメイン（`*.nicovideo.jp` 等）を dev 環境ドメイ
    pnpm compile   # NAIR_DEV_HOSTS なし
    ```
 
-   フラグなしでコンパイルすると `dev-hosts.json` が自動削除され、次回 `pnpm start` から本番環境として起動します。
+   フラグなしでコンパイルすると `dev-hosts.json` が自動削除され、次回 `native:start` から本番環境として起動します。
 
 ### パッケージビルド
 
 `dev-hosts.json` がプロジェクトルートに存在する状態でパッケージビルドを行うと、自動的に asar にバンドルされます:
+
+既存の公式 build が必要です。社内版の例は公開 gate 解除後の用途説明で、現在は阻止されます。
+インストーラー実行は UAC 確認と既存インストールへの影響があるため、人間が立ち会って行ってください。
 
 ```bash
 # ローカルインストーラー
@@ -145,25 +195,38 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 
 ### 開発
 
-| スクリプト                    | 用途                                                          |
-| ----------------------------- | ------------------------------------------------------------- |
-| `pnpm compile`                | 開発用ビルド（webpack development モード）                    |
-| `pnpm run compile:production` | 本番用ビルド（webpack production モード）                     |
-| `pnpm run watch`              | ウォッチモード（変更時に自動再ビルド）                        |
-| `pnpm start`                  | アプリ起動（バージョンに応じて stable / unstable を自動選択） |
-| `pnpm dev`                    | webpack devServer + Electron を同時起動（HMR 有効）           |
+| スクリプト                                  | 用途                                                             |
+| ------------------------------------------- | ---------------------------------------------------------------- |
+| `pnpm compile`                              | 開発用ビルド（webpack development モード）                       |
+| `pnpm run compile:production`               | 本番用ビルド（webpack production モード）                        |
+| `pnpm run watch`                            | ウォッチモード（変更時に自動再ビルド）                           |
+| `pnpm start`                                | stable / unstable を自動選択し、検証済み公式 bridge stage で起動 |
+| `pnpm start:stable` / `pnpm start:unstable` | 指定チャンネルを同じ bridge launcher で起動                      |
+| `pnpm dev`                                  | webpack HMR サーバーと unstable の bridge launcher を並行実行    |
+| `pnpm run native:setup`                     | 公式入力の準備・検証・成功時の選択更新（build なし）             |
+| `pnpm run native:compile`                   | 選択済み native build・stage 更新・画面側 compile                |
+| `pnpm run native:start`                     | 検証済み公式 stage を起動（取得・build なし）                    |
 
 ### テスト・品質
 
-| スクリプト           | 用途                                                                    |
-| -------------------- | ----------------------------------------------------------------------- |
-| `pnpm test`          | フルテストスイート（i18n チェック + TypeScript コンパイル + node:test） |
-| `pnpm run test:unit` | ユニットテスト（Jest）                                                  |
-| `pnpm lint`          | ESLint + Stylelint                                                      |
-| `pnpm format`        | ESLint fix + Stylelint fix                                              |
-| `pnpm screentest`    | ビジュアルリグレッションテスト                                          |
+| スクリプト                 | 用途                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| `pnpm test`                | i18n・テスト TypeScript compile 後、公式 bridge を検証・配置して E2E/API 実行 |
+| `pnpm run native:test:e2e` | 公式 bridge を検証・配置して E2E/API 実行（native build なし）                |
+| `pnpm run native:test`     | 既存 build の CTest（取得・build なし）                                       |
+| `pnpm run test:unit`       | ユニットテスト（Jest）                                                        |
+| `pnpm lint`                | ESLint + Stylelint                                                            |
+| `pnpm format`              | ESLint fix + Stylelint fix                                                    |
+| `pnpm screentest`          | ビジュアルリグレッションテスト                                                |
 
 ### パッケージビルド
+
+公式 bridge の既存 build が前提です。追加入力の取得・native build は配布処理では行いません。
+`NAIR_OBS_BACKEND=bridge` の opt-in は不要で、OSN／crash-handler は配布対象から除外します。
+`licenseReview.releaseReady: false` の間は **公開版・社内版の構成と release script は阻止**されます。
+下表の配布用スクリプト名は残っていますが、実行可能な公開手順ではありません。`package:local` のみ
+ローカル検証用として許可され、署名・インストール・完全な対応ソース受入を代替しません。
+前掲の社内版 dev-hosts 例も公開ゲート解除後の用途説明であり、現在の実行指示ではありません。
 
 | スクリプト                       | 用途                                                                                                            |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------- |

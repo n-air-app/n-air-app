@@ -165,7 +165,8 @@ export class Scene {
 
     const sceneItemId = options.id || uuidv4();
 
-    const obsSceneItem: obs.ISceneItem = this.getObsScene().add(source.getObsInput());
+    const obsSceneItem = this.getObsScene().add(source.getObsInput());
+    if (!obsSceneItem) return null;
 
     const display = 'horizontal';
     // assign context to scene item
@@ -415,15 +416,22 @@ export class Scene {
         this.createFolder(nodeModel.name, { id: nodeModel.id });
       } else {
         const itemModel = nodeModel as ISceneItemInfo;
+        itemIndex++;
+        if (!obsSceneItem) {
+          SentryReport.message('Scene', 'addSources', 'Failed to add OBS scene item, skipping item', {
+            level: 'warning',
+            extra: { sceneId: this.id, sceneItemId: itemModel.id, sourceId: itemModel.sourceId },
+          });
+          return;
+        }
         this.ADD_SOURCE_TO_SCENE(
           itemModel.id,
           itemModel.sourceId,
-          obsSceneItems[itemIndex].id,
+          obsSceneItem.id,
           display,
           obsSceneItem.position,
         );
         this.getItem(itemModel.id)!.loadItemAttributes(itemModel);
-        itemIndex++;
       }
     });
 

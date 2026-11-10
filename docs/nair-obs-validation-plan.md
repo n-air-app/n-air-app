@@ -1,12 +1,16 @@
 # n-air-obs 同等化の再評価と今後の検証メモ
 
-## 現行のサポート経路（2026-11-09）
+## 現行のサポート経路と OSN 撤去の実装・受入状態（2026-11-09）
 
-- **既定は従来OSN**。明示的にbridgeを選択しない通常の `pnpm start`／`pnpm test`／packageはOSN経路を維持する。
+- **作業ツリーの OSN 依存撤去と公式 bridge 接続は実装済み**。製品ローダー・main・配布処理は公式専用で、`osn` 指定を拒否する。`package.json`／`pnpm-lock.yaml` の OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除済み。型・enum はアプリ側で所有し、start／channel／dev は検証済み bridge launcher、test／`native:test:e2e` は公式 E2E stage に接続済み。これは実装状態であり、クリーンインストール・全 native 受入の証明ではない。
+- `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止。ローカルの OSN／crash-handler ディレクトリはないが、クリーンインストール成功は未確認。
 - **bridgeの供給元は公式prebuilt OBS 30.2.3のみ**。`pnpm run native:setup` 成功後に、選択された `obs-bridge-official` preset／`native/obs-bridge/build-official-30.2.3-ninja` を使い、`native:compile` → `native:start` の順に進める。`native:test` は選択済みの既存buildを検証し、build／downloadは行わない。
 - setup成功時だけ `.local/obs-bridge-selection.json` を更新する。compileは検証済みstageを更新し、startはそのstageを検証・再利用する。選択欠落・旧供給元の選択はsetupが必要で、旧runtimeへのfallbackはない。
 - **旧Streamlabs portable／mux SDK／本家OBSの全ソース構築経路は廃止済み**。`native:setup:upstream` や `build-portable` を現行手順として使用しない。現行の構築・起動・配布条件は [配布設計](./obs-bridge-packaging.md) と `CLAUDE.md` を参照する。
 - 公式runtimeの全機能同等化・受入は未完了で、`licenseReview.releaseReady: false` を維持する。旧構成でのPASSは現行構成の受入結果に流用しない。
+- 配布は環境変数の opt-in なしで公式 bridge を検証・同梱する。公開・社内配布設定と release script は阻止し、local package の検証だけを許可する。
+- 今回の撤去後の native 再ビルド／CTest／E2E／新配布物の受入は未確認。2026-11-09 の VST 制限撤去後の backend build と unit 158件成功、CTest configure の `derived source owner mismatch`、古い `dist` は今回の撤去後の成功証拠ではない。既存 provenance 不整合は保持し、input／build を全 inventory/hash 付きで保全して fresh setup する。receipt 書換えで検証を迂回しない。
+- 旧 OSN の型・runtime・既定値・配布・追加資産・guard を協調して再導入する歴史的参照は [OSN 復元ガイド](obs-osn-restore.md) に分離する。旧経路を現行の fallback として扱わない。
 
 ## 過去の詳細調査・検証ログ（現行手順ではない）
 

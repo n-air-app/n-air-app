@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][string]$BaselinePackage,
+  [Parameter(Mandatory = $true)][string]$InputsDirectory,
   [Parameter(Mandatory = $true)][string]$OutputDir
 )
 $ErrorActionPreference = 'Stop'
@@ -38,27 +38,28 @@ Assert-PlainPath $pinsPath -File
 Assert-PlainPath $PSCommandPath -File
 $inputs = Get-Content -LiteralPath $inputsPath -Raw | ConvertFrom-Json
 $pins = Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json
-if ($inputs.schema -ne 2 -or $inputs.releaseReady -ne $false -or $inputs.compiledPlugin -cne 'obs-plugins/64bit/win-spout.dll' -or $inputs.baselinePackage -isnot [string] -or
+if ($inputs.schema -ne 3 -or $inputs.releaseReady -ne $false -or $inputs.compiledPlugin -cne 'obs-plugins/64bit/win-spout.dll' -or $inputs.inputIdentity.provider -cne 'pinned-spout-source' -or
     $inputs.files -isnot [Array] -or -not $inputs.files.Count) { throw 'Invalid Spout inputs' }
-$base = [IO.Path]::GetFullPath($BaselinePackage).TrimEnd('\')
+$base = [IO.Path]::GetFullPath((Join-Path $InputsDirectory 'spout-source')).TrimEnd('\')
+$sdk = Join-Path $base $inputs.sdkSource.path
 $output = [IO.Path]::GetFullPath($OutputDir).TrimEnd('\')
 if ((Split-Path $output -Leaf) -ne '64bit' -or (Split-Path (Split-Path $output -Parent) -Leaf) -ne 'bin') { throw 'Spout requires bin\64bit layout' }
 $runtimeRoot = Split-Path (Split-Path $output -Parent) -Parent
 Assert-PlainPath $base -Directory
+Assert-PlainPath $InputsDirectory -Directory
 Assert-PlainPath $runtimeRoot -Directory
 Assert-PlainPath $output -Directory
-if ($runtimeRoot -eq $base -or $runtimeRoot.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase) -or
-    $base.StartsWith($runtimeRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Spout runtime must be separate from baseline' }
-$packagePath = Join-Path $base 'package.json'
-Assert-PlainPath $packagePath -File
-$package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json
-if ("$($package.name)@$($package.version)" -cne $inputs.baselinePackage) { throw 'Spout baseline package mismatch' }
+$inputRoot = [IO.Path]::GetFullPath($InputsDirectory).TrimEnd('\')
+if ($runtimeRoot -eq $inputRoot -or $runtimeRoot.StartsWith($inputRoot + '\', [StringComparison]::OrdinalIgnoreCase) -or
+  $inputRoot.StartsWith($runtimeRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Spout runtime must be separate from inputs' }
+  & node.exe (Join-Path $PSScriptRoot '..\..\..\bin\obs-bridge-official.js') verify-spout-source $InputsDirectory
+  if ($LASTEXITCODE -ne 0) { throw 'Spout independent source verification failed' }
 $provenancePath = Join-Path $output 'official-runtime-provenance.json'
 $obsPath = Join-Path $output 'obs.dll'
 $muxPath = Join-Path $output 'obs-ffmpeg-mux.exe'
 foreach ($file in @($provenancePath, $obsPath, $muxPath)) { Assert-PlainPath $file -File }
 $provenance = Get-Content -LiteralPath $provenancePath -Raw | ConvertFrom-Json
-if ($provenance.schemaVersion -ne 1 -or $provenance.supplier -cne 'official' -or
+if ($provenance.schemaVersion -ne 1 -or $provenance.releaseReady -ne $false -or $provenance.supplier -cne 'official' -or
     $provenance.version -cne $pins.source.tag -or $provenance.sdkSourceCommit -cne $pins.source.commit -or
     $provenance.runtimeArchiveSha256 -cne $pins.runtime.sha256 -or
     $provenance.obsSha256 -cne (Digest $obsPath) -or $provenance.muxHelperSha256 -cne (Digest $muxPath)) {
@@ -67,6 +68,7 @@ if ($provenance.schemaVersion -ne 1 -or $provenance.supplier -cne 'official' -or
 $receiptPath = Join-Path $output 'spout-provenance.json'
 Assert-PlainPath $receiptPath
 if (Test-Path -LiteralPath $receiptPath) { throw 'Spout receipt must be absent' }
+if (Test-Path -LiteralPath (Join-Path $runtimeRoot $inputs.compiledPlugin)) { throw 'Compiled Spout destination must be absent' }
 $destinations = @{ 'bin/64bit/spout-provenance.json' = $true; 'obs-plugins/64bit/win-spout.dll' = $true }
 $sources = @{}
 $plan = @()
@@ -74,7 +76,7 @@ $plan = @()
 foreach ($file in $inputs.files) {
   Assert-Relative $file.source
   Assert-Relative $file.destination
-  if ($file.origin -cnotin @('baseline', 'license') -or $file.size -isnot [ValueType] -or
+  if ($file.origin -cnotin @('sdk', 'source', 'license') -or $file.size -isnot [ValueType] -or
       $file.size -le 0 -or $file.size -gt 9007199254740991 -or [math]::Floor($file.size) -ne $file.size -or
       $file.sha256 -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid Spout asset pin' }
   if ($file.origin -eq 'license') {
@@ -82,7 +84,8 @@ foreach ($file in $inputs.files) {
     $source = Join-Path $PSScriptRoot $file.source
   } else {
     if ($file.destination -cnotmatch '^(obs-plugins/64bit/|bin/64bit/|data/obs-plugins/win-spout/locale/)') { throw 'Invalid Spout destination' }
-    $source = Join-Path $base $file.source
+    $sourceRoot = if ($file.origin -eq 'sdk') { $sdk } else { $base }
+    $source = Join-Path $sourceRoot $file.source
   }
   $key = "$($file.origin)/$($file.source)"
   if ($destinations.ContainsKey($file.destination) -or $sources.ContainsKey($key)) { throw 'Duplicate Spout asset' }
@@ -109,17 +112,13 @@ foreach ($destination in $destinations.Keys) {
 foreach ($entry in $plan) {
   Assert-PlainPath $entry.source -File
   Assert-PlainPath $entry.destination
+  if ((Get-Item -LiteralPath $entry.source).Length -ne $entry.pin.size -or
+      (Digest $entry.source) -cne $entry.pin.sha256) { throw 'Spout source changed during deploy' }
+  if (Test-Path -LiteralPath $entry.destination) { throw 'Spout destination appeared during deploy' }
   New-Item -ItemType Directory -Path (Split-Path $entry.destination -Parent) -Force | Out-Null
   Copy-Item -LiteralPath $entry.source -Destination $entry.destination
   if ((Get-Item -LiteralPath $entry.destination).Length -ne $entry.pin.size -or
       (Digest $entry.destination) -cne $entry.pin.sha256) { throw "Deployed Spout asset mismatch: $($entry.destination)" }
 }
-[ordered]@{
-  schema = $inputs.schema
-  baselinePackage = $inputs.baselinePackage
-  builtObsSha256 = $provenance.obsSha256
-  inputsSha256 = (Digest $inputsPath)
-  deployScriptSha256 = (Digest $PSCommandPath)
-  releaseReady = $false
-  files = $inputs.files
-} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $receiptPath -Encoding UTF8
+& node.exe (Join-Path $PSScriptRoot '..\..\..\bin\obs-bridge-asset-receipt.js') create-spout-deploy-receipt $inputsPath $PSCommandPath $provenance.obsSha256 $receiptPath
+if ($LASTEXITCODE -ne 0) { throw 'Spout provenance generation failed' }

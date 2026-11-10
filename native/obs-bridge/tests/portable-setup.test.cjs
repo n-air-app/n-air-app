@@ -20,7 +20,16 @@ function fixture(run) {
 }
 function ps(directory, code) {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-    `$ErrorActionPreference='Stop'; . ${quote(script)}; $fixture=${quote(directory)}; ${code}`,
+    `$ErrorActionPreference='Stop';
+      trap {
+        $exception=$_.Exception;
+        while ($null -ne $exception) {
+          [Console]::Error.WriteLine(('SETUP_EXCEPTION type={0} hresult=0x{1:X8} fixture={2} pid={3}' -f $exception.GetType().FullName,$exception.HResult,${quote(directory)},$PID));
+          $exception=$exception.InnerException
+        };
+        break
+      };
+      . ${quote(script)}; $fixture=${quote(directory)}; ${code}`,
   ], {
     encoding: 'utf8', timeout: 120000,
     env: { ...process.env, PSModulePath: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
@@ -74,6 +83,11 @@ test('setup defaults to official and never acquires the old source-built routes'
   const presets = require('../CMakePresets.json');
   assert.deepEqual(presets.configurePresets.map(preset => preset.name), ['obs-bridge-official-base']);
   assert.equal(presets.configurePresets[0].cacheVariables.OBS_USE_OFFICIAL_RUNTIME, 'ON');
+  assert.equal(presets.configurePresets[0].cacheVariables.BUILD_TESTING, 'ON');
+  assert.equal(presets.configurePresets[0].cacheVariables.ELECTRON_EXECUTABLE,
+    // CMake expands this variable, not JavaScript.
+    // eslint-disable-next-line no-template-curly-in-string
+    '${sourceDir}/../../node_modules/electron/dist/electron.exe');
   assert.equal(presets.configurePresets[0].generator, 'Ninja');
 });
 
@@ -87,6 +101,7 @@ test('official setup contract keeps verified inputs isolated and OBS build-free'
   assert.match(content, /'native\\obs-bridge\\build-official-30\.2\.3-ninja'/);
   assert.match(content, /'obs-source'/);
   assert.match(content, /OBS_BRIDGE_INPUTS_FILE = \$inputsFile/);
+  assert.match(content, /inherits = 'obs-bridge-official-base'/);
   assert.match(content, /@\('INCLUDE', 'LIB', 'LIBPATH', 'PATH',/);
   assert.match(content, /\$environment.PATH = "\$\(Split-Path \$node.execPath\);/);
   assert.match(content, /'pthread.h', 'sched.h', 'semaphore.h'/);
@@ -99,6 +114,20 @@ test('official setup contract keeps verified inputs isolated and OBS build-free'
   assert.doesNotMatch(content, /git(?:\.exe)?[^\n]*(?:restore|reset --hard)|ctest\.exe/);
   assert.doesNotMatch(content, /--build|Build-ObsBridge|full-product-inputs|deploy-mux-|Resolve-RtvcBaseline/);
 });
+
+test('official runtime stage keeps helper diagnostics out of its return value', windows, () => fixture(directory => {
+  const runtime = path.join(directory, 'official-runtime');
+  const bin = path.join(runtime, 'bin', '64bit');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'spout-provenance.json'), JSON.stringify({ schema: 3 }));
+  fs.writeFileSync(path.join(bin, 'plugins-provenance.json'), '{}');
+  passed(ps(directory, `
+    . ${quote(officialScript)};
+    function Invoke-NoisyFixtureHelper { 'helper diagnostic'; $global:LASTEXITCODE=0 };
+    $result = @(Invoke-ObsOfficialRuntimeStage -Root $fixture -NodeExecutable Invoke-NoisyFixtureHelper -Helper fixture -InputsDirectory $fixture -BinaryDirectory $fixture -EnablePlugins);
+    if ($result.Count -ne 1 -or $result[0] -ne (Join-Path $fixture 'official-runtime')) { throw 'Helper output contaminated runtime return' }
+  `));
+}));
 
 for (const supplier of ['current', 'streamlabs', 'upstream', 'unknown']) {
   test(`setup rejects ${supplier} before selection lookup or acquisition`, windows, () => fixture(directory => {
@@ -219,7 +248,7 @@ for (const mode of ['normal', 'isolated', 'failure', 'check-only']) {
 }
 
 for (const mode of ['enabled', 'missing', 'failure', 'check-only']) {
-  test(`native start explicitly selects the Windows addon (${mode})`, windows, () => fixture(directory => {
+  test(`native start requires the Windows addon and treats WindowsNative as a compatibility no-op (${mode})`, windows, () => fixture(directory => {
     const build = path.join(directory, 'build');
     fs.mkdirSync(build);
     for (const file of ['obs_bridge.node', 'obs_backend.exe']) fs.writeFileSync(path.join(build, file), 'fixture');
@@ -249,11 +278,11 @@ for (const mode of ['enabled', 'missing', 'failure', 'check-only']) {
     const launchFile = path.join(directory, 'launch.json');
     if (mode === 'check-only') {
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'call.json'), 'utf8')).arguments,
-        [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build, '--windows-native']);
+        [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-check', build]);
     }
     if (mode === 'missing' || mode === 'check-only') assert.ok(!fs.existsSync(launchFile));
     else assert.deepEqual(JSON.parse(fs.readFileSync(launchFile, 'utf8')).arguments,
-      [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-start', build, '--windows-native']);
+      [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-start', build]);
   }));
 }
 
@@ -351,7 +380,7 @@ test('malformed or unowned selection fails closed without replacing the prior se
   const selection = path.join(local, 'obs-bridge-selection.json');
   for (const content of ['{invalid', JSON.stringify({ schemaVersion: 1 }), JSON.stringify({ schemaVersion: 1, owner: 'user-owned', presetName: 'legacy', binaryDirectory: directory, supplier: 'current', version: 'test' })]) {
     fs.writeFileSync(selection, content);
-    const error = /JSON|primitive|Invalid/;
+    const error = /ConvertFrom-Json|Invalid/;
     failed(ps(directory, 'Get-ObsBridgeSelection $fixture'), error);
     failed(ps(directory, 'Get-ObsBridgeSelectionHash $fixture'), error);
     failed(ps(directory, 'Write-ObsBridgeSelection $fixture \'obs-bridge-official\' (Join-Path $fixture \'build-official-30.2.3-ninja\') \'official\' \'30.2.3\' \'\''), error);
@@ -522,7 +551,7 @@ test('archive traversal is rejected before extraction', windows, () => fixture(d
 function officialSetupScript(directory) {
   const scripts = path.join(directory, 'scripts');
   fs.mkdirSync(scripts);
-  for (const file of ['setup-obs-official.ps1', 'obs-bridge-setup-common.ps1', 'obs-official-inputs.json', 'obs-bridge-setup-inputs.json']) {
+  for (const file of ['setup-obs-official.ps1', 'obs-bridge-setup-common.ps1', 'acquire-obs-official-assets.ps1', 'obs-official-inputs.json', 'obs-bridge-setup-inputs.json']) {
     fs.copyFileSync(path.join(root, 'scripts', file), path.join(scripts, file));
   }
   return path.join(scripts, 'setup-obs-official.ps1');
