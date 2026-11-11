@@ -123,12 +123,12 @@ test('Legacy NVENC forms remain truthful across reads, saves and fresh backends 
 
 function backendPriority() {
   // Observe the child from Windows, not from a new production/debug RPC.
-  const executable = path.basename(process.env.OBS_BRIDGE_BACKEND).replaceAll("'", "''");
+  const executable = path.basename(process.env.OBS_BRIDGE_BACKEND).replaceAll('\'', '\'\'');
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `$ErrorActionPreference = 'Stop'; $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${process.pid}" | ` +
     `Where-Object { $_.Name -eq '${executable}' }); ` +
-    `if ($children.Count -ne 1) { throw 'Expected exactly one owned backend' }; ` +
-    `(Get-Process -Id $children[0].ProcessId).PriorityClass.ToString()`,
+    'if ($children.Count -ne 1) { throw \'Expected exactly one owned backend\' }; ' +
+    '(Get-Process -Id $children[0].ProcessId).PriorityClass.ToString()',
   ], { encoding: 'utf8', timeout: 15000, windowsHide: true });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
@@ -363,7 +363,12 @@ test('Niconico ingest settings preserve the selected service, dynamic URL and ke
       for (const [name, value] of Object.entries(values)) {
         const data = settings.OBS_settings_getSettings(category);
         parameter(data, name).currentValue = value;
-        settings.OBS_settings_saveSettings(category, data.data);
+        try {
+          settings.OBS_settings_saveSettings(category, data.data);
+        } catch (error) {
+          error.message += ` (saving ${category}/${name})`;
+          throw error;
+        }
       }
     }
     verifyOptimization();
@@ -385,6 +390,46 @@ test('Niconico ingest settings preserve the selected service, dynamic URL and ke
     assert.equal(context.video.fpsDen, 1);
     assert.deepEqual(context.audio, { samplesPerSec: 48000, speakers: 2 });
     assert.deepEqual(callbackErrors, []);
+    session.request('backend.destroy', []);
+  } finally {
+    session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Settings temp write failure preserves the previous file and reports failure before a subsequent save', () => {
+  const directory = path.join(__dirname, `.settings-save-failure-${randomUUID()}`);
+  mkdirSync(directory);
+  const config = path.join(directory, 'basic.ini');
+  const temporary = `${config}.tmp`;
+  writeFileSync(config, '[Audio]\nDisableAudioDucking=false\nSampleRate=48000\n');
+  const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
+  let session;
+  function start() {
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000), () => {});
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    return createSettingsFacade(session).NodeObs;
+  }
+  try {
+    let settings = start();
+    const data = settings.OBS_settings_getSettings('Audio');
+    parameter(data, 'SampleRate').currentValue = 44100;
+    const previous = readFileSync(config);
+    // A directory at the fixed temp path deterministically prevents opening
+    // the temp file. Do not inject sleeps, automatic retries, or real secrets.
+    mkdirSync(temporary);
+    assert.throws(() => settings.OBS_settings_saveSettings('Audio', data.data), {
+      code: 'settings_save_failed',
+    });
+    assert.deepEqual(readFileSync(config), previous);
+    rmSync(temporary, { recursive: true });
+    settings.OBS_settings_saveSettings('Audio', data.data);
+    assert.match(readFileSync(config, 'utf8'), /^SampleRate=44100\r?$/m);
+    session.request('backend.destroy', []);
+    session.close();
+    settings = start();
+    assert.equal(parameter(settings.OBS_settings_getSettings('Audio'), 'SampleRate').currentValue, 44100);
     session.request('backend.destroy', []);
   } finally {
     session?.close();

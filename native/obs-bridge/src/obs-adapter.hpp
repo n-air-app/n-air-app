@@ -9,8 +9,9 @@
 // NAIR_OBS_UPSTREAM=1 selects the unmodified OBS 30.2.3 API; undefined/0 uses
 // Streamlabs 30.2.4sl41. This is a source contract, not a runtime ABI switch.
 // Experimental upstream support is limited to the main canvas and common visibility.
-// Separate canvases/masks and budget-managed media caching must be rejected
-// at operation boundaries. Replay and private GDI+ font registration are bridge-owned.
+// Separate canvases/masks and enabling budget-managed media caching are rejected.
+// Legacy source caching flags are preserved as metadata, never mapped to full_decode.
+// Replay and private GDI+ font registration are bridge-owned.
 #ifndef NAIR_OBS_UPSTREAM
 #define NAIR_OBS_UPSTREAM 0
 #endif
@@ -24,8 +25,8 @@ namespace bridge_obs
     if (font != settings.end() && !font->is_null() && !font->is_string())
       throw bridge_backend::Error("invalid_argument", "custom_font must be a string or null");
     const auto cache = settings.find("caching");
-    if (cache != settings.end() && *cache != false && !cache->is_null())
-      throw bridge_backend::Error("unsupported_feature", "Stock OBS 30 does not support Streamlabs budget-managed media caching");
+    if (cache != settings.end() && !cache->is_boolean() && !cache->is_null())
+      throw bridge_backend::Error("invalid_argument", "caching must be a boolean or null");
 #endif
   }
 #if NAIR_OBS_UPSTREAM

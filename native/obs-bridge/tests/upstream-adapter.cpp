@@ -130,8 +130,24 @@ int main()
   {
     assert(error.code == "invalid_argument");
   }
-  Unsupported([]
-              { ValidateSourceSettings({{"caching", true}}); });
+  ValidateSourceSettings(nlohmann::json::object());
+  ValidateSourceSettings({{"caching", nullptr}});
+  const nlohmann::json legacyCache{{"caching", true}, {"local_file", "legacy.mp4"}};
+  ValidateSourceSettings(legacyCache);
+  assert(legacyCache.at("caching") == true && !legacyCache.contains("full_decode"));
+  for (const auto &invalid : {nlohmann::json(1), nlohmann::json("true"),
+                              nlohmann::json::array(), nlohmann::json::object()})
+  {
+    try
+    {
+      ValidateSourceSettings({{"caching", invalid}});
+      assert(false);
+    }
+    catch (const bridge_backend::Error &error)
+    {
+      assert(error.code == "invalid_argument");
+    }
+  }
   ValidateSourcePreview(source);
   ActivateBackstage(source);
   DeactivateBackstage(source);

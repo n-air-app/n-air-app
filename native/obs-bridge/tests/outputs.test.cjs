@@ -553,7 +553,7 @@ body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}</sty
           ], { timeout: 15000, stdio: 'pipe', windowsHide: true });
           sourceType = 'ffmpeg_source';
           settings = { is_local_file: true, local_file: video, looping: true,
-            restart_on_activate: true, close_when_inactive: false };
+            restart_on_activate: true, close_when_inactive: false, caching: true };
         }
       }
       const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
@@ -569,6 +569,12 @@ body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}</sty
       };
       assert.ok(session.request('source.types', []).includes(sourceType), `${sourceType} plugin must be loaded`);
       const source = session.request('source.create', [sourceType, `${kind}-pixels`, settings]);
+      if (kind === 'media') {
+        session.request('source.save', [source.id]);
+        const saved = session.request('source.get', [source.id, 'settings']);
+        assert.equal(saved.caching, true);
+        assert.notEqual(saved.full_decode, true);
+      }
       if (kind === 'browser-dynamic') {
         session.request('source.set', [source.id, 'monitoringType', 0]);
         session.request('source.set', [source.id, 'audioMixers', 1]);
@@ -579,7 +585,8 @@ body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}</sty
       outputs.OBS_service_setVideoInfo(canvas, 'default');
       if (kind === 'media') {
         session.request('source.mediaControl', [source.id, 'restart']);
-        await waitFor(() => session.request('source.mediaGet', [source.id, 'duration']) > 0, 'media fixture loaded');
+        await waitFor(() => session.request('source.mediaGet', [source.id, 'duration']) > 0
+          && session.request('source.mediaGet', [source.id, 'state']) === 1, 'media fixture playing');
         assert.equal(session.request('source.mediaGet', [source.id, 'state']), 1);
       }
       outputs.OBS_service_connectOutputSignals(info => signals.push(info));

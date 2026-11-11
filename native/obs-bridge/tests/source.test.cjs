@@ -157,6 +157,40 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
       assert.equal(request('source.get', [legacy.id, 'settings']).monitor_id, 'DUMMY');
       assert.equal(request('source.properties', [legacy.id]).find(property => property.name === 'method').value, 0);
       request('source.release', [legacy.id]);
+      // Legacy OSN caching is retained for collection round trips, not mapped
+      // to stock full_decode (unbounded decoded AV memory). No file is opened.
+      const cacheSettings = { is_local_file: true, local_file: '', caching: true, hw_decode: false };
+      for (const operation of ['source.create', 'source.createPrivate']) {
+        const media = request(operation, ['ffmpeg_source', `legacy-cache-${operation}`, cacheSettings]);
+        let restored;
+        try {
+          const readSettings = () => request('source.get', [media.id, 'settings']);
+          assert.equal(readSettings().caching, true);
+          assert.notEqual(readSettings().full_decode, true);
+          request('source.update', [media.id, { looping: true }]);
+          assert.equal(readSettings().caching, true);
+          for (const caching of [false, true]) {
+            request('source.update', [media.id, { caching }]);
+            assert.equal(readSettings().caching, caching);
+          }
+          assert.equal(typeof request('source.propertyModified', [media.id, 'is_local_file', cacheSettings]), 'boolean');
+          request('source.save', [media.id]);
+          const saved = readSettings();
+          assert.equal(saved.caching, true);
+          assert.notEqual(saved.full_decode, true);
+          restored = request('source.createPrivate', ['ffmpeg_source', 'restored-legacy-cache', saved]);
+          const restoredSettings = request('source.get', [restored.id, 'settings']);
+          assert.equal(restoredSettings.caching, true);
+          assert.equal(restoredSettings.looping, true);
+          assert.notEqual(restoredSettings.full_decode, true);
+          assert.throws(() => request('source.set', [media.id, 'caches', true]), { code: 'unsupported_property' });
+          assert.throws(() => request('source.update', [media.id, { caching: 'true' }]), { code: 'invalid_argument' });
+          assert.equal(readSettings().caching, true);
+        } finally {
+          if (restored) request('source.release', [restored.id]);
+          request('source.release', [media.id]);
+        }
+      }
     } else {
       assert.throws(() => request('filter.create', ['color_filter_v2', '映像未初期化', {}]), { code: 'not_initialized' });
     }

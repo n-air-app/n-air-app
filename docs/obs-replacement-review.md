@@ -390,6 +390,41 @@ cache/VST状態/独立canvas/maskの差とrelease gateは変更していない�
 - 両出力offlineを確認してUIから通常終了し、shutdown完了・storage flush・launcher終了を確認。
   shutdown sequenceのログ区間は約480ms。全終了時間やOSNとの比較ではない。
 
+### 旧ソースのキャッシュ設定の復元互換（2026-11-11）
+
+- `caching: true/false` を旧設定としてそのまま受け入れ、作成・更新・保存・再生成で保持する。
+  以前の監査表にある `caching:true` の拒否はこの修正で撤回する。
+- 公式OBSはこのキーを再生設定として使用しない。`full_decode` へ変換せず、
+  実際の予算管理付きキャッシュは未提供のままとする。既存の明示的な `full_decode` や
+  stingerプリロード設定は書き換えない。グローバルキャッシュの有効化拒否も維持する。
+- N Airの保存・復元処理とVSTは変更していない。boolean/null以外の `caching` は
+  `invalid_argument` とし、不正な更新によって元の設定を破壊しない。
+- 公式backendとadapterのビルド、CTest `upstream-adapter`／`source-libobs` が成功。
+  公開・private動画ソースで設定の作成、部分更新、save、再生成とフラグ保持を確認した。
+- 既存DLL画素試験の動画に `caching:true` を付け、設定保持と `full_decode` 非有効化を確認。
+  初回はduration取得直後のstateが未開始(0)で失敗したため、固定待機・restart再送ではなく
+  durationと再生状態の両方を待つよう試験を修正した。再実行は6画素ケースすべて成功
+  （44秒、動画の画素・音声判定を含む）。変更試験のESLintと差分チェックも成功した。
+- 併行して実行した `settings-libobs` は6件中5件成功、ニコニコ接続設定保存で
+  `settings_save_failed` が発生した。保存経路自体は今回変更していないが、
+  原因やキャッシュ修正との無関係を断定しない。検証済みbackendの開発stage更新は成功したが、
+  製品UIでの旧コレクション復元と新packageは未確認。
+
+### 設定保存失敗の追加調査（2026-11-11）
+
+- 失敗箇所は最適化設定を個別保存するループの `config_save_safe`。
+  backend内の設定要求は直列であり、旧OSN側の親OBSと公式OBSは同様のWindows
+  safe replace処理を使用する。ファイル共有・権限による置換失敗などは候補だが、
+  初回のエラーには保存段階やOSエラーがなく、原因は確定していない。
+- テスト例外へカテゴリ／設定名だけを付記した。設定値・配信キーは出力しない。
+  再実行は元の6件すべて成功（45秒）。再現しない失敗を推測で隠すための
+  自動再試行、固定sleep、旧ファイル削除や直接上書きは追加していない。
+- 一時保存先 `basic.ini.tmp` をディレクトリで塞ぐ決定的な失敗試験を追加した。
+  保存が `settings_save_failed` を返し旧ファイルbytesを保持すること、障害除去後の
+  明示的な保存とfresh backendでの復元成功を確認した。追加後は7件すべて成功（49秒）。
+  これはtemp作成失敗時の保全確認であり、元の間欠失敗の原因特定や
+  Windows置換失敗の全ケースの保全保証ではない。製品保存実装は変更していない。
+
 ### 引き続き未確認の範囲
 
 nested scene・folder・shared sourceの編集と永続化、複雑なstudio graphの独立性、
