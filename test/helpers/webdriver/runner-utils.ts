@@ -87,7 +87,12 @@ function wrapHook(
   return (implementation: HookImplementation) => {
     hook(async (context) => {
       if (createContext || !currentContext) currentContext = createExecutionContext(context.name);
-      await implementation(currentContext);
+      try {
+        await implementation(currentContext);
+      } catch (error) {
+        currentContext.failed = true;
+        throw error;
+      }
     });
   };
 }
@@ -221,6 +226,7 @@ export function saveTestStatsToFile(stats: Record<string, ITestStats>) {
 
 // workaround: Ignore the electron.exe processes that are running before the test starts
 let ignoreTaskPIDs: number[] = [];
+let tasksInitialized = false;
 async function getRawElectronTasks() {
   const tasks = await tasklist();
   return tasks.filter(
@@ -233,8 +239,10 @@ async function getRawElectronTasks() {
 }
 
 export async function initializeTasks() {
+  if (tasksInitialized) return;
   const tasks = await getRawElectronTasks();
   ignoreTaskPIDs = tasks.map((task: any) => task.pid);
+  tasksInitialized = true;
 }
 
 async function getElectronInstances() {

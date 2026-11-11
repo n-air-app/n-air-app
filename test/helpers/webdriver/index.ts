@@ -1,5 +1,3 @@
-import * as ChildProcess from 'child_process';
-
 import { DismissablesService } from 'services/dismissables';
 import { remote } from 'webdriverio';
 
@@ -7,6 +5,7 @@ import { getApiClient } from '../api-client';
 import { closeWindow, focusChild, focusMain, waitForLoader } from '../modules/core';
 import { sleep } from '../sleep';
 
+import { ChromedriverProcess } from './chromedriver-process';
 import {
   initializeTasks,
   ITestExecutionContext,
@@ -18,8 +17,6 @@ import {
 
 export const test = testFn; // the overridden "test" function
 
-const CHROMEDRIVER_PORT = 4444;
-
 // Enable for verbose debugging output. This does two things:
 // Enable Chromedriver logging to chromedriver.log
 // Enable Webdriver logging to test output
@@ -27,15 +24,13 @@ const CHROMEDRIVER_DEBUG = process.env.CHROMEDRIVER_DEBUG === '1';
 
 class Application {
   client: WebdriverIO.Browser;
-  process: ChildProcess.ChildProcess;
+  private driver?: ChromedriverProcess;
 
   constructor(public options: Parameters<typeof remote>[0]) { }
 
   async start(cacheDir: string, chromedriverLogging = false) {
-    if (this.process) return;
-
-    const cdPath = require.resolve('electron-chromedriver/chromedriver');
-    const chromedriverArgs = [cdPath, `--port=${CHROMEDRIVER_PORT}`];
+    if (this.driver) return;
+    const chromedriverArgs: string[] = [];
 
     if (CHROMEDRIVER_DEBUG) {
       chromedriverArgs.push('--verbose');
@@ -44,54 +39,28 @@ class Application {
       chromedriverArgs.push('--log-path=chromedriver.log');
     }
 
-    this.process = ChildProcess.spawn(process.execPath, chromedriverArgs, {
-      env: require(path.join(__dirname, '..', '..', '..', '..', 'bin', 'e2e-environment'))
-        .createE2eEnvironment(process.env, cacheDir),
-    });
-
-    await this.waitForChromedriver();
-
-    this.client = await remote(this.options);
-  }
-
-  stopInProgress = false;
-
-  stop() {
-    if (!this.process) return;
-    this.process.kill();
-    this.process = null as unknown as ChildProcess.ChildProcess;
-  }
-
-  async waitForChromedriver() {
-    let timedOut = false;
-
-    const timeout = setTimeout(() => {
-      timedOut = true;
-    }, 10 * 1000);
-
-    while (true) {
-      if (timedOut) {
-        throw new Error('Chromedriver did not start within 10 seconds!');
-      }
-
-      if (await this.isChromedriverRunning()) {
-        clearTimeout(timeout);
-        return;
-      }
-
-      await sleep(100);
-    }
-  }
-
-  async isChromedriverRunning() {
-    const statusUrl = `http://localhost:${CHROMEDRIVER_PORT}/status`;
-
+    this.driver = new ChromedriverProcess(undefined, chromedriverArgs);
     try {
-      const result = await fetch(statusUrl);
-      return result.status === 200;
-    } catch {
-      return false;
+      await this.driver.start(require(path.join(__dirname, '..', '..', '..', '..', 'bin', 'e2e-environment'))
+        .createE2eEnvironment(process.env, cacheDir));
+      this.client = await remote({
+        ...this.options,
+        hostname: '127.0.0.1',
+        port: this.driver.port,
+        // A failed session may leave Electron alive. Never retry against the same profile
+        // until the owned process tree has been stopped.
+        connectionRetryCount: 0,
+      });
+    } catch (error) {
+      await this.stop();
+      throw error;
     }
+  }
+
+  async stop() {
+    if (!this.driver) return;
+    await this.driver.stop();
+    this.driver = undefined;
   }
 }
 
@@ -180,7 +149,6 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     const appArgs = options.appArgs ? options.appArgs.split(' ') : [];
 
     app = t.context.app = new Application({
-      port: CHROMEDRIVER_PORT,
       logLevel: CHROMEDRIVER_DEBUG ? 'debug' : 'silent',
       capabilities: {
         browserName: 'chrome',
@@ -213,14 +181,14 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     await focusMain();
 
     // await t.context.app.webContents.executeJavaScript(disableTransitionsCode);
-    app.client.execute(disableTransitionsCode);
+    await app.client.execute(disableTransitionsCode);
     await focusMain();
 
     // Wait up to 2 seconds before giving up looking for an element.
     // This will slightly slow down negative assertions, but makes
     // the tests much more stable, especially on slow systems.
     // t.context.app.client.timeouts('implicit', 2000);
-    t.context.app.client.setTimeout({ implicit: options.implicitTimeout });
+    await t.context.app.client.setTimeout({ implicit: options.implicitTimeout });
 
     // await sleep(100000);
 
@@ -249,7 +217,7 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     await focusChild();
 
     // await t.context.app.webContents.executeJavaScript(disableTransitionsCode);
-    app.client.execute(disableTransitionsCode);
+    await app.client.execute(disableTransitionsCode);
     await focusMain();
 
     // context = t.context;
@@ -266,11 +234,12 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     try {
       await closeWindow('main');
       await waitForElectronInstancesExist();
-
-      await app.stop();
     } catch (e) {
       fail('Crash on shutdown');
       console.error(e);
+    } finally {
+      await app.stop();
+      appIsRunning = false;
     }
     await killElectronInstances();
 
@@ -306,6 +275,7 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
       try {
         await startApp(t);
       } catch (error) {
+        appIsRunning = false;
         const cleanupSteps = [
           () => app.stop(),
           killElectronInstances,
@@ -335,10 +305,17 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     try {
       if (options.restartAppAfterEachTest) {
         if (appIsRunning) {
-          const client = await getApiClient();
-          await client.unsubscribeAll();
-          client.disconnect();
-          await stopAppFn(t);
+          try {
+            const client = await getApiClient();
+            try {
+              await client.unsubscribeAll();
+            } finally {
+              client.disconnect();
+            }
+          } finally {
+            await stopAppFn(t, !t.failed);
+            if (t.failed) console.error('Failed test profile retained locally:', t.context.cacheDir);
+          }
         }
       }
     } catch (e) {

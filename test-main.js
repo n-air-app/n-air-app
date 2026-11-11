@@ -45,9 +45,6 @@ const electron = require('electron');
 
 // Inject fake dialog
 (() => {
-  let currentCb;
-  let currentButtons;
-
   const showMessageBoxSync = electron.dialog.showMessageBoxSync.bind(electron.dialog);
   electron.dialog.showMessageBoxSync = function (...args) {
     const opts = args.length > 1 ? args[1] : args[0];
@@ -58,24 +55,7 @@ const electron = require('electron');
     return showMessageBoxSync(...args);
   };
 
-  electron.dialog.showMessageBox = function showMessageBox(win, opts) {
-    return new Promise((resolve) => {
-      currentCb = resolve;
-
-      // Support alternate function signature where win is omitted
-      if (win.buttons) {
-        currentButtons = win.buttons;
-      } else {
-        currentButtons = opts.buttons;
-      }
-    });
-  };
-
-  electron.ipcMain.on('__WEBDRIVER_FAKE_MESSAGE_BOX', (e, buttonLabel) => {
-    currentButtons.forEach((button, index) => {
-      if (button === buttonLabel) currentCb({ response: index });
-    });
-  });
+  require('./test/helpers/fake-message-box').installFakeMessageBox(electron);
 })();
 
 (() => {

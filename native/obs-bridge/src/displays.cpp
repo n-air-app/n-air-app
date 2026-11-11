@@ -334,6 +334,9 @@ struct Entry {
       gs_render_start(true);
       for (const auto& point : points) gs_vertex2f(point.first, point.second);
       gs_render_stop(mode);
+      // gs_render_stop destroys its temporary VB without clearing the D3D11
+      // current binding. Async source conversion may draw without loading a VB.
+      gs_load_vertexbuffer(nullptr);
     }
   }
 
@@ -369,6 +372,7 @@ struct Entry {
         }
       }
       gs_render_stop(GS_TRIS);
+      gs_load_vertexbuffer(nullptr);
     }
   }
 
@@ -417,6 +421,7 @@ struct Entry {
           gs_vertex2f(corners[index].x, corners[index].y);
         }
         gs_render_stop(GS_TRISTRIP);
+        gs_load_vertexbuffer(nullptr);
       }
       return true;
     }

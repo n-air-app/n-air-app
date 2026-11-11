@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { readFileSync, writeFileSync } = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
@@ -94,6 +95,36 @@ app.whenReady().then(async () => {
     NodeObs.OBS_content_setDayTheme(true);
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.ok(session.request('global.get', ['totalFrames']) > 0);
+    // YUV async conversion draws with VERTEXID and does not bind a vertex
+    // buffer. A preview backdrop/overlay must not leave a destroyed VB bound.
+    const mediaFile = path.join(process.env.OBS_BRIDGE_CONFIG, 'preview-async.mp4');
+    execFileSync(path.join(process.env.OBS_BRIDGE_RUNTIME, 'ffmpeg.exe'), [
+      '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30',
+      '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', mediaFile,
+    ], { timeout: 15000, windowsHide: true });
+    const asyncSource = session.request('source.create', ['ffmpeg_source', 'preview-async', {
+      local_file: mediaFile, is_local_file: true, looping: true,
+    }]);
+    const asyncItem = session.request('scene.add', [previewScene.id, asyncSource.id]);
+    session.request('item.set', [asyncItem.id, 'selected', true]);
+    session.request('global.setOutputSource', [0, previewScene.id]);
+    NodeObs.OBS_content_createSourcePreviewDisplay(handle, 'preview-async', 'async-preview');
+    NodeObs.OBS_content_resizeDisplay('async-preview', 160, 90);
+    NodeObs.OBS_content_moveDisplay('async-preview', 360, 240);
+    NodeObs.OBS_content_setShouldDrawUI('scene-preview', true);
+    const initialFrames = session.request('global.get', ['totalFrames']);
+    const deadline = Date.now() + 10000;
+    while (session.request('global.get', ['totalFrames']) < initialFrames + 90) {
+      assert.ok(Date.now() < deadline, 'Async preview rendering stalled');
+      session.request('source.properties', [asyncSource.id]);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(session.request('source.get', [asyncSource.id, 'width']), 320);
+    assert.equal(session.request('source.get', [asyncSource.id, 'height']), 180);
+    NodeObs.OBS_content_destroyDisplay('async-preview');
+    session.request('global.setOutputSource', [0, source.id]);
+    session.request('item.remove', [asyncItem.id]);
+    session.request('source.release', [asyncSource.id]);
     // Releasing the scene creation reference must not blank the retained display.
     session.request('scene.release', [previewScene.id]);
     assert.equal(session.request('scene.items', [previewScene.id]).length, 1);
