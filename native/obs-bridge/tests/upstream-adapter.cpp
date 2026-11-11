@@ -132,8 +132,9 @@ int main()
   }
   Unsupported([]
               { ValidateSourceSettings({{"caching", true}}); });
-  Unsupported([]
-              { ValidateSourcePreview(source); });
+  ValidateSourcePreview(source);
+  ActivateBackstage(source);
+  DeactivateBackstage(source);
   int64_t ids[]{1, 2, 3};
   OrderItems(scene, ids, 3);
   assert(ordered.size() == 3 && ordered[0] == reinterpret_cast<obs_sceneitem_t *>(3));

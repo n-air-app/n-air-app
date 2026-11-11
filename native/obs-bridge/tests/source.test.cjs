@@ -166,6 +166,204 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
       graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
       baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
     }]), 0);
+    // Lifecycle/settings coverage only: no rendered pixels, DSP, capture devices,
+    // external VST binaries, or media playback are required by this matrix.
+    const filterMatrix = [
+      ['mask_filter', 'video', { opacity: 73, image_path: '', stretch: true }],
+      ['mask_filter_v2', 'video', { opacity: 0.73, image_path: '', stretch: true }],
+      ['color_filter', 'video', { brightness: 0.17, opacity: 73 }],
+      ['color_filter_v2', 'video', { brightness: 0.17, opacity: 0.73 }],
+      ['color_key_filter', 'video', { similarity: 123, smoothness: 67, opacity: 73 }],
+      ['color_key_filter_v2', 'video', { similarity: 123, smoothness: 67, opacity: 0.73 }],
+      ['sharpness_filter', 'video', { sharpness: 0.23 }],
+      ['sharpness_filter_v2', 'video', { sharpness: 0.23 }],
+      ['chroma_key_filter', 'video', { similarity: 321, spill: 87, opacity: 73 }],
+      ['chroma_key_filter_v2', 'video', { similarity: 321, spill: 87, opacity: 0.73 }],
+      ['noise_suppress_filter', 'audio', { method: 'speex', suppress_level: -23 }],
+      ['noise_suppress_filter_v2', 'audio', { method: 'speex', suppress_level: -23 }],
+      ['crop_filter', 'video', { relative: true, left: 3, top: 5, right: 7, bottom: 9 }],
+      ['gain_filter', 'audio', { db: 3.25 }],
+      ['scale_filter', 'video', { resolution: '173x97', sampling: 'lanczos', undistort: true }],
+      ['scroll_filter', 'video', { speed_x: 12.5, speed_y: -7.5, loop: false }],
+      ['gpu_delay', 'video', { delay_ms: 123 }],
+      ['clut_filter', 'video', { image_path: '', clut_amount: 0.63, passthrough_alpha: true }],
+      ['async_delay_filter', 'async', { delay_ms: 123 }],
+      ['noise_gate_filter', 'audio', { open_threshold: -23, close_threshold: -31, hold_time: 123 }],
+      ['compressor_filter', 'audio', { ratio: 4.5, threshold: -23, attack_time: 7, sidechain_source: '' }],
+      ['limiter_filter', 'audio', { threshold: -7.5, release_time: 83 }],
+      ['expander_filter', 'audio', { presets: 'expander', ratio: 3.5, threshold: -37, detector: 'RMS' }],
+      // Polarity has no configurable properties; exercise its empty settings too.
+      ['invert_polarity_filter', 'audio', {}],
+      ['vst_filter', 'audio', { plugin_path: '', open_when_active_vst_settings: false }],
+    ];
+    assert.equal(filterMatrix.length, 25);
+    assert.equal(new Set(filterMatrix.map(([id]) => id)).size, 25);
+    const registeredFilters = request('filter.types');
+    for (const [id] of filterMatrix) {
+      assert.ok(registeredFilters.includes(id), `Supported filter must be registered: ${id}`);
+    }
+    // Empty local media sources expose audio/async capabilities without opening
+    // hardware or decoding a file. The audio parent is AV-capable, not audio-only.
+    const emptyMediaSettings = { is_local_file: true, local_file: '', hw_decode: false };
+    const filterParents = {
+      video: request('source.createPrivate', ['color_source_v3', 'matrix-video', { width: 320, height: 180 }]),
+      audio: request('source.createPrivate', ['ffmpeg_source', 'matrix-audio', emptyMediaSettings]),
+      async: request('source.createPrivate', ['ffmpeg_source', 'matrix-async', emptyMediaSettings]),
+    };
+    const sourceFlags = { video: 1, audio: 2, async: 4 };
+    for (const [kind, parent] of Object.entries(filterParents)) {
+      assert.ok(request('source.get', [parent.id, 'outputFlags']) & sourceFlags[kind], `${kind} parent capability`);
+    }
+    assert.equal(request('source.get', [filterParents.video.id, 'outputFlags']) & sourceFlags.async, 0);
+    function savedSettings(reference) {
+      request('source.save', [reference.id]);
+      return request('source.get', [reference.id, 'settings']);
+    }
+    function readPropertiesWithoutChangingSettings(reference, id) {
+      const before = savedSettings(reference);
+      const properties = request('source.properties', [reference.id]);
+      assert.ok(properties === null || Array.isArray(properties), `${id}: property schema`);
+      assert.deepEqual(request('source.get', [reference.id, 'settings']), before, `${id}: property read changed settings`);
+      assert.deepEqual(savedSettings(reference), before, `${id}: property read changed saved settings`);
+      if (id === 'scale_filter') {
+        const resolution = properties.find(property => property.name === 'resolution');
+        assert.ok(resolution, 'Scale resolution must remain editable');
+        assert.equal(resolution.value, before.resolution);
+        assert.equal(resolution.details.type, 1); // OBS_COMBO_TYPE_EDITABLE
+        assert.ok(!resolution.details.items.some(item => item.value === before.resolution),
+          'Custom resolution fixture must not coincide with a preset');
+      }
+      return before;
+    }
+    try {
+      for (const [id, kind, settings] of filterMatrix) {
+        const parent = filterParents[kind];
+        const handles = [];
+        try {
+          const create = (name, values) => {
+            const reference = request('filter.create', [id, name, values]);
+            handles.push(reference);
+            assert.equal(reference.kind, 'filter', id);
+            assert.equal(request('source.get', [reference.id, 'id']), id, `${id}: exact ID (no legacy upgrade)`);
+            assert.ok(request('source.get', [reference.id, 'outputFlags']) & sourceFlags[kind], `${id}: capability`);
+            return reference;
+          };
+          const first = create(`matrix-${id}-first`, settings);
+          const second = create(`matrix-${id}-second`, settings);
+          request('source.addFilter', [parent.id, first.id]);
+          request('source.addFilter', [parent.id, second.id]);
+          assert.deepEqual(request('source.filters', [parent.id]), [first, second], `${id}: insertion order`);
+          assert.deepEqual(request('source.findFilter', [parent.id, `matrix-${id}-first`]), first);
+          request('source.setFilterOrder', [parent.id, first.id, 3]); // bottom
+          assert.deepEqual(request('source.filters', [parent.id]), [second, first], `${id}: bottom order`);
+          request('source.setFilterOrder', [parent.id, first.id, 2]); // top
+          assert.deepEqual(request('source.filters', [parent.id]), [first, second], `${id}: top order`);
+          for (const enabled of [false, true, false]) {
+            request('source.set', [first.id, 'enabled', enabled]);
+            assert.equal(request('source.get', [first.id, 'enabled']), enabled, id);
+          }
+          assert.equal(request('source.get', [second.id, 'enabled']), true, id);
+          const firstSettings = readPropertiesWithoutChangingSettings(first, id);
+          for (const [key, value] of Object.entries(settings)) {
+            assert.deepEqual(firstSettings[key], value, `${id}: saved ${key}`);
+          }
+          const snapshots = request('source.filters', [parent.id]).map(reference => ({
+            id: request('source.get', [reference.id, 'id']),
+            name: request('source.get', [reference.id, 'name']),
+            settings: readPropertiesWithoutChangingSettings(reference, id),
+            enabled: request('source.get', [reference.id, 'enabled']),
+          }));
+          for (const reference of [first, second]) {
+            request('source.removeFilter', [parent.id, reference.id]);
+            request('source.release', [reference.id]);
+            handles.splice(handles.indexOf(reference), 1);
+          }
+          assert.deepEqual(request('source.filters', [parent.id]), []);
+          // Collection-style reload: reconstruct exact IDs/settings/enabled in
+          // saved enumeration order; source.save alone does not persist enabled.
+          const restored = snapshots.map(snapshot => {
+            assert.equal(snapshot.id, id);
+            const reference = create(snapshot.name, snapshot.settings);
+            request('source.set', [reference.id, 'enabled', snapshot.enabled]);
+            request('source.addFilter', [parent.id, reference.id]);
+            assert.equal(request('source.get', [reference.id, 'name']), snapshot.name);
+            assert.equal(request('source.get', [reference.id, 'enabled']), snapshot.enabled);
+            assert.deepEqual(readPropertiesWithoutChangingSettings(reference, id), snapshot.settings,
+              `${id}: save/recreate round trip`);
+            return reference;
+          });
+          assert.deepEqual(request('source.filters', [parent.id]), restored, `${id}: restored order`);
+        } finally {
+          for (const reference of handles) {
+            request('source.removeFilter', [parent.id, reference.id]);
+            request('source.release', [reference.id]);
+          }
+        }
+      }
+      const attached = request('filter.create', ['gain_filter', 'matrix-wrong-parent', { db: 2 }]);
+      const asyncFilter = request('filter.create', ['async_delay_filter', 'matrix-incompatible-async', { delay_ms: 50 }]);
+      try {
+        request('source.addFilter', [filterParents.audio.id, attached.id]);
+        assert.throws(() => request('source.addFilter', [filterParents.async.id, attached.id]), { code: 'invalid_argument' });
+        assert.deepEqual(request('source.filters', [filterParents.audio.id]), [attached]);
+        assert.deepEqual(request('source.filters', [filterParents.async.id]), []);
+        assert.equal(request('source.findFilter', [filterParents.async.id, 'matrix-wrong-parent']), null);
+        request('source.removeFilter', [filterParents.audio.id, attached.id]);
+        request('source.addFilter', [filterParents.async.id, attached.id]);
+        assert.deepEqual(request('source.filters', [filterParents.async.id]), [attached]);
+        assert.throws(() => request('source.addFilter', [filterParents.video.id, asyncFilter.id]), { code: 'incompatible_filter' });
+        assert.deepEqual(request('source.filters', [filterParents.video.id]), []);
+        assert.equal(request('source.findFilter', [filterParents.video.id, 'matrix-incompatible-async']), null);
+        request('source.addFilter', [filterParents.async.id, asyncFilter.id]);
+        assert.deepEqual(request('source.filters', [filterParents.async.id]), [attached, asyncFilter]);
+      } finally {
+        for (const reference of [attached, asyncFilter]) {
+          for (const parent of Object.values(filterParents)) request('source.removeFilter', [parent.id, reference.id]);
+          request('source.release', [reference.id]);
+        }
+      }
+    } finally {
+      for (const parent of Object.values(filterParents)) request('source.release', [parent.id]);
+    }
+    if (request('transition.types').includes('obs_stinger_transition')) {
+      const stinger = request('transition.createPrivate', ['obs_stinger_transition', 'matrix-stinger', {
+        path: '', hw_decode: false, track_matte_enabled: false,
+        track_matte_layout: 0, track_matte_path: '', invert_matte: true,
+      }]);
+      try {
+        for (const enabled of [false, true, false]) {
+          request('source.update', [stinger.id, { track_matte_enabled: enabled }]);
+          const before = savedSettings(stinger);
+          const properties = request('source.properties', [stinger.id]);
+          const group = properties.find(property => property.name === 'track_matte_enabled');
+          assert.ok(group, 'Stinger checkable group must expose its parent');
+          assert.equal(group.type, 1); // OBS_PROPERTY_BOOL, not an unsupported GROUP
+          assert.equal(group.value, enabled);
+          assert.equal(group.enabled, true);
+          assert.equal(group.visible, true);
+          assert.deepEqual(group.details, {});
+          for (const [name, type, value, visible] of [
+            ['track_matte_layout', 6, 0, true],
+            ['track_matte_path', 5, '', false], // horizontal layout hides separate-file path
+            ['invert_matte', 1, true, true],
+          ]) {
+            const child = properties.find(property => property.name === name);
+            assert.ok(child, `Stinger group child: ${name}`);
+            assert.equal(child.type, type, name);
+            assert.equal(child.value, value, name);
+            assert.equal(child.enabled, enabled, `${name}: checkable group gates children`);
+            assert.equal(child.visible, visible, `${name}: child visibility is preserved`);
+            assert.ok(properties.indexOf(child) > properties.indexOf(group), `${name}: parent precedes child`);
+          }
+          assert.equal(properties.find(property => property.name === 'path').enabled, true,
+            'Group must not disable unrelated properties');
+          assert.deepEqual(request('source.get', [stinger.id, 'settings']), before);
+          assert.deepEqual(savedSettings(stinger), before);
+        }
+      } finally { request('source.release', [stinger.id]); }
+    } else {
+      console.log('Stinger checkable-group coverage unavailable: obs_stinger_transition is not registered');
+    }
     assert.ok(request('transition.types').includes('cut_transition'));
     assert.ok(request('transition.types').includes('fade_transition'));
     const transition = request('transition.create', ['cut_transition', '切替', {}]);
@@ -385,8 +583,36 @@ test('real libobs input lifecycle uses framed synchronous transport', async () =
     request('item.remove', [item.id]);
     assert.throws(() => request('source.get', [child.id, 'name']), { code: 'invalid_reference' });
     assert.throws(() => request('item.get', [item.id, 'source']), { code: 'invalid_reference' });
-    const finalChild = request('source.create', ['color_source_v3', 'scene-release-child', {}]);
+    const finalChild = request('source.create', ['color_source_v3', 'scene-release-child', { width: 1920 }]);
     const finalItem = request('scene.add', [scene.id, finalChild.id]);
+    const cloneFilter = request('filter.create', ['color_filter_v2', 'clone-filter', { brightness: 0.25 }]);
+    request('source.addFilter', [scene.id, cloneFilter.id]);
+    request('source.release', [cloneFilter.id]);
+    const refs = request('scene.duplicate', [scene.id, 'refs-scene', 0]);
+    const copy = request('scene.duplicate', [scene.id, 'copy-scene', 1]);
+    const refsItem = request('scene.items', [refs.id])[0];
+    const copyItem = request('scene.items', [copy.id])[0];
+    assert.deepEqual(request('item.get', [refsItem.id, 'source']), finalChild);
+    const copiedChild = request('item.get', [copyItem.id, 'source']);
+    assert.notEqual(copiedChild.id, finalChild.id);
+    request('source.update', [finalChild.id, { width: 77 }]);
+    assert.equal(request('source.get', [copiedChild.id, 'settings']).width, 1920);
+    const copiedFilter = request('source.filters', [copy.id])[0];
+    assert.notEqual(copiedFilter.id, cloneFilter.id);
+    assert.equal(request('source.get', [copiedFilter.id, 'settings']).brightness, 0.25);
+    for (const mode of [-1, 4, 1.5]) {
+      assert.throws(() => request('scene.duplicate', [scene.id, 'invalid-copy', mode]), { code: 'invalid_argument' });
+    }
+    // The outgoing scene must survive release while a transition retains it.
+    const fade = request('transition.create', ['fade_transition', 'studio-fade', {}]);
+    request('transition.set', [fade.id, copy.id]);
+    request('scene.release', [copy.id]);
+    assert.equal(request('scene.items', [copy.id]).length, 1);
+    assert.equal(request('source.get', [copiedChild.id, 'settings']).width, 1920);
+    request('scene.release', [copy.id]); // drop newly borrowed item handles, no destructive removal
+    request('transition.set', [fade.id, refs.id]);
+    request('source.release', [fade.id]);
+    request('scene.release', [refs.id]);
     request('scene.release', [scene.id]);
     assert.equal(request('scene.fromName', ['scene']), null);
     assert.throws(() => request('item.get', [finalItem.id, 'source']), { code: 'invalid_reference' });

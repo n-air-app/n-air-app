@@ -299,7 +299,7 @@ test.each([{}, [], 1, { kind: 'sceneItem', id: '1' }, { kind: 'scene', id: '' }]
 
 test.each([
   ['scene.items', [sceneDescriptor]], ['scene.list', [itemDescriptor]],
-  ['item.source', sceneDescriptor], ['item.scene', sourceDescriptor],
+  ['item.source', { kind: 'filter', id: 'invalid-input' }], ['item.scene', sourceDescriptor],
   ['item.position', { x: 1 }], ['item.crop', { left: 1, top: 2, right: 3 }],
   ['item.transformInfo', { ...transform, bounds: null }], ['item.id', '42'],
   ['item.visible', 1],
@@ -489,9 +489,38 @@ test('unsupported APIs reject explicitly without partial mutation or guessed fal
   const entry = item();
   const count = request.mock.calls.length;
   for (const action of [
-    () => SceneFactory.createPrivate('Private'), () => parent.duplicate('Copy', 0),
+    () => SceneFactory.createPrivate('Private'),
     () => parent.getItemAtIdx(0),
     () => parent.properties, () => entry.deferUpdateBegin(), () => entry.deferUpdateEnd(),
   ]) expectCode(action, 'not_implemented');
   expect(request).toHaveBeenCalledTimes(count);
+});
+
+test.each([0, 1, 2, 3])('duplicate mode %s wraps a distinct scene identity', mode => {
+  const { scene, respond, calls } = setup();
+  const parent = scene();
+  respond.mockReturnValueOnce({ kind: 'scene', id: 'clone' });
+  const copy = parent.duplicate('Copy', mode);
+  expect(copy).toBeInstanceOf(Scene);
+  expect(copy).not.toBe(parent);
+  expect(calls().at(-1)).toEqual(['scene.duplicate', [sceneDescriptor.id, 'Copy', mode]]);
+});
+
+test('duplicate validates arguments and malformed replies', () => {
+  const { scene, respond, request, close } = setup();
+  const parent = scene();
+  const count = request.mock.calls.length;
+  for (const mode of [-1, 4, 1.5, NaN]) expect(() => parent.duplicate('Copy', mode)).toThrow(TypeError);
+  expect(() => parent.duplicate('', 1)).toThrow(TypeError);
+  expect(request).toHaveBeenCalledTimes(count);
+  respond.mockReturnValueOnce({ kind: 'input', id: 'clone' });
+  expectCode(() => parent.duplicate('Copy', 1), 'invalid_reply');
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('nested scene items expose the scene source through an input wrapper', () => {
+  const { item, respond, session } = setup();
+  const entry = item();
+  respond.mockReturnValueOnce({ kind: 'scene', id: 'nested' });
+  expect(resolveInputSource(session, entry.source)).toBe('nested');
 });

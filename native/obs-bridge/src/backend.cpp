@@ -397,6 +397,21 @@ namespace
       }
       auto source = Source(args.at(0));
       auto scene = Scene(source.get());
+      if (operation == "scene.duplicate")
+      {
+        if (args.size() != 3 || !args.at(1).is_string() || Text(args.at(1)).empty() ||
+            !args.at(2).is_number_integer() || args.at(2) < 0 || args.at(2) > 3)
+          throw Error("invalid_argument", "Expected a scene name and valid duplication mode");
+        SourceRef duplicate(nullptr, obs_source_release);
+        auto *copy = obs_scene_duplicate(scene, Text(args.at(1)).c_str(),
+                                         static_cast<obs_scene_duplicate_type>(args.at(2).get<int>()));
+        if (!copy)
+          throw Error("scene_create_failed", "Cannot duplicate scene");
+        duplicate.reset(obs_scene_get_source(copy));
+        auto result = Register(duplicate.get());
+        duplicate.release();
+        return result;
+      }
       if (operation == "scene.add")
       {
         auto input = Source(args.at(1));
@@ -446,23 +461,19 @@ namespace
       }
       if (operation == "scene.release")
       {
-        std::vector<obs_sceneitem_t *> children;
-        obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *item, void *data)
-                             {
-        obs_sceneitem_addref(item);
-        static_cast<std::vector<obs_sceneitem_t*>*>(data)->push_back(item);
-        return true; }, &children);
-        for (auto item : children)
+        for (auto handle = items.begin(); handle != items.end();)
         {
-          obs_sceneitem_remove(item);
-          const auto found = itemIds.find(item);
-          if (found != itemIds.end())
+          // Drop only bridge item handles. Transitions/displays may still own the
+          // scene: removing its items here would erase the outgoing frame.
+          auto *item = handle->second;
+          if (obs_sceneitem_get_scene(item) == scene)
           {
-            items.erase(found->second);
-            itemIds.erase(found);
+            itemIds.erase(item);
+            handle = items.erase(handle);
             obs_sceneitem_release(item);
           }
-          obs_sceneitem_release(item);
+          else
+            ++handle;
         }
         auto &entry = sources.at(Text(args.at(0)));
         obs_source_release(entry.owned);
@@ -732,30 +743,48 @@ namespace
       const auto found = ids.find(weak);
       obs_weak_source_release(weak);
       if (found == ids.end())
-        throw Error("invalid_reference", "Source is not registered");
+        // libobs duplication creates child sources and filters internally.
+        // Their parent owns them; the registry must not add a creation reference.
+        return Register(source, false);
       const auto type = obs_source_get_type(source);
       return {{"id", found->second}, {"kind", type == OBS_SOURCE_TYPE_SCENE ? "scene" : type == OBS_SOURCE_TYPE_FILTER   ? "filter"
                                                                                     : type == OBS_SOURCE_TYPE_TRANSITION ? "transition"
                                                                                                                          : "input"}};
     }
-    Json Register(obs_source_t *source)
+    Json Register(obs_source_t *source, bool owned = true)
     {
       if (!source)
         throw Error("source_create_failed", "Cannot create source");
       const auto id = std::to_string(++nextId);
       auto weak = obs_source_get_weak_source(source);
-      sources.emplace(id, SourceEntry{weak, source});
-      ids.emplace(weak, id);
+      try
+      {
+        // Ownership transfers only after every registration step succeeds.
+        sources.emplace(id, SourceEntry{weak, nullptr});
+        ids.emplace(weak, id);
 #if NAIR_OBS_UPSTREAM
-      std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(obs_source_get_settings(source), obs_data_release);
-      const auto serialized = obs_data_get_json(settings.get());
-      const auto json = serialized ? Json::parse(serialized) : Json::object();
-      sourceFonts[weak] = privateFonts.Prepare(obs_source_get_id(source), json)
-                              ? json.at("custom_font").get<std::string>()
-                              : "";
+        std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(obs_source_get_settings(source), obs_data_release);
+        const auto serialized = obs_data_get_json(settings.get());
+        const auto json = serialized ? Json::parse(serialized) : Json::object();
+        sourceFonts[weak] = privateFonts.Prepare(obs_source_get_id(source), json)
+                                ? json.at("custom_font").get<std::string>()
+                                : "";
 #endif
-      sourceCache->Register(source);
-      return Describe(source);
+        auto result = Describe(source);
+        sourceCache->Register(source);
+        sources.at(id).owned = owned ? source : nullptr;
+        return result;
+      }
+      catch (...)
+      {
+#if NAIR_OBS_UPSTREAM
+        sourceFonts.erase(weak);
+#endif
+        ids.erase(weak);
+        sources.erase(id);
+        obs_weak_source_release(weak);
+        throw;
+      }
     }
     struct Data
     {
@@ -889,13 +918,6 @@ namespace
         std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings(obs_source_get_settings(source), obs_data_release);
         Json result = Json::array();
         bridge_source_properties::Properties(properties.get(), settings.get(), result);
-#if NAIR_OBS_UPSTREAM
-        const char *serialized = obs_data_get_json(settings.get());
-        if (serialized)
-          bridge_obs::ValidateSourceSettings(Json::parse(serialized));
-#endif
-        UpdateSource(source, settings.get());
-        sourceCache->NotifyChanged(source);
         return result;
       }
       auto *property = obs_properties_get(properties.get(), Text(args.at(1)).c_str());
@@ -1102,7 +1124,7 @@ namespace
       sourceCache = std::make_unique<bridge_source_cache::SourceCache>();
 #if NAIR_OBS_UPSTREAM
       sourceCache->Reevaluate(false);
-      blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility, silent backstage scene preview and budget-managed media caching are unsupported; replay and private GDI+ fonts use bridge compatibility support");
+      blog(LOG_WARNING, "OBS 30 experimental adapter: single main canvas only; independent visibility and budget-managed media caching are unsupported; source previews use AUX showing without main-output activation; replay and private GDI+ fonts use bridge compatibility support");
       blog(LOG_WARNING, "OBS 30 media playback uses the stock uncached plugin (saved cache preference unchanged)");
 #else
       sourceCache->Reevaluate(config_get_bool(global, "General", "fileCaching"));
@@ -1650,7 +1672,13 @@ namespace
         if (obs_source_get_type(filter.get()) != OBS_SOURCE_TYPE_FILTER)
           throw Error("invalid_argument", "Source is not a filter");
         if (operation == "source.addFilter")
+        {
+          if (auto *parent = obs_filter_get_parent(filter.get()); parent && parent != source)
+            throw Error("invalid_argument", "Filter already belongs to another source");
           obs_source_filter_add(source, filter.get());
+          if (obs_filter_get_parent(filter.get()) != source)
+            throw Error("incompatible_filter", "Source rejected the filter");
+        }
         else if (operation == "source.removeFilter")
           obs_source_filter_remove(source, filter.get());
         else
@@ -1809,7 +1837,7 @@ namespace
           throw Error("invalid_argument", "Arguments must be an array");
         const auto operation = Text(request.at("operation"));
         const bool cleanup = operation == "backend.destroy" || operation == "output.stop" || operation == "substream.stop" ||
-                             operation == "source.remove" || operation == "source.release" || operation == "video.destroy" ||
+                             operation == "source.remove" || operation == "source.release" || operation == "scene.release" || operation == "video.destroy" ||
                              operation == "display.destroy" || operation == "fader.destroy" || operation == "volmeter.destroy";
         if (events && !cleanup)
         {

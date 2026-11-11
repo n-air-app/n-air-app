@@ -25,3 +25,14 @@ test('消えたボタンや異なる種類のプロパティは押さない', ()
     { name: 'changed', description: '', type: 'OBS_PROPERTY_BUTTON', value: true },
   ])).not.toThrow();
 });
+
+test('候補外の保存値をフォーム更新時に書き換えない', () => {
+  const update = jest.fn();
+  const source = { update, get properties() { throw new Error('read must not update'); } };
+  setPropertiesFormData(source as unknown as ISource, [{
+    name: 'resolution', description: '', type: 'OBS_PROPERTY_LIST', value: '1234x567',
+    options: [{ value: 'None', description: 'None' }],
+  }]);
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(update).toHaveBeenCalledWith({ resolution: '1234x567' });
+});

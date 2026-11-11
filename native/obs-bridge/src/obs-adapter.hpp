@@ -9,7 +9,7 @@
 // NAIR_OBS_UPSTREAM=1 selects the unmodified OBS 30.2.3 API; undefined/0 uses
 // Streamlabs 30.2.4sl41. This is a source contract, not a runtime ABI switch.
 // Experimental upstream support is limited to the main canvas and common visibility.
-// Separate canvases/masks, silent scene previews and budget-managed media caching must be rejected
+// Separate canvases/masks and budget-managed media caching must be rejected
 // at operation boundaries. Replay and private GDI+ font registration are bridge-owned.
 #ifndef NAIR_OBS_UPSTREAM
 #define NAIR_OBS_UPSTREAM 0
@@ -181,12 +181,11 @@ namespace bridge_obs
     if (!order.empty())
       obs_scene_reorder_items(scene, order.data(), order.size()); // false also means unchanged.
   }
-  inline void ValidateSourcePreview(obs_source_t *source)
-  {
-    if (obs_source_get_type(source) == OBS_SOURCE_TYPE_SCENE)
-      Unsupported("Stock OBS 30 lacks silent backstage scene preview; source scene previews require a separate view adapter");
-  }
-  inline void ActivateBackstage(obs_source_t *source) { ValidateSourcePreview(source); }
+  // Like upstream projectors/filters, Displays owns AUX showing references and
+  // renders sources directly. Do not activate a main audio root or rewrite mute.
+  // This is not the fork's backstage activation (restart_on_activate differs).
+  inline void ValidateSourcePreview(obs_source_t *) {}
+  inline void ActivateBackstage(obs_source_t *) {}
   inline void DeactivateBackstage(obs_source_t *) {}
 #else
   using VideoInfo = obs_video_info;

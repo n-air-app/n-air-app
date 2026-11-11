@@ -1,4 +1,5 @@
 import { BridgeError, BridgeHandle, BridgeSession, BridgeValue } from './bridge-session';
+import { ESceneDupType } from './compatibility-values';
 import { InputSource, resolveInputSource, SourceSettings } from './source-facade';
 import { resolveVideoContext, VideoContext } from './video-facade';
 
@@ -71,7 +72,10 @@ export class SceneItem {
   }
 
   get source(): InputSource {
-    return new InputSource(this.session, descriptor(this.session, this.get('source'), 'input'));
+    const value = this.get('source');
+    if (!isRecord(value) || !['input', 'scene'].includes(value.kind as string)
+      || typeof value.id !== 'string' || !value.id) return invalidValue(this.session);
+    return new InputSource(this.session, this.session.createHandle('input', value.id));
   }
   get scene(): Scene { return wrapScene(this.session, this.get('scene')); }
   get id(): number { return this.number('id'); }
@@ -252,7 +256,12 @@ export class Scene {
   }
 
   get properties(): never { return unsupported('properties'); }
-  duplicate(..._args: unknown[]): never { return unsupported('duplicate'); }
+  duplicate(name: string, type: ESceneDupType): Scene {
+    if (typeof name !== 'string' || !name || !Number.isInteger(type) || type < 0 || type > 3) {
+      throw new TypeError('Expected a scene name and valid duplication mode');
+    }
+    return wrapScene(this.session, this.session.request('scene.duplicate', [this.uid(), name, type]));
+  }
   findItem(id: string | number): SceneItem {
     if (typeof id !== 'string' && typeof id !== 'number') throw new TypeError('Expected a source name or scene item ID');
     const value = this.session.request('scene.findItem', [this.uid(), typeof id === 'number' ? Math.trunc(id) : id]);

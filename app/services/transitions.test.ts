@@ -56,7 +56,31 @@ test('生成後のマネージャー初期化失敗では参照を解放する',
   expect(instance.state.transitions).toEqual([]);
 });
 
-test('種類変更の生成失敗では元のトランジションを保持する', () => {
+test('種類変更は元のマネージャーとOBS参照を破棄してから同じIDで生成する', () => {
+  const { instance, obs, DefaultManager, ETransitionType } = prepare();
+  const operations: string[] = [];
+  const replacement = { release: jest.fn() };
+  const replacementManager = {};
+  instance.state.transitions = [{ id: 'test', type: ETransitionType.Cut }];
+  instance.obsTransitions.test = { release: () => operations.push('release') };
+  instance.propertiesManagers.test = { destroy: () => operations.push('destroy') };
+  obs.TransitionFactory.create.mockImplementation(() => {
+    operations.push('create');
+    return replacement;
+  });
+  DefaultManager.mockImplementation(() => {
+    operations.push('manager');
+    return replacementManager;
+  });
+  instance.changeTransitionType('test', ETransitionType.Fade);
+  expect(operations).toEqual(['destroy', 'release', 'create', 'manager']);
+  expect(obs.TransitionFactory.create).toHaveBeenCalledWith(ETransitionType.Fade, 'test');
+  expect(instance.obsTransitions.test).toBe(replacement);
+  expect(instance.propertiesManagers.test).toBe(replacementManager);
+  expect(instance.state.transitions[0].type).toBe(ETransitionType.Fade);
+});
+
+test('種類変更の生成失敗は旧参照の破棄後に検出し状態の種類を変更しない', () => {
   const { instance, obs, ETransitionType } = prepare();
   const old = { release: jest.fn() };
   const manager = { destroy: jest.fn() };
@@ -66,8 +90,8 @@ test('種類変更の生成失敗では元のトランジションを保持す�
   obs.TransitionFactory.create.mockReturnValue(null);
   expect(() => instance.changeTransitionType('test', ETransitionType.Fade)).toThrow('Failed to create OBS transition');
   expect(instance.obsTransitions.test).toBe(old);
-  expect(old.release).not.toHaveBeenCalled();
-  expect(manager.destroy).not.toHaveBeenCalled();
+  expect(old.release).toHaveBeenCalledTimes(1);
+  expect(manager.destroy).toHaveBeenCalledTimes(1);
   expect(instance.state.transitions[0].type).toBe(ETransitionType.Cut);
 });
 
@@ -115,4 +139,25 @@ test('active sourceが無い場合は複製やロックを開始しない', () =
   expect(() => instance.executeStudioModeTransition()).toThrow('No active source');
   expect(duplicate).not.toHaveBeenCalled();
   expect(instance.studioModeLocked).toBe(false);
+});
+
+test('コレクション破棄では未登録の出力cutを先に空にする', () => {
+  const { instance, obs } = prepare();
+  const operations: string[] = [];
+  obs.Global.getOutputSource.mockReturnValue({ clear: () => operations.push('output clear') });
+  obs.Global.setOutputSource.mockImplementation(() => operations.push('detach'));
+  instance.obsTransitions.saved = { clear: () => operations.push('saved clear') };
+  instance.studioModeTransition = {
+    clear: () => operations.push('studio clear'),
+    release: () => operations.push('studio release'),
+  };
+  instance.sceneDuplicate = { release: () => operations.push('scene release') };
+  instance.state.transitions = [{ id: 'saved' }];
+  instance.deleteTransition = () => operations.push('delete');
+  instance.deleteAllTransitions();
+  expect(operations).toEqual([
+    'output clear', 'saved clear', 'studio clear', 'detach',
+    'studio release', 'scene release', 'delete',
+  ]);
+  expect(obs.Global.setOutputSource).toHaveBeenCalledWith(0, null);
 });

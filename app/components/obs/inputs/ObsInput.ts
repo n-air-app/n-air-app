@@ -65,6 +65,7 @@ export interface IObsButtonInputValue extends IObsInput<boolean> {
 
 export interface IObsListInput<TValue> extends IObsInput<TValue> {
   options: IObsListOption<TValue>[];
+  editable?: boolean;
 }
 
 export interface IObsListOption<TValue> {
@@ -400,6 +401,7 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
 
     if (isListProperty(obsProp)) {
       const name = obsProp.name;
+      (formItem as IObsListInput<TObsValue>).editable = obsProp.details.type === 1;
       (formItem as IObsListInput<TObsValue>).options = obsProp.details.items.map((option) => {
         return {
           value: option.value,
@@ -493,19 +495,4 @@ export function setPropertiesFormData(obsSource: obs.ISource, form: TObsFormData
   if (formInputs.length === 0) return;
 
   obsSource.update(settings);
-
-  // validate list-inputs and update properties again if some of list inputs are invalid
-  const updatedFormData = getPropertiesFormData(obsSource);
-  let needUpdatePropsAgain = false;
-  updatedFormData.forEach((prop) => {
-    if (prop.type !== 'OBS_PROPERTY_LIST') return;
-    const listProp = prop as IObsListInput<TObsValue>;
-    if (!listProp.options.length) return;
-    const optionExists = !!listProp.options.find((option) => option.value === listProp.value);
-    if (optionExists) return;
-
-    needUpdatePropsAgain = true;
-    listProp.value = listProp.options[0].value;
-  });
-  if (needUpdatePropsAgain) setPropertiesFormData(obsSource, updatedFormData);
 }

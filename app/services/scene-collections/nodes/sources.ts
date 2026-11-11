@@ -273,7 +273,11 @@ export class SourcesNode extends Node<ISchema, {}> {
                 `Failed to create filter "${filterInfo.name}" for source "${sourceInfo.name}":`,
                 filterError,
               );
-              // Note: filter errors are not added to loadErrors as they are less critical
+              this.addLoadError({
+                type: 'filter', id: sourceInfo.id,
+                name: `${sourceInfo.name}: ${filterInfo.name} [${filterInfo.type}]`,
+                error: filterError instanceof Error ? filterError : new Error(String(filterError)),
+              });
             }
           });
         }

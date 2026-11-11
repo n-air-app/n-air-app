@@ -376,6 +376,9 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
    */
   changeTransitionType(id: string, newType: ETransitionType) {
     if (!this.getTransition(id)) throw new Error(`Transition not found: ${id}`);
+    this.propertiesManagers[id].destroy();
+    this.obsTransitions[id].release();
+
     const replacement = obs.TransitionFactory.create(newType, id);
     if (!replacement) throw new Error(`Failed to create OBS transition: ${id} (${newType})`);
     let manager: DefaultManager;
@@ -385,9 +388,6 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
       replacement.release();
       throw error;
     }
-
-    this.propertiesManagers[id].destroy();
-    this.obsTransitions[id].release();
 
     this.obsTransitions[id] = replacement;
     this.propertiesManagers[id] = manager;
@@ -413,6 +413,14 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
    * switching scene collections.
    */
   deleteAllTransitions() {
+    // The initial cut is output-owned and is not in obsTransitions.
+    // Clear every scene reference before recreating sources with saved IDs.
+    const current = obs.Global.getOutputSource(0) as obs.ITransition | null;
+    current?.clear();
+    Object.values(this.obsTransitions).forEach((transition) => transition.clear());
+    this.studioModeTransition?.clear();
+    obs.Global.setOutputSource(0, null);
+    this.releaseStudioModeObjects();
     this.state.transitions.forEach((transition) => {
       this.deleteTransition(transition.id);
     });

@@ -1692,6 +1692,64 @@ test('logStreamEndが冪等である（2回呼んでもrecordEventは1回のみ�
   expect(recordEvent).toHaveBeenCalledTimes(1);
 });
 
+describe('local output startup failures', () => {
+  test.each(['recording', 'replay-buffer'])('%s reports startup failures and permits retry', async type => {
+    const start = jest.fn();
+    jest.doMock('../../../obs-api', () => ({
+      ...jest.requireActual('obs/compatibility-values'),
+      NodeObs: {
+        OBS_service_startRecording: start,
+        OBS_service_startReplayBuffer: start,
+      },
+    }));
+    const injectee = createInjectee();
+    setup({ injectee: { ...injectee, WindowsService: { ...injectee.WindowsService, closeChildWindow: noop } } });
+    const instance = require('./streaming').StreamingService.instance();
+    const showMessageBox = require('@electron/remote').dialog.showMessageBox;
+    const invokeStart = () => type === 'recording' ? instance.toggleRecording() : instance.startReplayBuffer();
+    for (const [code, message] of [
+      ['bad_path', 'streaming.badPathError'],
+      ['encoder_create_failed', 'streaming.encoderError'],
+      ['unsupported_format', 'streaming.unsupportedError'],
+      ['output_create_failed', 'streaming.error'],
+      [-1, 'streaming.error'],
+    ]) {
+      showMessageBox.mockClear();
+      start.mockImplementation(() => { throw Object.assign(new Error('private details'), { code }); });
+      invokeStart();
+      await Promise.resolve();
+      expect(instance.state.recordingStatus).toBe(ERecordingState.Offline);
+      expect(instance.state.replayBufferStatus).toBe('offline');
+      expect(showMessageBox).toHaveBeenCalledTimes(1);
+      expect(showMessageBox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        message,
+        title: type === 'recording' ? 'streaming.recordingError' : 'streaming.replayBufferError',
+      }));
+      expect(sentryReportErrorMock).toHaveBeenCalled();
+    }
+    showMessageBox.mockClear();
+    start.mockImplementation(noop);
+    invokeStart();
+    expect(showMessageBox).not.toHaveBeenCalled();
+    // A successful request still waits for the real OBS start signal.
+    expect(instance.state.recordingStatus).toBe(ERecordingState.Offline);
+    expect(instance.state.replayBufferStatus).toBe('offline');
+  });
+
+  test('output_start_failed relies on the native stop event without a duplicate dialog', () => {
+    jest.doMock('../../../obs-api', () => ({
+      ...jest.requireActual('obs/compatibility-values'),
+      NodeObs: {
+        OBS_service_startRecording: () => { throw Object.assign(new Error('Start failed'), { code: 'output_start_failed' }); },
+      },
+    }));
+    setup({ injectee: createInjectee() });
+    const instance = require('./streaming').StreamingService.instance();
+    instance.toggleRecording();
+    expect(require('@electron/remote').dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
 describe('handleOBSOutputSignalのEncoderError処理', () => {
   beforeEach(() => {
     // Earlier tests replace this module's factory; supply the full app-owned

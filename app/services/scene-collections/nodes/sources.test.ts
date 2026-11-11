@@ -50,6 +50,7 @@ test('フィルター追加の例外でも一時フィルターを解放する',
   const target = context([{ type: 'mask_filter', name: 'Mask', settings: {} }]);
   await node.load.call(target, {});
   expect(filter.release).toHaveBeenCalledTimes(1);
+  expect(target.addLoadError).toHaveBeenCalledWith(expect.objectContaining({ type: 'filter', id: 'test' }));
   expect(target.sourcesService.addSource.mock.calls).toHaveLength(1);
 });
 

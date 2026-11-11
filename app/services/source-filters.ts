@@ -22,18 +22,24 @@ import { WindowsService } from './windows';
 
 export type TSourceFilterType =
   | 'mask_filter'
+  | 'mask_filter_v2'
   | 'crop_filter'
   | 'gain_filter'
   | 'color_filter'
+  | 'color_filter_v2'
   | 'scale_filter'
   | 'scroll_filter'
   | 'gpu_delay'
   | 'color_key_filter'
+  | 'color_key_filter_v2'
   | 'clut_filter'
   | 'sharpness_filter'
+  | 'sharpness_filter_v2'
   | 'chroma_key_filter'
+  | 'chroma_key_filter_v2'
   | 'async_delay_filter'
   | 'noise_suppress_filter'
+  | 'noise_suppress_filter_v2'
   | 'noise_gate_filter'
   | 'compressor_filter'
   | 'limiter_filter'
@@ -66,19 +72,19 @@ export class SourceFiltersService extends Service {
   getTypesList(): IObsListOption<TSourceFilterType>[] {
     const obsAvailableTypes = obs.FilterFactory.types();
     const whitelistedTypes: IObsListOption<TSourceFilterType>[] = [
-      { description: $t('filters.mask'), value: 'mask_filter' },
+      { description: $t('filters.mask'), value: 'mask_filter_v2' },
       { description: $t('filters.crop'), value: 'crop_filter' },
       { description: $t('filters.gain'), value: 'gain_filter' },
-      { description: $t('filters.color'), value: 'color_filter' },
+      { description: $t('filters.color'), value: 'color_filter_v2' },
       { description: $t('filters.scale'), value: 'scale_filter' },
       { description: $t('filters.scroll'), value: 'scroll_filter' },
       { description: $t('filters.renderDelay'), value: 'gpu_delay' },
-      { description: $t('filters.colorKey'), value: 'color_key_filter' },
+      { description: $t('filters.colorKey'), value: 'color_key_filter_v2' },
       { description: $t('filters.applyLut'), value: 'clut_filter' },
-      { description: $t('filters.sharpen'), value: 'sharpness_filter' },
-      { description: $t('filters.chromaKey'), value: 'chroma_key_filter' },
+      { description: $t('filters.sharpen'), value: 'sharpness_filter_v2' },
+      { description: $t('filters.chromaKey'), value: 'chroma_key_filter_v2' },
       { description: $t('filters.asyncDelay'), value: 'async_delay_filter' },
-      { description: $t('filters.noiseSuppression'), value: 'noise_suppress_filter' },
+      { description: $t('filters.noiseSuppression'), value: 'noise_suppress_filter_v2' },
       { description: $t('filters.noiseGate'), value: 'noise_gate_filter' },
       { description: $t('filters.compressor'), value: 'compressor_filter' },
       { description: $t('filters.limiter'), value: 'limiter_filter' },
@@ -91,27 +97,28 @@ export class SourceFiltersService extends Service {
   }
 
   getTypes(): ISourceFilterType[] {
-    const typesList = this.getTypesList();
-    const types: ISourceFilterType[] = [];
-
-    obs.FilterFactory.types().forEach((type) => {
-      const listItem = typesList.find((item) => item.value === type);
-      if (!listItem) {
-        console.warn(`filter ${type} is not found in available types`);
-        return;
-      }
-      const description = listItem.description;
-      const flags = obs.Global.getOutputFlagsFromId(type);
-      types.push({
+    // Registered filters outside the supported UI list are not errors.
+    // Keep legacy IDs available for saved collections, not for new additions.
+    return this.getTypesList().map(({ value, description }) => {
+      const flags = obs.Global.getOutputFlagsFromId(value);
+      return {
         audio: !!(obs.ESourceOutputFlags.Audio & flags),
         video: !!(obs.ESourceOutputFlags.Video & flags),
         async: !!(obs.ESourceOutputFlags.Async & flags),
-        type: listItem.value,
+        type: value,
         description,
-      });
+      };
     });
+  }
 
-    return types;
+  getRestorableTypes(): TSourceFilterType[] {
+    const current = this.getTypesList().map(({ value }) => value);
+    const legacy: TSourceFilterType[] = [
+      'mask_filter', 'color_filter', 'color_key_filter', 'sharpness_filter',
+      'chroma_key_filter', 'noise_suppress_filter',
+    ];
+    const registered = obs.FilterFactory.types();
+    return [...current, ...legacy].filter((id) => registered.includes(id));
   }
 
   getTypesForSource(sourceId: string): ISourceFilterType[] {
@@ -147,20 +154,30 @@ export class SourceFiltersService extends Service {
     const obsFilter = obs.FilterFactory.create(filterType, filterName, settings || {});
     if (!obsFilter) throw new Error(`Failed to create OBS filter: ${filterName} (${filterType})`);
 
-    const obsSource = source.getObsInput();
-    obsSource.addFilter(obsFilter);
-    // The filter should be created with the settings provided, is this necessary?
-    if (settings) obsFilter.update(settings);
-    const filterReference = obsSource.findFilter(filterName);
-    // There is now 2 references to the filter at that point
-    // We need to release one
-    obsFilter.release();
-    return filterReference;
+    try {
+      const obsSource = source.getObsInput();
+      obsSource.addFilter(obsFilter);
+      const filterReference = obsSource.findFilter(filterName);
+      if (!filterReference) throw new Error(`Failed to attach OBS filter: ${filterName} (${filterType})`);
+      return filterReference;
+    } finally {
+      obsFilter.release();
+    }
   }
 
   copyFilters(fromSourceId: string, toSourceId: string) {
-    this.getFilters(fromSourceId).forEach((filter) => {
-      this.add(toSourceId, filter.type, this.suggestName(toSourceId, filter.name), filter.settings);
+    this.pasteFilters(toSourceId, this.getFilterSnapshots(fromSourceId));
+  }
+
+  pasteFilters(sourceId: string, filters: ISourceFilter[], sourceIdMap: Dictionary<string> = {}) {
+    filters.forEach((filter) => {
+      const settings = { ...filter.settings };
+      const sidechain = settings.sidechain_source;
+      if (typeof sidechain === 'string' && sourceIdMap[sidechain]) {
+        settings.sidechain_source = sourceIdMap[sidechain];
+      }
+      const added = this.add(sourceId, filter.type, this.suggestName(sourceId, filter.name), settings);
+      added.enabled = filter.visible;
     });
   }
 
@@ -195,6 +212,13 @@ export class SourceFiltersService extends Service {
     );
   }
 
+  getFilterSnapshots(sourceId: string): ISourceFilter[] {
+    return this.sourcesService.getSource(sourceId)?.getObsInput().filters.map((filter) => {
+      filter.save();
+      return { visible: filter.enabled, name: filter.name, type: filter.id as TSourceFilterType, settings: filter.settings };
+    }) || [];
+  }
+
   setVisibility(sourceId: string, filterName: string, visible: boolean) {
     this.getObsFilter(sourceId, filterName).enabled = visible;
   }
@@ -208,7 +232,8 @@ export class SourceFiltersService extends Service {
       type: {
         description: $t('filters.filterType'),
         name: 'type',
-        value: availableTypesList[0].value,
+        value: availableTypesList[0]?.value,
+        enabled: availableTypesList.length > 0,
         options: availableTypesList,
       },
       name: {
@@ -246,12 +271,22 @@ export class SourceFiltersService extends Service {
   }
 
   setOrder(sourceId: string, filterName: string, delta: number) {
-    const obsFilter = this.getObsFilter(sourceId, filterName);
-    const obsInput = this.sourcesService.getSource(sourceId)!.getObsInput();
-    const movement = delta > 0 ? EOrderMovement.Down : EOrderMovement.Up;
-    let i = Math.abs(delta);
-    while (i--) {
-      obsInput.setFilterOrder(obsFilter, movement);
+    if (!Number.isSafeInteger(delta)) throw new Error('Filter order delta must be a finite integer');
+    const source = this.sourcesService.getSource(sourceId);
+    if (!source) throw new Error('Filter source not found');
+    const obsInput = source.getObsInput();
+    const filters = obsInput.filters;
+    const currentIndex = filters.findIndex((filter) => filter.name === filterName);
+    if (currentIndex < 0) throw new Error('Filter not found');
+    const targetIndex = currentIndex + delta;
+    if (targetIndex < 0 || targetIndex >= filters.length) throw new Error('Filter order is out of range');
+    if (delta === 0) return;
+    const [filter] = filters.splice(currentIndex, 1);
+    filters.splice(targetIndex, 0, filter);
+    // Up/Down skip filters with a different Async flag. Top is unrestricted,
+    // so rebuilding the order preserves the exact insertion position in the UI.
+    for (const orderedFilter of filters.reverse()) {
+      obsInput.setFilterOrder(orderedFilter, EOrderMovement.Top);
     }
   }
 

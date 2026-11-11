@@ -654,7 +654,7 @@ test('Fade renders intermediate pixels and cut switches without blended frames',
   writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\n\n[SimpleOutput]\nFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nPreset=veryfast\n\n[Audio]\nDisableAudioDucking=false\n\n[Video]\nOutputCX=320\nOutputCY=180\n`);
   const {
     BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade,
-    createSourceFacade, createTransitionFacade, resolveTransitionSource,
+    createSourceFacade, resolveInputSource, createTransitionFacade, resolveTransitionSource,
   } = loadModules();
   const callbackErrors = [];
   const session = new BridgeSession(randomUUID(),
@@ -676,7 +676,10 @@ test('Fade renders intermediate pixels and cut switches without blended frames',
     const { TransitionFactory } = createTransitionFacade(session);
     const fade = TransitionFactory.createPrivate('fade_transition', 'pixel-fade');
     const cut = TransitionFactory.createPrivate('cut_transition', 'pixel-cut');
-    fade.set(red);
+    const redScene = session.request('scene.create', ['studio-red']);
+    session.request('scene.add', [redScene.id, resolveInputSource(session, red)]);
+    const outgoing = session.request('scene.duplicate', [redScene.id, 'studio-outgoing', 1]);
+    session.request('transition.set', [resolveTransitionSource(session, fade), outgoing.id]);
     session.request('global.setOutputSource', [0, resolveTransitionSource(session, fade)]);
     const { VideoFactory } = createVideoFacade(session);
     const canvas = VideoFactory.create();
@@ -692,6 +695,7 @@ test('Fade renders intermediate pixels and cut switches without blended frames',
     await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'pixel recording start');
     await delay(1000);
     assert.equal(fade.start(2000, green), true);
+    session.request('scene.release', [outgoing.id]);
     await delay(3000);
     cut.set(green);
     // Keep both transitions showing through output 0; only synthetic colors are captured.

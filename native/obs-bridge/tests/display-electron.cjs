@@ -65,12 +65,41 @@ app.whenReady().then(async () => {
     NodeObs.OBS_content_createSourcePreviewDisplay(handle, 'display-color', 'preview');
     NodeObs.OBS_content_resizeDisplay('preview', 160, 90);
     NodeObs.OBS_content_moveDisplay('preview', 360, 30);
+    const previewScene = session.request('scene.create', ['非出力preview']);
+    const previewColor = session.request('source.create', ['color_source_v3', 'preview-only-color', {
+      width: 320, height: 180, color: 0xffff0000,
+    }]);
+    session.request('scene.add', [previewScene.id, previewColor.id]);
+    NodeObs.OBS_content_createSourcePreviewDisplay(handle, '非出力preview', 'scene-preview');
+    NodeObs.OBS_content_resizeDisplay('scene-preview', 160, 90);
+    NodeObs.OBS_content_moveDisplay('scene-preview', 20, 240);
+    NodeObs.OBS_content_setShouldDrawUI('scene-preview', false);
+    NodeObs.OBS_content_createSourcePreviewDisplay(handle, '非出力preview', 'scene-preview-second');
+    NodeObs.OBS_content_resizeDisplay('scene-preview-second', 160, 90);
+    NodeObs.OBS_content_moveDisplay('scene-preview-second', 200, 240);
+    assert.deepEqual(session.request('global.getOutputSource', [0]), source);
+    // AUX preview shows the tree without adding it to main audio activation.
+    assert.equal(session.request('source.get', [previewScene.id, 'showing']), true);
+    assert.equal(session.request('source.get', [previewScene.id, 'active']), false);
+    assert.equal(session.request('source.get', [previewColor.id, 'showing']), true);
+    assert.equal(session.request('source.get', [previewColor.id, 'active']), false);
+    const sceneFilter = session.request('filter.create', ['color_filter_v2', 'scene-preview-filter', { brightness: 0.2 }]);
+    session.request('source.addFilter', [previewScene.id, sceneFilter.id]);
+    session.request('source.update', [sceneFilter.id, { brightness: 0.4 }]);
+    NodeObs.OBS_content_destroyDisplay('scene-preview-second');
+    assert.equal(session.request('source.get', [previewScene.id, 'showing']), true);
     NodeObs.OBS_content_setShouldDrawUI('main', true);
     NodeObs.OBS_content_setDrawGuideLines('main', true);
     NodeObs.OBS_content_setDrawRotationHandle('main', true);
     NodeObs.OBS_content_setDayTheme(true);
     await new Promise(resolve => setTimeout(resolve, 300));
     assert.ok(session.request('global.get', ['totalFrames']) > 0);
+    // Releasing the scene creation reference must not blank the retained display.
+    session.request('scene.release', [previewScene.id]);
+    assert.equal(session.request('scene.items', [previewScene.id]).length, 1);
+    // Dispose any item wrapper created by the assertion before final teardown.
+    session.request('scene.release', [previewScene.id]);
+    NodeObs.OBS_content_destroyDisplay('scene-preview');
     const canvas = session.request('video.create', []);
     session.request('display.create', [hwnd, 'canvas', 0, false, canvas.id]);
     session.request('display.resize', ['canvas', 320, 180]);
