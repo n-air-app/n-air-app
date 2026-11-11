@@ -14,6 +14,7 @@ test('official Qt SDK pin is exact and stock VST is not excluded', () => {
     url: 'https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-qt6-2024-05-08-x64.zip',
     bytes: 226039144, version: '2024-05-08',
     sha256: '8f459af5115ce081ae24b108712327e113893f250e14a902b1bd188b43873ed1',
+    inventorySha256: 'ce576db34dcb4ea4a83e51f477402369538e612cd913a219cf7f469bb669a020',
   });
   expect(pins.excludedModules).not.toContain('obs-vst');
 });
