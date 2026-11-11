@@ -419,8 +419,10 @@ test('Settings temp write failure preserves the previous file and reports failur
     // A directory at the fixed temp path deterministically prevents opening
     // the temp file. Do not inject sleeps, automatic retries, or real secrets.
     mkdirSync(temporary);
-    assert.throws(() => settings.OBS_settings_saveSettings('Audio', data.data), {
-      code: 'settings_save_failed',
+    assert.throws(() => settings.OBS_settings_saveSettings('Audio', data.data), error => {
+      assert.equal(error.code, 'settings_save_failed');
+      assert.match(error.message, /status=-?\d+, last_error_observed=\d+/);
+      return true;
     });
     assert.deepEqual(readFileSync(config), previous);
     rmSync(temporary, { recursive: true });

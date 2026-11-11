@@ -56,8 +56,13 @@ namespace bridge_settings
     }
     void Flush(config_t *config)
     {
-      if (config_save_safe(config, "tmp", nullptr) != CONFIG_SUCCESS)
-        throw Failure("settings_save_failed", "Cannot persist OBS settings config");
+      SetLastError(ERROR_SUCCESS);
+      const int status = config_save_safe(config, "tmp", nullptr);
+      const DWORD observedError = GetLastError();
+      if (status != CONFIG_SUCCESS)
+        throw Failure("settings_save_failed", ("Cannot persist OBS settings config (status=" +
+                                               std::to_string(status) + ", last_error_observed=" + std::to_string(observedError) + ")")
+                                                  .c_str());
     }
     Json Options(std::initializer_list<const char *> values)
     {

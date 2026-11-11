@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Worker } = require('node:worker_threads');
+const { spawnSync } = require('node:child_process');
 const addon = require(process.env.OBS_BRIDGE_ADDON);
 const backend = path.join(__dirname, 'backend.cjs');
 const create = (mode = 'echo', callback = () => {}, args = []) =>
@@ -84,6 +85,23 @@ test('events preserve order and callbacks can make synchronous requests', async 
     assert.equal(nested, 'nested');
   } finally { connection.close(); }
 });
+
+for (const [mode, reason] of [['wrong', 'reply_sequence'], ['silent', 'request_timeout']]) {
+  test(`${mode} records a single safe diagnostic before terminating the backend`, () => {
+    const result = spawnSync(process.execPath, ['-e', `
+      const addon = require(${JSON.stringify(process.env.OBS_BRIDGE_ADDON)});
+      const connection = addon.create(process.execPath, [${JSON.stringify(backend)}, ${JSON.stringify(mode)}], () => {});
+      try { connection.request('private-request-marker', 1000); }
+      catch {} finally { connection.close(); }
+    `], { encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0);
+    assert.match(result.stderr, new RegExp(`Disconnect reason=${reason} io_error=\\d+ sequence=1 pid=\\d+`));
+    assert.equal((result.stderr.match(/Disconnect reason=/g) || []).length, 1);
+    assert.doesNotMatch(result.stderr, /private-request-marker/);
+    assert.match(result.stderr, /exit_known=[01] exit_code=\d+/);
+  });
+}
 
 for (const mode of ['die', 'silent', 'wrong', 'oversized', 'stall', 'overflow']) {
   test(`${mode} permanently closes connection and notifies disconnect once`, async () => {
