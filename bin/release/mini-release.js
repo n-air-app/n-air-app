@@ -19,7 +19,7 @@ const {
 } = require('./scripts/patchNote');
 const { uploadS3File, uploadToGithub } = require('./scripts/uploadArtifacts');
 const { addReleaseNotesToLatestYml } = require('./scripts/latestYml');
-const { assertPublicationReady } = require('../obs-bridge-package');
+const { assertPublicationReady } = require('../../native/obs-bridge/scripts/obs-bridge-package');
 
 const projectRoot = path.resolve(__dirname, '..', '..');
 sh.cd(projectRoot);

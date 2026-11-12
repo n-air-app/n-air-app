@@ -1,7 +1,8 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const { withDevelopmentStage } = require('./obs-bridge-package');
+const { withDevelopmentStage } = require('../native/obs-bridge/scripts/obs-bridge-package');
+const { supportsNodeVersion, describeNodePolicy } = require('../native/obs-bridge/scripts/node-runtime-policy.cjs');
 
 function parseStartupArgs(args) {
   const options = {};
@@ -70,9 +71,8 @@ function startBridge(args = [], environment = process.env, channel) {
       return result.status ?? 1;
     }
   }
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (![24, 26].includes(major) || (major === 24 && minor < 14)) {
-    throw new Error(`Node.js 24 (>=24.14.0) or 26 is required (current: ${process.versions.node})`);
+  if (!supportsNodeVersion(process.versions.node)) {
+    throw new Error(`${describeNodePolicy()} is required (current: ${process.versions.node})`);
   }
   const env = { ...environment };
   delete env.NAIR_CACHE_DIR;

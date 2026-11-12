@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 
+import officialPins from '../../native/obs-bridge/scripts/obs-official-inputs.json';
+
 import { BridgeError, BridgeSession } from './bridge-session';
 import { CompatibilityHost } from './compatibility-host';
 import { NativeBridgeTransport, NativeTransportAddon } from './native-transport';
@@ -106,13 +108,12 @@ export function validateBridgeRuntime(paths: BridgeRuntimePaths): void {
   requirePath(mux, false);
   try {
     const provenance = JSON.parse(readFileSync(officialManifest, 'utf8').replace(/^\uFEFF/, ''));
-    const excludedModules = ['frontend-tools', 'aja-output-ui', 'decklink-output-ui',
-      'aja', 'decklink', 'decklink-captions', 'obs-websocket'];
-    if (provenance.version !== '30.2.3'
+    const excludedModules = officialPins.excludedModules;
+    if (provenance.version !== officialPins.source.tag
       || provenance.obsSha256 !== digest(dll) || provenance.muxHelperSha256 !== digest(mux)
       || provenance.schemaVersion !== 1 || provenance.supplier !== 'official'
-      || provenance.sdkSourceCommit !== '144599fbff18e348652ccadfc3ca08794a03d970'
-      || provenance.runtimeArchiveSha256 !== 'c5bf721258f6d8b2342ed39f04e65cdd3a07a9d1300654471d4be91d87fee65b'
+      || provenance.sdkSourceCommit !== officialPins.source.commit
+      || provenance.runtimeArchiveSha256 !== officialPins.runtime.sha256
       || provenance.releaseReady !== false
       || provenance.vstHost !== 'qt6-main-thread-v1'
       || !Array.isArray(provenance.vstAssets) || provenance.vstAssets.length !== vstAssets.length

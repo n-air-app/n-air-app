@@ -1,7 +1,7 @@
 jest.mock('node:child_process', () => ({ spawnSync: jest.fn(() => ({ status: 0 })) }));
-jest.mock('./obs-bridge-package', () => ({ withDevelopmentStage: jest.fn() }));
+jest.mock('../native/obs-bridge/scripts/obs-bridge-package', () => ({ withDevelopmentStage: jest.fn() }));
 const { spawnSync } = require('node:child_process');
-const { withDevelopmentStage } = require('./obs-bridge-package');
+const { withDevelopmentStage } = require('../native/obs-bridge/scripts/obs-bridge-package');
 const { parseArguments, main } = require('./test-e2e');
 
 test('no selectors means all E2E/API files', () => {

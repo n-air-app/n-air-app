@@ -207,7 +207,7 @@ Qt 非依存ホストへの置換は独立課題とし、DSP、旧保存状態�
 | backend初回要求           | 25.45〜37.15ms（process作成時間2.31〜5.81msは別）                                                  |
 
 **確定した残存コストは、通常起動内の重複した同期資産検証。**
-`bin/obs-bridge-package.js` のlauncher検証に加え、
+`native/obs-bridge/scripts/obs-bridge-package.js` のlauncher検証に加え、
 `app/obs/runtime-owner.ts` はowner作成時とsession作成時にpackage/runtime検証を繰り返す。
 今回の中央値から、rendererの2組だけで約1.60秒、launcher分も含め約2.36秒相当の
 検証作業になる。ただしこれは別々の関数測定の合算見積もりで、製品起動の実測値ではない。

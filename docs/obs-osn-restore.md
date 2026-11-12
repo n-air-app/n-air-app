@@ -31,18 +31,18 @@ source-built upstream の再導入は [別ガイド](obs-source-build.md) と別
 
 ## 協調して復元する接続点
 
-| 領域            | 履歴の参照先                                                                            | 再導入時に決めること                                                                                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 依存・lockfile  | `package.json`、`pnpm-lock.yaml`、必要に応じて `bin/package.json`／`bin/pnpm-lock.yaml` | OSN 0.25.56 と crash-handler 1.2.23 は当時の固定配布物。取得可能性、hash、ライセンス、脆弱性、現 Electron での互換性を再検証し、pnpm で manifest と lockfile を整合させる |
-| 追加資産        | `additional/additional.json`、`additional/main.mjs`、旧 `postinstall`                   | OSN の `obs-plugins/64bit` に oneMKL、RTVC、substream を配置していた。VVFX は下位ディレクトリ。取得・配置・所有権を OSN 専用に再設計する                                  |
-| 宣言と enum     | `obs-api/obs-api.d.ts`、`app/obs/compatibility-values.ts`、各 facade／consumer／test    | 当時の `obs-studio-node/module` 宣言と現在の app-owned contract の差分を調査する。型の import を戻すだけで runtime 一致を仮定しない                                       |
-| 製品ローダー    | `app/obs/product-loader.ts`、`obs-api/index.js`                                         | 当時は `loadLegacy` callback が未指定／`osn` で `window['require']('obs-studio-node')` を呼んだ。新しい明示選択設計とエラー境界が必要                                     |
-| 初期化・終了    | `app/app.ts`、`app/services/app/app.ts`、OBS IPC health／shutdown 関連                  | OSN の `IPC.host`／disconnect、`NodeObs.SetWorkingDirectory`、API 初期化・shutdown を復元する。bridge の main owner／child RPC と別ライフサイクルにする                   |
-| 起動・開発      | `bin/start-with-auto-env.js`、`package.json`、開発サーバー起動処理                      | 当時の start は stable／unstable の直接 Electron 起動を選択。現在の `bin/start-bridge.js` と stage lease を壊さず、start／channel／dev の明示 OSN 用接続を設計する        |
-| E2E             | `bin/test-e2e.js`、`bin/e2e-environment.js`、`test/helpers`、CI                         | 当時の OSN 用 backend 選択・環境を比較する。現在の runner は bridge のみ。OSN 用資産配置・隔離環境・検証を別に定義し、通常 test の接続も揃える                            |
-| crash・ログ     | `main.js`、`main-process/bridge-crash.js`、`app/app.ts`                                 | 旧 handler の load／init、renderer の register／unregister、終了処理、ログ／dump の所在を一体で検討する。既存の renderer 監視を無条件に巻き戻さない                       |
-| 配布・main 接続 | `electron-builder/stable.config.js` と派生構成、`bin/obs-bridge-package.js`、`main.js`  | OSN／crash-handler の現除外、bridge 必須 metadata、runtime/plugin パス、asar 外配置、afterPack と検証を OSN 用に明示設計する                                              |
-| release・guard  | `bin/release/mini-release.js`、package helper／CLI、各 launcher とテスト                | 現在の official-only 判定と公開 gate を調べる。選択肢追加は backend ごとの独立検証として行い、単に guard を削除しない                                                     |
+| 領域            | 履歴の参照先                                                                                                 | 再導入時に決めること                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 依存・lockfile  | `package.json`、`pnpm-lock.yaml`、必要に応じて `bin/package.json`／`bin/pnpm-lock.yaml`                      | OSN 0.25.56 と crash-handler 1.2.23 は当時の固定配布物。取得可能性、hash、ライセンス、脆弱性、現 Electron での互換性を再検証し、pnpm で manifest と lockfile を整合させる |
+| 追加資産        | `additional/additional.json`、`additional/main.mjs`、旧 `postinstall`                                        | OSN の `obs-plugins/64bit` に oneMKL、RTVC、substream を配置していた。VVFX は下位ディレクトリ。取得・配置・所有権を OSN 専用に再設計する                                  |
+| 宣言と enum     | `obs-api/obs-api.d.ts`、`app/obs/compatibility-values.ts`、各 facade／consumer／test                         | 当時の `obs-studio-node/module` 宣言と現在の app-owned contract の差分を調査する。型の import を戻すだけで runtime 一致を仮定しない                                       |
+| 製品ローダー    | `app/obs/product-loader.ts`、`obs-api/index.js`                                                              | 当時は `loadLegacy` callback が未指定／`osn` で `window['require']('obs-studio-node')` を呼んだ。新しい明示選択設計とエラー境界が必要                                     |
+| 初期化・終了    | `app/app.ts`、`app/services/app/app.ts`、OBS IPC health／shutdown 関連                                       | OSN の `IPC.host`／disconnect、`NodeObs.SetWorkingDirectory`、API 初期化・shutdown を復元する。bridge の main owner／child RPC と別ライフサイクルにする                   |
+| 起動・開発      | `bin/start-with-auto-env.js`、`package.json`、開発サーバー起動処理                                           | 当時の start は stable／unstable の直接 Electron 起動を選択。現在の `bin/start-bridge.js` と stage lease を壊さず、start／channel／dev の明示 OSN 用接続を設計する        |
+| E2E             | `bin/test-e2e.js`、`bin/e2e-environment.js`、`test/helpers`、CI                                              | 当時の OSN 用 backend 選択・環境を比較する。現在の runner は bridge のみ。OSN 用資産配置・隔離環境・検証を別に定義し、通常 test の接続も揃える                            |
+| crash・ログ     | `main.js`、`main-process/bridge-crash.js`、`app/app.ts`                                                      | 旧 handler の load／init、renderer の register／unregister、終了処理、ログ／dump の所在を一体で検討する。既存の renderer 監視を無条件に巻き戻さない                       |
+| 配布・main 接続 | `electron-builder/stable.config.js` と派生構成、`native/obs-bridge/scripts/obs-bridge-package.js`、`main.js` | OSN／crash-handler の現除外、bridge 必須 metadata、runtime/plugin パス、asar 外配置、afterPack と検証を OSN 用に明示設計する                                              |
+| release・guard  | `bin/release/mini-release.js`、package helper／CLI、各 launcher とテスト                                     | 現在の official-only 判定と公開 gate を調べる。選択肢追加は backend ごとの独立検証として行い、単に guard を削除しない                                                     |
 
 ### 型と runtime の整合
 
@@ -60,7 +60,7 @@ bridge の private handle/session や異なる backend の factory／enum／オ�
 これは資産内容の SHA256 検証や現在の provenance と同等ではなく、そのまま安全な取得手順として復活させません。
 復元時には archive／各ファイルの hash、ライセンス、配置 inventory、所有権、失敗時の処理を定義します。
 
-現行 RTVC は `scripts/acquire-obs-official-assets.ps1` と固定入力 manifest による独立取得です。
+現行 RTVC は `native/obs-bridge/scripts/acquire-obs-official-assets.cjs` と固定入力 manifest による独立取得です。
 Spout helper は固定 SDK、locale は固定 plugin source 由来です。OSN 再導入を理由に
 公式 bridge の資産を OSN の node_modules から取得したり、OSN を公式 receipt で承認したりしないでください。
 公式 runtime の `runtime/bin/64bit` と OSN の旧 plugin 配置は別 inventory として扱います。

@@ -5,21 +5,42 @@ endif()
 if(NOT CMAKE_GENERATOR STREQUAL "Ninja" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Official OBS requires the independent setup-generated Ninja x64 preset")
 endif()
+set(official_pins_file "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-official-inputs.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${official_pins_file}")
+file(READ "${official_pins_file}" official_pins)
+string(JSON official_msvc_version GET "${official_pins}" toolchain msvcVersion)
+string(JSON official_sdk_version GET "${official_pins}" toolchain windowsSdkVersion)
+string(REPLACE "." "[.]" official_msvc_pattern "${official_msvc_version}")
 foreach(language C CXX)
   file(TO_CMAKE_PATH "${CMAKE_${language}_COMPILER}" official_compiler)
   string(TOLOWER "${official_compiler}" official_compiler)
-  if(NOT official_compiler MATCHES "/vc/tools/msvc/14[.]44[.]35207/bin/hostx64/x64/cl[.]exe$")
-    message(FATAL_ERROR "Official bridge requires pinned MSVC 14.44.35207")
+  if(NOT official_compiler MATCHES "/vc/tools/msvc/${official_msvc_pattern}/bin/hostx64/x64/cl[.]exe$")
+    message(FATAL_ERROR "Official bridge requires pinned MSVC ${official_msvc_version}")
   endif()
 endforeach()
-if(NOT CMAKE_SYSTEM_VERSION STREQUAL "10.0.26100.0" OR NOT "$ENV{WindowsSDKVersion}" MATCHES "^10[.]0[.]26100[.]0")
-  message(FATAL_ERROR "Official bridge requires pinned Windows SDK 10.0.26100.0")
+string(REGEX REPLACE "[/\\\\]+$" "" official_environment_sdk "$ENV{WindowsSDKVersion}")
+if(NOT CMAKE_SYSTEM_VERSION STREQUAL official_sdk_version OR NOT official_environment_sdk STREQUAL official_sdk_version)
+  message(FATAL_ERROR "Official bridge requires pinned Windows SDK ${official_sdk_version}")
 endif()
-set(official_root "${CMAKE_BINARY_DIR}/official-runtime")
+option(OBS_BRIDGE_DEVELOPMENT "Build and deploy a mutable development runtime" ON)
+if(OBS_BRIDGE_DEVELOPMENT)
+  set(official_root "${CMAKE_BINARY_DIR}/development-runtime")
+  set(OBS_RUNTIME_DIR "${official_root}/bin/64bit" CACHE PATH "Development runtime" FORCE)
+else()
+  set(official_root "${CMAKE_BINARY_DIR}/official-runtime")
+endif()
 if(NOT OBS_RUNTIME_DIR STREQUAL "${official_root}/bin/64bit")
   message(FATAL_ERROR "Official runtime must belong to this independent build directory")
 endif()
-execute_process(COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-official.js"
+if(OBS_BRIDGE_DEVELOPMENT)
+  foreach(required "${OBS_RUNTIME_DIR}/obs.dll" "${OBS_SDK_ROOT}/lib/obs.lib" "${OBS_SDK_ROOT}/include/obs.h")
+    if(NOT EXISTS "${required}")
+      message(FATAL_ERROR "Missing build input: ${required}; run native:setup/native:compile")
+    endif()
+  endforeach()
+  add_custom_target(obs_official_inputs)
+else()
+execute_process(COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-official.js"
   verify-prepared "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
   RESULT_VARIABLE official_result OUTPUT_VARIABLE official_output ERROR_VARIABLE official_error)
 if(NOT official_result EQUAL 0)
@@ -33,15 +54,20 @@ file(GLOB_RECURSE official_input_dependencies CONFIGURE_DEPENDS LIST_DIRECTORIES
   "${CMAKE_BINARY_DIR}/official-plugin-sources/*")
 file(GLOB official_recipe_dependencies CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_LIST_DIR}/*"
-  "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-*.js"
-  "${CMAKE_CURRENT_LIST_DIR}/../../../scripts/obs-*-inputs.json")
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-*.js"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-*-inputs.json")
 list(APPEND official_input_dependencies ${official_recipe_dependencies}
-  "${CMAKE_CURRENT_LIST_DIR}/../../../scripts/setup-obs-bridge.ps1")
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/setup-obs-bridge.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/setup-obs-official.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-setup-common.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-official-config.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/node-runtime-policy.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/acquire-obs-official-assets.cjs")
 set(official_inputs_stamp "${CMAKE_BINARY_DIR}/official-inputs-verified.stamp")
 # The successful configure already performed exactly this verification.
 file(TOUCH "${official_inputs_stamp}")
 add_custom_command(OUTPUT "${official_inputs_stamp}"
-  COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../../../bin/obs-bridge-official.js"
+  COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-official.js"
     verify-prepared "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
   COMMAND "${CMAKE_COMMAND}" -E touch "${official_inputs_stamp}"
   DEPENDS ${official_input_dependencies}
@@ -49,6 +75,7 @@ add_custom_command(OUTPUT "${official_inputs_stamp}"
 add_custom_target(obs_official_inputs DEPENDS "${official_inputs_stamp}")
 file(GLOB_RECURSE official_runtime_dependencies CONFIGURE_DEPENDS LIST_DIRECTORIES true
   "${official_root}/*")
+endif()
 add_library(obs_official_libobs SHARED IMPORTED GLOBAL)
 set_target_properties(obs_official_libobs PROPERTIES
   IMPORTED_IMPLIB "${OBS_SDK_ROOT}/lib/obs.lib"
@@ -67,6 +94,5 @@ foreach(component Core Gui Widgets)
     INTERFACE_INCLUDE_DIRECTORIES "${OBS_OFFICIAL_QT_DIR}/include;${OBS_OFFICIAL_QT_DIR}/include/Qt${component}"
     INTERFACE_COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus;/permissive->")
 endforeach()
-find_program(UPSTREAM_POWERSHELL powershell REQUIRED)
 include("${CMAKE_CURRENT_LIST_DIR}/spout-build.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/plugins-build.cmake")

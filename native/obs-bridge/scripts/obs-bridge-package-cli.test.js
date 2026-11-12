@@ -14,10 +14,10 @@ function runCli(operation, flags = [], stageError) {
     env: { NAIR_WINDOWS_ADDON: 'unverified-build-addon' }, exit: jest.fn() };
   const dependencies = {
     'node:path': path,
-    './start-bridge': { launchElectron },
-    './release/scripts/patchNote': { getVersionContext: () => ({ channel: 'stable' }) },
+    '../../../bin/start-bridge': { launchElectron },
+    '../../../bin/release/scripts/patchNote': { getVersionContext: () => ({ channel: 'stable' }) },
     './obs-bridge-package': { withDevelopmentStage },
-    '../package.json': { version: '1.0.0' },
+    '../../../package.json': { version: '1.0.0' },
   };
   // Model process.exit without terminating Jest or executing the stage/verify CLI branch.
   const exited = new Error('fixture process exit');

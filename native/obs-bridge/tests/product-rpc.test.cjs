@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const { rm } = require('node:fs/promises');
@@ -10,6 +10,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const { runInNewContext } = require('node:vm');
+const { windowsProcesses } = require('./windows-processes.cjs');
 
 const root = path.resolve(__dirname, '..', '..', '..');
 const obsDirectory = path.join(root, 'app', 'obs');
@@ -210,11 +211,7 @@ exports.ownerTimeout = function () {
 };
 
 function backends() {
-  const text = execFileSync('powershell.exe', ['-NoProfile', '-Command',
-    "@(Get-CimInstance Win32_Process -Filter \"Name='obs_backend.exe'\" | Select-Object ProcessId,ParentProcessId) | ConvertTo-Json -Compress"],
-  { encoding: 'utf8' }).trim();
-  const value = text ? JSON.parse(text) : [];
-  return Array.isArray(value) ? value : [value];
+  return windowsProcesses().filter(process => process.Name.toLowerCase() === 'obs_backend.exe');
 }
 
 async function browserFixture() {
@@ -311,7 +308,7 @@ async function browserFixture() {
 }
 
 async function nodeFixture() {
-  const nodeContract = require('../../../scripts/obs-bridge-setup-inputs.json').node;
+  const nodeContract = require('../scripts/obs-bridge-setup-inputs.json').node;
   const [major, minor, patch] = process.versions.node.split('.').map(Number);
   const [minimumMajor, minimumMinor, minimumPatch] = nodeContract.minimumVersion.split('.').map(Number);
   assert.ok(nodeContract.supportedMajors.includes(major)

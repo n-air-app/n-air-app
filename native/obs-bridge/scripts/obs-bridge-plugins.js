@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(__dirname, '../../..');
 const official = path.join(root, 'native', 'obs-bridge', 'official');
 const pinsPath = path.join(official, 'plugins-inputs.json');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -37,6 +37,7 @@ function pins() {
 
 function checkCheckout(directory, spec, parent = false) {
   list(directory); // Includes ignored/untracked files and rejects junctions.
+  require('./obs-bridge-setup-common.cjs').assertGitMetadata(directory);
   if (git(directory, ['rev-parse', 'HEAD']) !== spec.revision
     || git(directory, ['remote', 'get-url', 'origin']).replace(/\.git$/, '') !== spec.repository
     || git(directory, ['status', '--porcelain', '--untracked-files=all', '--ignored'])
@@ -120,7 +121,7 @@ function derive(inputs, binary, create = true) {
   helpers().assertPlain(binary, true);
   const buildOwner = path.join(binary, 'obs-official-build-owner.txt');
   helpers().assertPlain(buildOwner);
-  if (!helpers().matchesManifestHash(path.join(root, 'scripts', 'obs-official-inputs.json'), fs.readFileSync(buildOwner, 'utf8').trim())) fail('unowned official build');
+  if (!helpers().matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'), fs.readFileSync(buildOwner, 'utf8').trim())) fail('unowned official build');
   const directory = path.join(binary, 'official-plugin-sources');
   const ndiPatches = patchedNdi(inputs);
   const ndiFiles = list(path.join(inputs, 'ndi-source')).map(entry => {
@@ -169,9 +170,12 @@ function origin(inputs, runtime) {
   const pthreadReceipt = json(`${pthread}.origin.json`);
   helpers().compareInventory(list(pthread), pthreadReceipt.files, 'pthread import');
   const component = json(`${pthread}.receipt.json`);
-  helpers().compareInventory(list(pthread), Array.isArray(component) ? component : component.files, 'pthread component');
+  helpers().compareInventory(list(pthread), component, 'pthread component');
+  if (pthreadReceipt.generation !== 'node-v1') fail('unknown pthread generation');
+  require('./obs-bridge-setup-common.cjs').assertRecipe(pthreadReceipt.generatorRecipe, 'pthread');
   if (pthreadReceipt.dllSha256 !== digestFile(path.join(runtime, 'bin', '64bit', 'w32-pthreads.dll'))
-    || pthreadReceipt.generatorSha256 !== digestFile(path.join(root, 'scripts', 'setup-obs-bridge.ps1'))) fail('pthread origin mismatch');
+    || pthreadReceipt.generatorSha256 !== pthreadReceipt.generatorRecipe.files[0].sha256) fail('pthread origin mismatch');
+  const { toolchain } = json(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
   return { schema: 1, sources: manifest, pinsSha256: digestFile(pinsPath),
     parentInventorySha256: hash(Buffer.from(JSON.stringify(list(path.join(inputs, 'plugins-parent'))))),
     sourceInventories: manifest.plugins.map(plugin => hash(Buffer.from(JSON.stringify(list(path.join(inputs, `${plugin.name}-source`)))))),
@@ -182,20 +186,24 @@ function origin(inputs, runtime) {
     recipeSha256: digestFile(path.join(official, 'plugins-build.cmake')),
     patchSha256: digestFile(path.join(official, 'motion-stock.patch.json')),
     ndiPatchSha256: digestFile(path.join(official, 'ndi-safety.patch.json')),
-    verifierSha256: digestFile(__filename), officialVerifierSha256: digestFile(path.join(__dirname, 'obs-bridge-official.js')),
-    toolchain: 'MSVC-14.44.35207/WindowsSDK-10.0.26100.0', releaseReady: false };
+    verifierSha256: digestFile(__filename),
+    officialVerifierSha256: digestFile(path.join(__dirname, 'obs-bridge-official.js')),
+    generation: 'node-v1', generatorRecipe: pthreadReceipt.generatorRecipe,
+    toolchain: `MSVC-${toolchain.msvcVersion}/WindowsSDK-${toolchain.windowsSdkVersion}`, releaseReady: false };
 }
 
 function writePthreadReceipt(inputs) {
   const directory = path.join(inputs, 'plugin-pthread');
   const marker = `${directory}.origin.json`;
   const component = json(`${directory}.receipt.json`);
-  helpers().compareInventory(list(directory), Array.isArray(component) ? component : component.files, 'pthread component');
+  helpers().compareInventory(list(directory), component, 'pthread component');
+  const recipe = require('./obs-bridge-setup-common.cjs').recipe('pthread');
   const expected = { dllSha256: digestFile(path.join(inputs, 'official-original', 'bin', '64bit', 'w32-pthreads.dll')),
-    generatorSha256: digestFile(path.join(root, 'scripts', 'setup-obs-bridge.ps1')), files: list(directory) };
+    generatorSha256: recipe.files[0].sha256, files: list(directory),
+    generation: 'node-v1', generatorRecipe: recipe };
   if (fs.existsSync(marker)) {
     if (JSON.stringify(json(marker)) !== JSON.stringify(expected)) fail('pthread receipt mismatch');
-  } else fs.writeFileSync(marker, JSON.stringify(expected, null, 2) + '\n');
+  } else fs.writeFileSync(marker, JSON.stringify(expected, null, 2) + '\n', { flag: 'wx' });
 }
 
 function assets(inputs) {
@@ -262,7 +270,7 @@ function verify(inputs, runtime, { prepared = false, checkBuild = true } = {}) {
 }
 
 function record(inputs, runtime) {
-  helpers().verifyOfficialRuntime(inputs, runtime, { prepared: true, checkBuild: false });
+  verify(inputs, runtime, { prepared: true, checkBuild: false });
   const stage = `${runtime}.plugins-deploy.stage`;
   const previous = `${runtime}.plugins-deploy.previous`;
   if (fs.existsSync(stage) || fs.existsSync(previous)) fail('incomplete plugin deployment preserved');
@@ -276,31 +284,27 @@ function record(inputs, runtime) {
   });
   const compiled = entries.map(entry => ({ module: entry.module, path: entry.path, bytes: entry.bytes, sha256: entry.sha256 }));
   if (JSON.stringify(compiled) === JSON.stringify(receipt.compiled)) return;
-  helpers().assertPlain(runtime, true);
-  fs.cpSync(runtime, stage, { recursive: true });
+  // Prior installed bytes and origin are already verified. Validate every PE
+  // above before writing, and advance the receipt only after successful copies.
   for (const entry of entries) {
-    const target = safeTarget(stage, entry.path);
+    const installed = receipt.compiled.find(prior => prior.module === entry.module);
+    if (installed && installed.bytes === entry.bytes && installed.sha256 === entry.sha256) continue;
+    const target = safeTarget(runtime, entry.path);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(entry.built, target);
+    if (helpers().assertPlain(target).size !== entry.bytes || digestFile(target) !== entry.sha256) fail('copied plugin mismatch');
   }
   receipt.compiled = compiled;
-  fs.writeFileSync(path.join(stage, 'bin', '64bit', 'plugins-provenance.json'), JSON.stringify(receipt, null, 2) + '\n');
-  helpers().verifyOfficialRuntime(inputs, stage);
-  helpers().verifyOfficialRuntime(inputs, runtime, { prepared: true, checkBuild: false });
-  fs.renameSync(runtime, previous);
-  try { fs.renameSync(stage, runtime); } catch (error) { fs.renameSync(previous, runtime); throw error; }
-  fs.rmSync(previous, { recursive: true });
+  fs.writeFileSync(path.join(runtime, 'bin', '64bit', 'plugins-provenance.json'), JSON.stringify(receipt, null, 2) + '\n');
 }
 
-// record -> verifyOfficialRuntime -> require(this module).verify re-enters the
-// CLI entry module. Publish the API before starting that synchronous flow.
-module.exports = { verifySources, patchedMotion, patchedNdi, derivedFiles, derive, origin, assets, prepare, verify, record };
+module.exports = { acquire, writePthreadReceipt, verifySources, patchedMotion, patchedNdi, derivedFiles, derive, origin, assets, prepare, verify, record };
 
 if (require.main === module) {
   const [command, inputs, directory] = process.argv.slice(2);
   if (!inputs) fail('missing inputs');
   if (command === 'acquire') acquire(path.resolve(inputs));
-  else if (command === 'pthread-receipt') writePthreadReceipt(path.resolve(inputs));
+  else if (command === 'node-pthread-receipt') writePthreadReceipt(path.resolve(inputs));
   else if (command === 'verify-sources') verifySources(path.resolve(inputs));
   else if (command === 'derive' && directory) derive(path.resolve(inputs), path.resolve(directory));
   else if (command === 'prepare' && directory) prepare(path.resolve(inputs), path.resolve(directory));

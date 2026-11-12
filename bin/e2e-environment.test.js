@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const { createE2eEnvironment } = require('./e2e-environment');
+const { verifyPackagedBridge } = require('../native/obs-bridge/scripts/obs-bridge-package');
 
 let directory;
 let environment;
@@ -38,6 +39,25 @@ test('default backend is the verified official bridge', () => {
   delete inherited.NAIR_OBS_BACKEND;
   expect(createE2eEnvironment(inherited, 'test-profile'))
     .toEqual({ ...environment, NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile' });
+});
+
+test('E2E accepts verified development stages while packaged verification rejects them', () => {
+  manifest.development = true;
+  manifest.licenseReview = { releaseReady: false };
+  writeManifest();
+  expect(createE2eEnvironment(environment, 'test-profile'))
+    .toEqual({ ...environment, NODE_ENV: 'test', NAIR_CACHE_DIR: 'test-profile' });
+  expect(() => verifyPackagedBridge(directory, environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256))
+    .toThrow(/development stages are not trusted packages/);
+  fs.writeFileSync(environment.NAIR_OBS_BRIDGE_BACKEND, 'modified');
+  expect(() => createE2eEnvironment(environment, 'test-profile')).toThrow(/asset hash/);
+});
+
+test('E2E rejects development stages marked ready for publication', () => {
+  manifest.development = true;
+  manifest.licenseReview = { releaseReady: true };
+  writeManifest();
+  expect(() => createE2eEnvironment(environment, 'test-profile')).toThrow(/publication must remain blocked/);
 });
 
 test('bridge forwards only explicit runtime configuration, not credentials or a normal profile', () => {

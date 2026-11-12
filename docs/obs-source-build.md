@@ -109,15 +109,15 @@ worktree を使う場合は `CLAUDE.md` に従って、その worktree の依存
 新しい入力/build namespace を使い、保存済みの公式入力・build・バックアップ・receipt を上書きしないでください。
 以下の接続を実装した後に、初めて新経路の実行手順を文書化します。
 
-| 現行の接続点                                         | 必要な対応                                                                                                    |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `scripts/obs-bridge-setup-common.ps1` と setup entry | 共通取得処理を利用する独立した source supplier。取得/検証だけの setup と、成功時のみの selection 更新         |
-| `scripts/obs-bridge-selection.ps1`                   | supplier/version/preset/build path の明示的検証。古い selection をそのまま信頼しない                          |
-| `native/obs-bridge/CMakeLists.txt` と presets        | official-only/旧 flag 拒否を見直した独立分岐、source ExternalProject、libobs/Qt/plugin 接続                   |
-| compile/test scripts と `bin/start-bridge.js`         | supplier 別 ownership/toolchain 検証。selected build と一致する操作、verify-only 起動、失敗時の fallback 禁止 |
-| `bin/obs-bridge-package.js` と E2E environment       | source 専用 provenance/layout/notices と同一検証に基づく staging・配布・E2E                                   |
-| `app/obs/runtime-owner.ts`                           | 現在拒否する upstream runtime に対する独立した検証。official marker に偽装しない                              |
-| unit/CTest/E2E fixtures                              | 取得・selection・stage・起動・配布・tamper 拒否の source supplier 用回帰テスト                                |
+| 現行の接続点                                                           | 必要な対応                                                                                                    |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `native/obs-bridge/scripts/obs-bridge-setup-common.cjs` と setup entry | 共通取得処理を利用する独立した source supplier。取得/検証だけの setup と、成功時のみの selection 更新         |
+| `native/obs-bridge/scripts/obs-bridge-selection.cjs`                   | supplier/version/preset/build path の明示的検証。古い selection をそのまま信頼しない                          |
+| `native/obs-bridge/CMakeLists.txt` と presets                          | official-only/旧 flag 拒否を見直した独立分岐、source ExternalProject、libobs/Qt/plugin 接続                   |
+| compile/test scripts と `bin/start-bridge.js`                          | supplier 別 ownership/toolchain 検証。selected build と一致する操作、verify-only 起動、失敗時の fallback 禁止 |
+| `native/obs-bridge/scripts/obs-bridge-package.js` と E2E environment   | source 専用 provenance/layout/notices と同一検証に基づく staging・配布・E2E                                   |
+| `app/obs/runtime-owner.ts`                                             | 現在拒否する upstream runtime に対する独立した検証。official marker に偽装しない                              |
+| unit/CTest/E2E fixtures                                                | 取得・selection・stage・起動・配布・tamper 拒否の source supplier 用回帰テスト                                |
 
 公式 prebuilt の既定動作は維持し、source supplier は明示的 opt-in にします。
 OSN を復元することや OSN を既定に戻すことは、source supplier 再導入の前提ではありません。

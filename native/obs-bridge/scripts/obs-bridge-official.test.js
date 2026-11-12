@@ -7,8 +7,98 @@ const { execFileSync } = require('node:child_process');
 const { verifyArchiveOrigin, verifyPinnedArchiveInventory } = require('./obs-bridge-official');
 const { verifyQtRuntime, vstRuntimeAssets } = require('./obs-bridge-official');
 
+test.each(['valid', 'changed', 'missing', 'extra', 'deploy failure', 'input failure'])(
+  'runtime preparation verifies inputs once and completed bytes: %s', mode => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-runtime-prepare-'));
+    const sourceFile = path.join(directory, 'source.dll');
+    fs.writeFileSync(sourceFile, 'base runtime');
+    const entries = [{ path: 'bin/64bit/obs.dll', bytes: 12,
+      sha256: crypto.createHash('sha256').update('base runtime').digest('hex'), from: sourceFile }];
+    const checkInputs = jest.fn(() => { if (mode === 'input failure') throw new Error('bad inputs'); });
+    const expected = jest.fn(() => entries.map(entry => ({ ...entry })));
+    const plugins = { verify: jest.fn(() => []) };
+    const filename = require.resolve('./obs-bridge-official');
+    const actualRequire = require('node:module').createRequire(filename);
+    const module = { exports: {} };
+    require('node:vm').runInNewContext(fs.readFileSync(filename, 'utf8') + `
+      verifyInputs = checkInputs;
+      expectedRuntime = expected;
+      provenance = () => ({ obsSha256: 'fixture' });
+      verifyUpstreamRtvc = () => {};
+      verifyOfficialSpout = () => [];
+      verifySpoutBuild = () => {};
+      readJson = file => file.endsWith('rtvc-inputs.json') ? { files: [] } : JSON.parse(fs.readFileSync(file, 'utf8'));
+    `, {
+      require: name => name === './obs-bridge-plugins' ? plugins : actualRequire(name),
+      module, Buffer, __filename: filename, __dirname, checkInputs, expected,
+    });
+    try {
+      for (let index = 0; index < 2; index++) {
+        const runtime = path.join(directory, `runtime-${index}`);
+        fs.mkdirSync(runtime);
+        const deploy = jest.fn(() => {
+          const target = path.join(runtime, entries[0].path);
+          expect(fs.readFileSync(target, 'utf8')).toBe('base runtime');
+          expect(fs.existsSync(path.join(runtime, 'bin/64bit/official-runtime-provenance.json'))).toBe(true);
+          if (mode === 'changed') fs.writeFileSync(target, 'tampered');
+          if (mode === 'missing') fs.unlinkSync(target);
+          if (mode === 'extra') fs.writeFileSync(path.join(runtime, 'extra'), 'unexpected');
+          if (mode === 'deploy failure') throw new Error('deploy failed');
+        });
+        const invoke = () => module.exports.prepareOfficialRuntime(directory, runtime, deploy);
+        if (mode === 'valid') expect(invoke().files).toHaveLength(2);
+        else expect(invoke).toThrow();
+        expect(checkInputs).toHaveBeenCalledTimes(index + 1);
+        expect(expected).toHaveBeenCalledTimes(mode === 'input failure' ? 0 : index + 1);
+        expect(deploy).toHaveBeenCalledTimes(mode === 'input failure' ? 0 : 1);
+        if (mode === 'input failure') expect(fs.readdirSync(runtime)).toEqual([]);
+      }
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+
+test.each(['external gitdir', 'alternates'])('SDK verification rejects %s before invoking Git', mode => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-sdk-metadata-'));
+  const inputs = path.join(directory, 'inputs');
+  const source = path.join(inputs, 'obs-source');
+  const put = (file, bytes) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
+  const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  const manifest = '{}';
+  const commonManifest = JSON.stringify({ json: { bytes: 6, sha256: hash('header') } });
+  put(path.join(directory, 'native/obs-bridge/scripts/obs-official-inputs.json'), manifest);
+  put(path.join(directory, 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json'), commonManifest);
+  put(path.join(inputs, 'setup-owner.json'), JSON.stringify({ owner: 'setup-obs-official.cjs', schemaVersion: 2,
+    generatorRecipe: require('./obs-bridge-setup-common.cjs').recipe('setup'),
+    manifestSha256: hash(manifest), commonManifestSha256: hash(commonManifest) }));
+  for (const name of ['official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
+    fs.mkdirSync(path.join(inputs, name), { recursive: true });
+  }
+  put(path.join(inputs, 'json/nlohmann/json.hpp'), 'header');
+  const filename = require.resolve('./obs-bridge-official');
+  const actualRequire = require('node:module').createRequire(filename);
+  const module = { exports: {} };
+  const git = jest.fn(() => { throw new Error('Git must not run'); });
+  require('node:vm').runInNewContext(fs.readFileSync(filename, 'utf8') + '\nmodule.exports.verifyInputsForTest = verifyInputs;', {
+    require: name => name === 'node:child_process' ? { execFileSync: git } : actualRequire(name),
+    module, Buffer, __filename: filename, __dirname: path.join(directory, 'native', 'obs-bridge', 'scripts'),
+  });
+  for (const name of ['official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
+    put(path.join(inputs, `${name}.receipt.json`), JSON.stringify(module.exports.spoutSourceInventory(path.join(inputs, name))));
+  }
+  if (mode === 'external gitdir') put(path.join(source, '.git'), `gitdir: ${path.join(directory, 'external.git')}\n`);
+  else {
+    put(path.join(source, '.git/config'), '[core]\n');
+    put(path.join(source, '.git/objects/info/alternates'), path.join(directory, 'external-objects'));
+  }
+  const before = fs.readFileSync(path.join(inputs, 'setup-owner.json'));
+  try {
+    expect(() => module.exports.verifyInputsForTest(inputs, {})).toThrow(/outside owned source|Shared Git metadata/);
+    expect(git).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(inputs, 'setup-owner.json'))).toEqual(before);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('official Qt SDK pin is exact and stock VST is not excluded', () => {
-  const pins = require('../scripts/obs-official-inputs.json');
+  const pins = require('./obs-official-inputs.json');
   expect(pins.dependencies.qt6).toEqual({
     file: 'windows-deps-qt6-2024-05-08-x64.zip',
     url: 'https://github.com/obsproject/obs-deps/releases/download/2024-05-08/windows-deps-qt6-2024-05-08-x64.zip',
@@ -43,7 +133,7 @@ test.each(['valid', 'changed SDK code', 'changed official code', 'missing platfo
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
   });
 
-test.each(['verify-before-plugins', 'verify-prepared', 'verify'])('CLI selects strict prepared mode only for preparation/migration: %s', command => {
+test.each(['prepare', 'verify-prepared', 'verify'])('CLI selects only current preparation/verification modes: %s', command => {
   const source = fs.readFileSync(path.join(__dirname, 'obs-bridge-official.js'), 'utf8');
   const module = {};
   const verifyOfficialRuntime = jest.fn();
@@ -53,8 +143,7 @@ test.each(['verify-before-plugins', 'verify-prepared', 'verify'])('CLI selects s
     verifyOfficialRuntime,
   });
   expect(verifyOfficialRuntime).toHaveBeenCalledWith(path.resolve('inputs'), path.resolve('runtime'), {
-    prepare: false, beforeSpout: false, legacySpout: false,
-    beforePlugins: command === 'verify-before-plugins', prepared: command !== 'verify',
+    prepare: command === 'prepare', prepared: command === 'verify-prepared',
   });
 });
 
@@ -62,13 +151,15 @@ function manifestHashCases() {
   const manifest = '{\n  "version": "30.2.3",\n  "sha256": "pinned"\n}';
   const hash = text => crypto.createHash('sha256').update(text).digest('hex');
   const cases = [];
-  for (const recordedEnding of ['', '\n']) {
+  for (const recordedEnding of ['', '\n', '\n\n']) {
+    const canonical = manifest + recordedEnding;
     for (const recordedCrLf of [false, true]) {
-      const recorded = recordedCrLf ? (manifest + recordedEnding).replace(/\n/g, '\r\n') : manifest + recordedEnding;
-      for (const ending of ['', '\n', '\r\n']) {
+      const recorded = recordedCrLf ? canonical.replace(/\n/g, '\r\n') : canonical;
+      for (const ending of ['', '\n', '\r\n', '\n\n', '\r\n\r\n']) {
         for (const crLf of [false, true]) {
-          cases.push({ text: (crLf ? manifest.replace(/\n/g, '\r\n') : manifest) + ending,
-            hash: hash(recorded).toUpperCase(), expected: true });
+          const text = (crLf ? manifest.replace(/\n/g, '\r\n') : manifest) + ending;
+          cases.push({ text, hash: hash(recorded).toUpperCase(),
+            expected: !recordedCrLf && text.replace(/\r\n/g, '\n') === canonical });
         }
       }
     }
@@ -78,7 +169,7 @@ function manifestHashCases() {
     manifest + '\n\n', manifest + '\r\n\r\n', manifest.replace('\n', '\r')]) {
     for (const ending of ['', '\n']) cases.push({ text, hash: hash(manifest + ending), expected: false });
   }
-  // Do not reinterpret a historical extra blank line as an optional newline.
+  // Every terminal newline belongs to the canonical text; none is optional.
   cases.push({ text: manifest + '\n', hash: hash(manifest + '\n\n'), expected: false });
   cases.push({ text: manifest, hash: 'not-a-hash', expected: false });
   cases.push({ text: manifest, hash: null, expected: false });
@@ -98,24 +189,51 @@ function withManifestCases(action) {
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 }
 
-test('official identity accepts only zero/one terminal newline and historical CRLF, not content/whitespace edits', () => {
+test('official identity accepts exact canonical LF hashes for CRLF checkouts, rejecting legacy digests and text edits', () => {
   withManifestCases(cases => {
     for (const entry of cases) expect({ ...entry, actual: matchesManifestHash(entry.file, entry.hash) })
       .toEqual({ ...entry, actual: entry.expected });
   });
 });
 
-test('official PowerShell owner/build hash checks follow the same narrow compatibility without running setup', () => {
+test('official Node owner/build hash checks match common.manifestHash without running setup', () => {
+  const common = require('./obs-bridge-setup-common.cjs');
   withManifestCases(cases => {
-    const script = path.resolve(__dirname, '../scripts/setup-obs-official.ps1').replace(/'/g, "''");
-    const encoded = Buffer.from(JSON.stringify(cases), 'utf8').toString('base64');
-    const command = `$ErrorActionPreference = 'Stop'; . '${script}'; `
-      + `$cases = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')) | ConvertFrom-Json; `
-      + '@($cases | ForEach-Object { Test-ObsOfficialManifestHash $_.file $_.hash }) | ConvertTo-Json -Compress';
-    const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
-      { encoding: 'utf8', windowsHide: true });
-    expect(JSON.parse(output)).toEqual(cases.map(entry => entry.expected));
+    expect(cases.map(entry => matchesManifestHash(entry.file, entry.hash)))
+      .toEqual(cases.map(entry => typeof entry.hash === 'string'
+        && common.manifestHash(entry.file) === entry.hash.toUpperCase()));
   });
+});
+
+test.each(['verify-before-spout', 'verify-legacy-spout', 'verify-before-plugins'])('rejects removed official CLI mode %s', command => {
+  const source = fs.readFileSync(require.resolve('./obs-bridge-official'), 'utf8');
+  const module = {};
+  const verifyOfficialRuntime = jest.fn();
+  expect(() => require('node:vm').runInNewContext(source.slice(source.indexOf('if (require.main === module)')), {
+    require: { main: module }, module, path, verifyOfficialRuntime,
+    fail: message => { throw new Error(message); },
+    process: { argv: ['node', 'helper', command, 'inputs', 'runtime'] },
+  })).toThrow(/invalid official command/);
+  expect(verifyOfficialRuntime).not.toHaveBeenCalled();
+});
+
+test.each(['PS owner', 'old schema', 'missing recipe', 'stale recipe'])('rejects %s setup identity without rewriting it', mode => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-setup-identity-'));
+  const marker = path.join(directory, 'setup-owner.json');
+  const common = require('./obs-bridge-setup-common.cjs');
+  const identity = { owner: 'setup-obs-official.cjs', schemaVersion: 2, generatorRecipe: common.recipe('setup') };
+  if (mode === 'PS owner') identity.owner = 'setup-obs-official.ps1';
+  if (mode === 'old schema') identity.schemaVersion = 1;
+  if (mode === 'missing recipe') delete identity.generatorRecipe;
+  if (mode === 'stale recipe') identity.generatorRecipe.files[0].sha256 = '0'.repeat(64);
+  fs.writeFileSync(marker, JSON.stringify(identity));
+  const before = fs.readFileSync(marker);
+  try {
+    expect(() => require('./obs-bridge-official').verifyOfficialRuntime(directory, path.join(directory, 'runtime')))
+      .toThrow(/setup identity mismatch|recipe mismatch/);
+    expect(fs.readFileSync(marker)).toEqual(before);
+    expect(fs.existsSync(path.join(directory, 'runtime'))).toBe(false);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
 function executable() {

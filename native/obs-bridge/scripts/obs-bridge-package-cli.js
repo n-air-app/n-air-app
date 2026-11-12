@@ -1,6 +1,6 @@
 const path = require('node:path');
-const { launchElectron } = require('./start-bridge');
-const { getVersionContext } = require('./release/scripts/patchNote');
+const { launchElectron } = require('../../../bin/start-bridge');
+const { getVersionContext } = require('../../../bin/release/scripts/patchNote');
 const { prepareBridgePackage, copyBridgePackage, configurePackagedBridgeEnvironment, withDevelopmentStage } = require('./obs-bridge-package');
 
 const args = process.argv.slice(2).filter(argument => argument !== '--');
@@ -19,17 +19,17 @@ if (['development-stage', 'development-start', 'development-check'].includes(ope
     const environment = { ...process.env, ...result.environment };
     console.log(JSON.stringify(result, null, 2));
     if (operation === 'development-start') {
-      process.exitCode = launchElectron(environment, [], getVersionContext(`v${require('../package.json').version}`).channel);
+      process.exitCode = launchElectron(environment, [], getVersionContext(`v${require('../../../package.json').version}`).channel);
     }
   });
   process.exit(process.exitCode || 0);
 }
 if (!['verify', 'stage'].includes(operation) || args.length !== (operation === 'stage' ? 2 : 1)) {
-  throw new Error('Usage: node bin\\obs-bridge-package-cli.js verify | stage <resources-directory>');
+  throw new Error('Usage: node native\\obs-bridge\\scripts\\obs-bridge-package-cli.js verify | stage <resources-directory>');
 }
 const plan = prepareBridgePackage();
 if (operation === 'stage') {
-  const resources = path.resolve(__dirname, '..', destination);
+  const resources = path.resolve(__dirname, '../../..', destination);
   const directory = copyBridgePackage(plan, resources);
   const environment = {};
   configurePackagedBridgeEnvironment(resources, {

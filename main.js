@@ -40,11 +40,12 @@ const { app, BrowserWindow, ipcMain, dialog, webContents, shell, crashReporter, 
   electron;
 const path = require('node:path');
 const fs = require('node:fs');
+const obsOfficialConfig = require('./native/obs-bridge/scripts/obs-official-config.cjs');
 const remote = require('@electron/remote/main');
 const { fetchViaElectronNet } = require('./main-process/fetch');
 
 if (app.isPackaged) {
-  require('./bin/obs-bridge-package').configurePackagedBridgeEnvironment(
+  require('./native/obs-bridge/scripts/obs-bridge-package').configurePackagedBridgeEnvironment(
     process.resourcesPath, pjson, process.env,
   );
 }
@@ -487,7 +488,7 @@ function initialize() {
   console.log('=================================');
   console.log('N Air');
   console.log(`Version: ${process.env.NAIR_VERSION}`);
-  console.log('OBS backend: official bridge (30.2.3)');
+  console.log(`OBS backend: official bridge (${obsOfficialConfig.version})`);
   console.log(`OS: ${os.platform()} ${os.release()}`);
   console.log(`Arch: ${process.arch}`);
   console.log(`CPU: ${cpus[0].model}`);
@@ -597,7 +598,7 @@ function initialize() {
       // sentry-trace ヘッダーで拒否される(Access-Control-Allow-Headersに含まれないため)。
       tracePropagationTargets: [],
     });
-    SentryElectron.getCurrentScope().setTag('obs-backend', 'official-bridge-30.2.3');
+    SentryElectron.getCurrentScope().setTag('obs-backend', `official-bridge-${obsOfficialConfig.version}`);
 
     crashReporter.start({
       productName: 'n-air-app',

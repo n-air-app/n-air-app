@@ -49,20 +49,51 @@ pnpm run watch      # Watch mode compilation
 pnpm run native:setup # Prepare/select official prebuilt OBS 30.2.3 (experimental; Windows x64; no OBS build)
 pnpm run native:compile # Build native bridge/Windows addon and refresh development stage (no app build)
 pnpm run native:test # Run CTest against the built native bridge (no build/download)
+pnpm run native:clear # Delete current default native inputs, builds and stages
 ```
+
+**Native reset:** `pnpm run native:clear --dry-run` lists targets without modifying them.
+`native:clear` → `native:setup` → `native:compile` resets the default native
+generation paths, acquires inputs/SDKs and produces binaries again.
+Clear deletes those paths, including receipts, stage/E2E contents and the entire
+generated `CMakeUserPresets.json`; it does not archive or interpret their contents.
+This explicit reset is an exception to normal evidence preservation.
+Stop N Air, setup, builds and tests first; runtime stage/E2E leases block clear.
+Setup does not create file locks; do not run setup concurrently.
+Legacy/custom generation paths are not handled. `node_modules`, `bundles`,
+`dist` and normal N Air user data are outside the targets.
+See [target details](docs/obs-bridge-packaging.md#native生成物のクリア).
 
 **OBS bridge:** Run `pnpm run native:setup` → `pnpm run native:compile` → `pnpm run compile` → `pnpm start`.
 Setup acquires/reuses verified inputs and generates local presets, without building.
 Setup selects a preset and binary directory in `.local/obs-bridge-selection.json` only after succeeding.
 The only bridge supplier is official prebuilt OBS 30.2.3, using `obs-bridge-official`,
-`.local/obs-official-30.2.3-inputs`, and `native/obs-bridge/build-official-30.2.3-ninja`.
+with Node setup defaults `.local/obs-official-node-30.2.3-inputs` and
+`.local/obs-official-node-build/build-official-30.2.3-ninja`.
+The old `.local/obs-official-30.2.3-inputs` and
+`native/obs-bridge/build-official-30.2.3-ninja` trees remain preserved; never rewrite their receipts.
+`native:setup`, `native:compile`, and `native:test` execute Node implementations,
+including acquisition and RTVC/Spout deployment, not PowerShell wrappers.
+Development setup/compile reuse complete Node-generation inputs when fixed manifests,
+saved input/build ownership and toolchain paths match; script changes alone do not
+require clearing or reacquiring them. Legacy PowerShell generations remain unsupported.
+Strict packaging still requires current provenance recipes; preserve historical receipts.
+CLI flags are kebab-case (`--preset-name`, `--inputs-directory`, `--binary-directory`,
+`--offline`, `--test-regex`), with former PascalCase aliases retained where applicable.
+Offline `official-setup` CTest passed, but real Node setup/build/start/package acceptance remains unverified.
+App font enumeration WPF and explicitly consented capture-hardware record fixtures still require PowerShell.
 The Streamlabs portable/mux and source-built upstream bridge configurations are removed.
 A failed setup leaves the previous selection unchanged. Product startup and packaging
 support only the official bridge; explicit `osn` and unknown backend values are rejected.
 Normal start/channel/dev commands use the verified bridge launcher; test commands
 use official E2E staging, not direct Electron or an unstaged test runner.
 Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
-using the same verified deployment as electron-builder, and does not build app assets.
+from a separate `<build>/development-runtime`, and does not build app assets.
+The development runtime is initialized from the prepared official runtime once; subsequent
+builds copy only changed plugin DLLs, without full input/source scans or receipt updates.
+Development manifests use `development: true` and are rejected by packaged/public APIs.
+Strict runtime/package preparation remains separate (`OBS_BRIDGE_DEVELOPMENT=OFF`);
+development build success is not packaging acceptance. Setup/compile never run tests.
 `pnpm run compile` separately builds N Air Webpack assets. There is no `-NativeOnly` mode:
 native compile always builds/stages native products; acquisition belongs to setup.
 Start verifies and reuses the existing stage, never loading from the build directory.

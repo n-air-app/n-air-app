@@ -6,9 +6,9 @@ const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 const vm = require('node:vm');
 const { validateSpoutInputs, verifyOfficialSpout, verifySpoutSource, spoutSourceInventory,
-  compareInventory, verifyLegacyOfficialSpout } = require('./obs-bridge-official');
+  compareInventory } = require('./obs-bridge-official');
 
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(__dirname, '../../..');
 const official = path.join(root, 'native', 'obs-bridge', 'official');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -31,7 +31,7 @@ beforeEach(() => {
   source = path.join(inputsDirectory, 'spout-source');
   directory = path.join(fixture, 'native', 'obs-bridge', 'official');
   manifestPath = path.join(directory, 'spout-inputs.json');
-  script = path.join(directory, 'deploy-official-spout.ps1');
+  script = path.join(directory, 'deploy-official-spout.cjs');
   inputs = readJson(path.join(official, 'spout-inputs.json'));
   sdk = path.join(source, inputs.sdkSource.path);
   for (const file of inputs.files) {
@@ -41,12 +41,16 @@ beforeEach(() => {
     file.sha256 = digest(bytes);
   }
   prepareSource();
-  put(script, fs.readFileSync(path.join(official, 'deploy-official-spout.ps1')));
-  for (const name of ['obs-bridge-official.js', 'obs-bridge-rtvc.js', 'obs-bridge-asset-receipt.js']) {
-    put(path.join(fixture, 'bin', name), fs.readFileSync(path.join(__dirname, name)));
+  const common = require('./obs-bridge-setup-common.cjs');
+  const recipeFiles = new Set(['setup', 'pthread', 'rtvc', 'spout'].flatMap(kind => common.recipe(kind).files.map(file => file.path)));
+  for (const relative of recipeFiles) {
+    put(path.join(fixture, relative), fs.readFileSync(path.join(root, relative)));
   }
-  const pins = readJson(path.join(root, 'scripts', 'obs-official-inputs.json'));
-  put(path.join(fixture, 'scripts', 'obs-official-inputs.json'), JSON.stringify(pins));
+  const pins = readJson(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
+  put(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'), JSON.stringify(pins));
+  put(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-common.cjs'), fs.readFileSync(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-common.cjs')));
+  put(path.join(inputsDirectory, 'setup-owner.json'), JSON.stringify({ owner: 'setup-obs-official.cjs', schemaVersion: 2,
+    generatorRecipe: require(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-common.cjs')).recipe('setup') }));
   const obs = Buffer.from('fixed official OBS');
   const mux = Buffer.from('fixed official mux');
   obsHash = digest(obs);
@@ -89,10 +93,7 @@ function prepareSource() {
 }
 
 function deploy(base = inputsDirectory) {
-  // The production launcher uses Windows PowerShell 5.1, not PS7.
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', script, '-InputsDirectory', base, '-OutputDir', path.join(runtime, 'bin', '64bit')],
-  { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+  return require(script).deploy({ inputsDirectory: base, outputDir: path.join(runtime, 'bin', '64bit') });
 }
 const verify = () => verifyOfficialSpout(runtime, obsHash, manifestPath, script, { prepared: true });
 const marker = () => path.join(runtime, 'bin', '64bit', 'spout-provenance.json');
@@ -116,18 +117,13 @@ test('committed license texts match the fixed upstream hashes and all asset path
   }
 });
 
-test('Node complete receipt survives Windows PowerShell 5 Write-Utf8 without an array wrapper', () => {
+test('Node complete receipt has plain inventory arrays without a shell wrapper', () => {
   const source = path.join(fixture, 'source');
   put(path.join(source, 'one.txt'), 'one');
   put(path.join(source, 'two.txt'), 'two');
   const target = path.join(fixture, 'source.receipt.json');
-  const quote = value => `'${value.replace(/'/g, "''")}'`;
-  const command = `$ErrorActionPreference = 'Stop'; . ${quote(path.join(root, 'scripts', 'setup-obs-bridge.ps1'))};
-$receiptJson = & ${quote(process.execPath)} ${quote(path.join(__dirname, 'obs-bridge-official.js'))} spout-source-receipt ${quote(source)}
-if ($LASTEXITCODE -ne 0) { throw 'receipt generation failed' }
-Write-Utf8 ${quote(target)} (($receiptJson -join "\`n") + "\`n")`;
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
-    { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+  const output = execFileSync(process.execPath, [path.join(__dirname, 'obs-bridge-official.js'), 'spout-source-receipt', source]);
+  put(target, output);
   const receipt = readJson(target);
   expect(receipt.files).toEqual(spoutSourceInventory(source));
   expect(receipt.pluginSource).toEqual(readJson(path.join(official, 'spout-inputs.json')).pluginSource);
@@ -135,40 +131,25 @@ Write-Utf8 ${quote(target)} (($receiptJson -join "\`n") + "\`n")`;
   expect(() => compareInventory([], { value: [], Count: 0 }, 'Spout source')).toThrow(/must be an array/);
 });
 
-test('legacy migration requires the exact historical provenance, never a self-declared inventory', () => {
-  put(marker(), JSON.stringify({ schema: 1, files: [] }));
-  expect(() => verifyLegacyOfficialSpout(runtime, obsHash)).toThrow(/legacy Spout provenance mismatch/);
+test.each([undefined, 'node-verifier-v1', 'unknown'])('rejects old Spout generation %s without rewriting', generation => {
+  deploy();
+  const receipt = readJson(marker());
+  if (generation === undefined) { delete receipt.generation; delete receipt.generatorRecipe; receipt.schema = 1; } else receipt.generation = generation;
+  put(marker(), JSON.stringify(receipt));
+  const before = spoutSourceInventory(runtime);
+  expect(verify).toThrow(/unknown Spout deploy generation/);
+  expect(spoutSourceInventory(runtime)).toEqual(before);
 });
 
-test('legacy verifier rejects independently supplied bytes even with exact historical receipt pins', () => {
-  const pins = readJson(path.join(official, 'spout-inputs.json'));
-  const files = [{ origin: 'baseline', source: 'obs-plugins/64bit/win-spout.dll',
-    destination: 'obs-plugins/64bit/win-spout.dll', size: 18432,
-    sha256: '84c37577a5d3a5e9d6cedc1493af855cf3fdb07a3bd11c78b7221b011bbe8b46' }, ...pins.files.map(file => {
-    if (file.origin === 'license') return file;
-    const historical = file.destination.endsWith('/pt-BR.ini') ? { size: 804,
-      sha256: '092613cc4103bf14604ab2d97a421b44c37ebbb34603dbbb5f7eb1ef4a2cd311' }
-      : file.destination.endsWith('/zh-CN.ini') ? { size: 496,
-        sha256: '469a08d2a56ad63bde072114ea3e32913bd1eafe09adb751388efb752b7be09f' } : {};
-    return { ...file, origin: 'baseline', source: file.origin === 'sdk'
-      ? `obs-plugins/64bit/${path.posix.basename(file.source)}` : file.destination, ...historical };
-  })];
-  // No historical installed package is needed: even same-size bytes must fail
-  // the immutable historical hash, rather than be trusted from the receipt.
-  put(path.join(runtime, files[0].destination), Buffer.alloc(files[0].size));
-  const receipt = { schema: 1, baselinePackage: '@streamlabs/obs-studio-node@0.25.56', builtObsSha256: obsHash,
-    inputsSha256: '76a8ce854d60affbd9dbe39c917b1314675c0e3d5a44e99d61f39a94af786e1d',
-    deployScriptSha256: 'cf748b2e63e4e9cbb7e159439692c6aab9fe678224b14a5862fee61292fbe545', files };
+test.each(['missing', 'stale'])('rejects %s Spout recipe without rewriting', mode => {
+  deploy();
+  const receipt = readJson(marker());
+  if (mode === 'missing') delete receipt.generatorRecipe;
+  else receipt.generatorRecipe.files[1].sha256 = '0'.repeat(64);
   put(marker(), JSON.stringify(receipt));
-  const check = () => verifyLegacyOfficialSpout(runtime, obsHash);
-  expect(check).toThrow(/legacy Spout asset mismatch/);
-  receipt.inputsSha256 = 'a'.repeat(64);
-  put(marker(), JSON.stringify(receipt));
-  expect(check).toThrow(/legacy Spout provenance mismatch/);
-  receipt.inputsSha256 = '76a8ce854d60affbd9dbe39c917b1314675c0e3d5a44e99d61f39a94af786e1d';
-  put(marker(), JSON.stringify(receipt));
-  put(path.join(runtime, files[0].destination), 'changed plugin');
-  expect(check).toThrow(/legacy Spout asset mismatch/);
+  const before = spoutSourceInventory(runtime);
+  expect(verify).toThrow(/recipe mismatch/);
+  expect(spoutSourceInventory(runtime)).toEqual(before);
 });
 
 test('prepares only fixed loader dependencies, locales and licenses with a verified receipt', () => {
@@ -273,6 +254,29 @@ test('fixed assets can never supply the compiled plugin or collide with it', () 
   expect(fs.existsSync(marker())).toBe(false);
 });
 
+test.each(['external gitdir', 'alternates'])('Spout verifier rejects nested SDK %s before Git verification', mode => {
+  const receiptPath = path.join(inputsDirectory, 'spout-source.receipt.json');
+  const before = fs.readFileSync(receiptPath);
+  if (mode === 'external gitdir') {
+    const metadata = path.join(sdk, '.git');
+    // Windows rejects truncating some hidden Git files; replace this fixture only.
+    fs.chmodSync(metadata, 0o600);
+    fs.unlinkSync(metadata);
+    put(metadata, `gitdir: ${path.join(fixture, 'external.git')}\n`);
+  } else put(path.join(source, '.git/modules', inputs.sdkSource.path, 'objects/info/alternates'), path.join(fixture, 'external-objects'));
+  const filename = require.resolve('./obs-bridge-official');
+  const actualRequire = createRequire(filename);
+  const module = { exports: {} };
+  const git = jest.fn(() => { throw new Error('Git must not run'); });
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    require: name => name === 'node:child_process' ? { execFileSync: git } : actualRequire(name),
+    module, __filename: filename, __dirname,
+  });
+  expect(() => module.exports.verifySpoutSource(inputsDirectory, manifestPath)).toThrow(/outside owned source|Shared Git metadata/);
+  expect(git).not.toHaveBeenCalled();
+  expect(fs.readFileSync(receiptPath)).toEqual(before);
+});
+
 test('source verifier binds HEAD, recursive SDK identity, clean ignored inventory and receipt', () => {
   const receiptPath = path.join(inputsDirectory, 'spout-source.receipt.json');
   const receipt = readJson(receiptPath);
@@ -298,12 +302,12 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   // Load an independent copy to exercise the real compiled-origin verifier
   // against this synthetic, clean pinned Git repository without native builds.
   for (const name of ['obs-bridge-official.js', 'obs-bridge-rtvc.js']) {
-    put(path.join(fixture, 'bin', name), fs.readFileSync(path.join(__dirname, name)));
+    put(path.join(fixture, 'native', 'obs-bridge', 'scripts', name), fs.readFileSync(path.join(__dirname, name)));
   }
   const recipe = path.join(directory, 'spout-build.cmake');
   put(recipe, fs.readFileSync(path.join(official, 'spout-build.cmake')));
   put(path.join(inputsDirectory, 'sdk', 'include', 'obs.h'), 'official SDK fixture');
-  const independent = require(path.join(fixture, 'bin', 'obs-bridge-official.js'));
+  const independent = require(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-official.js'));
   const built = path.join(fixture, 'official-spout', 'win-spout.dll');
   put(built, 'compiled output fixture');
   const compiled = { bytes: fs.statSync(built).size, sha256: digest(fs.readFileSync(built)),
@@ -312,29 +316,52 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   const checkBuild = () => independent.verifySpoutBuild(inputsDirectory, runtime);
   expect(checkBuild).not.toThrow();
   for (const file of [recipe, path.join(inputsDirectory, 'sdk', 'include', 'obs.h'),
-    path.join(runtime, 'bin', '64bit', 'obs.dll'), path.join(fixture, 'bin', 'obs-bridge-official.js')]) {
+    path.join(runtime, 'bin', '64bit', 'obs.dll'), path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-official.js')]) {
     const original = fs.readFileSync(file);
     fs.appendFileSync(file, '\nchanged');
-    expect(checkBuild).toThrow(/compiled Spout origin mismatch/);
+    expect(checkBuild).toThrow(/compiled Spout origin mismatch|recipe mismatch/);
     put(file, original);
   }
   put(built, 'changed output fixture');
   expect(checkBuild).toThrow(/build inventory mismatch/);
   fs.unlinkSync(built);
   expect(checkBuild).toThrow();
-  compiled.origin.verifierSha256 = '84456ae60e077f4662082470e7c6d220f455b243d77c1d206623b5c7346980bb';
-  put(marker(), JSON.stringify({ compiled }));
-  expect(() => independent.verifySpoutBuild(inputsDirectory, runtime, { prepared: true, previousVerifier: true, checkBuild: false })).not.toThrow();
-  compiled.origin.verifierSha256 = 'a'.repeat(64);
-  put(marker(), JSON.stringify({ compiled }));
-  expect(() => independent.verifySpoutBuild(inputsDirectory, runtime, { prepared: true, previousVerifier: true, checkBuild: false })).toThrow(/origin mismatch/);
+  const buildInputs = inputsDirectory;
+  const buildRuntime = runtime;
+  for (const generation of [undefined, 'node-verifier-v1', 'unknown']) {
+    compiled.origin = independent.spoutBuildOrigin(inputsDirectory, runtime);
+    if (generation === undefined) delete compiled.origin.generation;
+    else compiled.origin.generation = generation;
+    put(marker(), JSON.stringify({ compiled }));
+    const before = fs.readFileSync(marker());
+    expect(() => independent.verifySpoutBuild(buildInputs, buildRuntime, { prepared: true, checkBuild: false })).toThrow(/origin mismatch/);
+    expect(fs.readFileSync(marker())).toEqual(before);
+  }
   put(marker(), JSON.stringify({}));
   expect(checkBuild).toThrow(/not been compiled/);
   expect(() => independent.verifySpoutBuild(inputsDirectory, runtime, { prepared: true })).not.toThrow();
-  expect(() => independent.verifySpoutBuild(inputsDirectory, runtime, { prepared: true, previousVerifier: true })).not.toThrow();
   receipt.files[0].sha256 = 'a'.repeat(64);
   put(receiptPath, JSON.stringify(receipt));
   expect(check).toThrow(/origin mismatch/);
+});
+
+test.each(['missing marker', 'old owner', 'old schema', 'missing recipe', 'stale recipe'])('Spout origin rejects %s without repairing inputs', mode => {
+  put(path.join(directory, 'spout-build.cmake'), fs.readFileSync(path.join(official, 'spout-build.cmake')));
+  put(path.join(inputsDirectory, 'sdk/include/obs.h'), 'SDK');
+  const marker = path.join(inputsDirectory, 'setup-owner.json');
+  const identity = readJson(marker);
+  if (mode === 'missing marker') fs.unlinkSync(marker);
+  else {
+    if (mode === 'old owner') identity.owner = 'setup-obs-official.ps1';
+    if (mode === 'old schema') identity.schemaVersion = 1;
+    if (mode === 'missing recipe') delete identity.generatorRecipe;
+    if (mode === 'stale recipe') identity.generatorRecipe.files[0].sha256 = '0'.repeat(64);
+    put(marker, JSON.stringify(identity));
+  }
+  const before = spoutSourceInventory(inputsDirectory);
+  const api = require(path.join(fixture, 'native/obs-bridge/scripts/obs-bridge-official.js'));
+  expect(() => api.spoutBuildOrigin(inputsDirectory, runtime)).toThrow(/ENOENT|setup identity mismatch|recipe mismatch/);
+  expect(spoutSourceInventory(inputsDirectory)).toEqual(before);
 });
 
 describe('recordSpoutBuild verified no-op', () => {
@@ -367,18 +394,17 @@ describe('recordSpoutBuild verified no-op', () => {
     built = path.join(fixture, 'official-spout', 'win-spout.dll');
     target = path.join(runtime, inputs.compiledPlugin);
     put(built, executable());
-    const filename = path.join(fixture, 'bin', 'obs-bridge-official.js');
+    const filename = path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-official.js');
     const module = { exports: {} };
     // Only the unrelated full OBS/RTVC/plugins boundary is replaced. Keep the
     // real pinned Git/source, origin, installed assets/receipt and PE verifiers.
     // An appended test-only binding avoids changing/exporting production code
     // or replacing recordSpoutBuild's body to make lexical spies work.
-    verifyRuntime = jest.fn((base, tree, options) => {
-      module.exports.verifyOfficialSpout(tree, obsHash, undefined, undefined, options);
-      module.exports.verifySpoutBuild(base, tree, options);
-    });
+    verifyRuntime = jest.fn();
     vm.runInNewContext(fs.readFileSync(filename, 'utf8') +
-      '\nverifyOfficialRuntime = verifyRuntime; module.exports.recordSpoutBuild = recordSpoutBuild;', {
+      '\nconst recording = verifySpoutRecording; verifyRuntime.mockImplementation((base, tree) => recording(base, tree));' +
+      '\nverifySpoutRecording = (base, tree) => verifyRuntime(base, tree, { prepared: true, checkBuild: false });' +
+      '\nverifyOfficialRuntime = () => { throw new Error("unexpected full-runtime verification"); }; module.exports.recordSpoutBuild = recordSpoutBuild;', {
       require: createRequire(filename), module, __filename: filename, __dirname: path.dirname(filename),
       Buffer, verifyRuntime,
     }, { filename });
@@ -432,7 +458,6 @@ describe('recordSpoutBuild verified no-op', () => {
       expect(readJson(marker()).compiled.sha256).toBe(digest(bytes));
       expect(fs.readFileSync(target)).toEqual(bytes);
       expect(verifyRuntime.mock.calls).toEqual([
-        [inputsDirectory, runtime, { prepared: true, checkBuild: false }],
         [inputsDirectory, runtime, { prepared: true, checkBuild: false }],
       ]);
     } finally {
@@ -536,8 +561,8 @@ test('rejects OBS, deploy script and input changes after deployment', () => {
   expect(verify).toThrow(/OBS mismatch/);
   put(path.join(runtime, 'bin', '64bit', 'obs.dll'), 'fixed official OBS');
   fs.appendFileSync(script, '\n# changed');
-  expect(verify).toThrow(/provenance/);
-  put(script, fs.readFileSync(path.join(official, 'deploy-official-spout.ps1')));
+  expect(verify).toThrow(/recipe mismatch/);
+  put(script, fs.readFileSync(path.join(official, 'deploy-official-spout.cjs')));
   fs.appendFileSync(manifestPath, '\n');
   expect(verify).toThrow(/provenance/);
 });
@@ -603,54 +628,73 @@ test.each(['inputs', 'source', 'sdk', 'destination', 'obs', 'receipt', 'collisio
   expect(fs.existsSync(marker())).toBe(false);
 });
 
-test.each(['migrate', 'legacy', 'legacy-changed', 'legacy-swap-failure', 'fresh', 'stage-failure', 'swap-failure', 'changed-old', 'complete', 'changed-complete'])('runtime transaction: %s without invoking setup', mode => {
+test.each(['fresh', 'stage-failure', 'swap-failure', 'old-receipt', 'changed-current', 'complete', 'existing-stage', 'existing-previous'])('Node runtime transaction: %s without invoking setup', mode => {
   const binary = path.join(fixture, 'build');
+  fs.mkdirSync(binary);
   const installed = path.join(binary, 'official-runtime');
-  const oldFile = path.join(installed, 'old.txt');
-  if (mode !== 'fresh') put(oldFile, ['changed-old', 'legacy-changed'].includes(mode) ? 'changed' : 'intact');
-  if (mode.startsWith('legacy')) put(path.join(installed, 'bin', '64bit', 'spout-provenance.json'), JSON.stringify({ schema: 1 }));
-  if (['complete', 'changed-complete'].includes(mode)) {
-    put(path.join(installed, 'bin', '64bit', 'spout-provenance.json'), JSON.stringify({ schema: 3 }));
-    put(path.join(installed, 'new.txt'), mode === 'complete' ? 'verified' : 'changed');
+  const stage = installed + '.stage';
+  if (['old-receipt', 'changed-current', 'complete'].includes(mode)) {
+    put(path.join(installed, 'keep.txt'), mode);
+    put(path.join(installed, 'bin/64bit/spout-provenance.json'), JSON.stringify({ schema: mode === 'old-receipt' ? 1 : 3 }));
+    put(path.join(installed, 'bin/64bit/plugins-provenance.json'), '{}');
   }
-  const helper = path.join(fixture, 'fake-helper.js');
-  put(helper, `const fs = require('node:fs'), path = require('node:path');
-const [command, mode, directory] = process.argv.slice(2);
-const put = (file, bytes) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
-if (command === 'prepare') put(path.join(directory, 'base.txt'), 'prepared');
-else if (['verify-before-spout', 'verify-legacy-spout'].includes(command)) {
-  if (fs.readFileSync(path.join(directory, 'old.txt'), 'utf8') !== 'intact') process.exit(1);
-} else if (mode === 'stage-failure' || fs.readFileSync(path.join(directory, 'new.txt'), 'utf8') !== 'verified') process.exit(1);
-`);
-  put(path.join(directory, 'deploy-official-rtvc.ps1'), 'param($InputsDirectory, $OutputDir)\n');
-  put(script, `param($InputsDirectory, $OutputDir)
-$directory = Split-Path (Split-Path $OutputDir -Parent) -Parent
-New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
-[IO.File]::WriteAllText((Join-Path $directory 'new.txt'), 'verified')
-[IO.File]::WriteAllText((Join-Path $OutputDir 'spout-provenance.json'), 'receipt')
-`);
-  const quote = value => `'${value.replace(/'/g, "''")}'`;
-  const command = `$ErrorActionPreference = 'Stop'; . ${quote(path.join(root, 'scripts', 'setup-obs-official.ps1'))};
-function Assert-NoReparsePoint($Path) {}
-function Move-SetupDirectory($From, $To) {
-  if (${quote(mode)} -in @('swap-failure', 'legacy-swap-failure') -and $From.EndsWith('.stage')) { throw 'simulated swap failure' }
-  Move-Item -LiteralPath $From -Destination $To
-}
-Invoke-ObsOfficialRuntimeStage -Root ${quote(fixture)} -NodeExecutable ${quote(process.execPath)} -Helper ${quote(helper)} -InputsDirectory ${quote(mode)} -BinaryDirectory ${quote(binary)}
-`;
-  const invoke = () => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-Command', command], { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
-  if (['stage-failure', 'swap-failure', 'changed-old', 'changed-complete', 'legacy-changed', 'legacy-swap-failure'].includes(mode)) {
-    expect(invoke).toThrow();
-    expect(fs.readFileSync(oldFile, 'utf8')).toBe(['changed-old', 'legacy-changed'].includes(mode) ? 'changed' : 'intact');
-    if (mode === 'changed-complete') expect(fs.readFileSync(path.join(installed, 'new.txt'), 'utf8')).toBe('changed');
+  if (mode === 'existing-stage') put(path.join(stage, 'keep.txt'), 'preserve');
+  if (mode === 'existing-previous') put(path.join(installed + '.node-previous', 'keep.txt'), 'preserve');
+  const before = spoutSourceInventory(binary);
+  const filename = path.join(root, 'native/obs-bridge/scripts/setup-obs-official.cjs');
+  const actualRequire = createRequire(filename);
+  const common = actualRequire('./obs-bridge-setup-common.cjs');
+  const verify = jest.fn((base, tree, options) => {
+    if (tree === installed && ['old-receipt', 'changed-current'].includes(mode)) throw new Error('old or changed receipt');
+    if (options.prepare) put(path.join(tree, 'base.txt'), 'prepared');
+    else if (tree === stage && mode === 'stage-failure') throw new Error('stage verification failed');
+  });
+  const deploy = jest.fn(({ outputDir }) => put(path.join(outputDir, 'overlay.txt'), 'verified'));
+  const prepare = jest.fn((base, tree) => put(path.join(tree, 'plugins.txt'), 'verified'));
+  const module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    module, __filename: filename, __dirname: path.dirname(filename), console,
+    require: name => {
+      if (name === './obs-bridge-setup-common.cjs') return { ...common, move: (from, to) => {
+        if (mode === 'swap-failure' && from === stage) throw new Error('simulated swap failure');
+        common.move(from, to);
+      } };
+      if (name === './obs-bridge-official') return {
+        verifyOfficialRuntime: verify,
+        prepareOfficialRuntime: (base, tree, deployOverlays) => {
+          verify(base, tree, { prepare: true });
+          deployOverlays();
+          verify(base, tree, { prepared: true });
+        },
+      };
+      if (name === './obs-bridge-plugins') return { prepare };
+      if (name.endsWith('/deploy-official-rtvc.cjs') || name.endsWith('/deploy-official-spout.cjs')) return { deploy };
+      return actualRequire(name);
+    },
+  }, { filename });
+  const invoke = () => module.exports.runtimeStage({ inputsDirectory, binaryDirectory: binary });
+  if (['fresh', 'complete', 'existing-previous'].includes(mode)) {
+    expect(invoke()).toBe(installed);
+    if (mode === 'complete') {
+      expect(spoutSourceInventory(binary)).toEqual(before);
+      expect(deploy).not.toHaveBeenCalled();
+      expect(prepare).not.toHaveBeenCalled();
+    } else {
+      expect(fs.readFileSync(path.join(installed, 'base.txt'), 'utf8')).toBe('prepared');
+      if (mode === 'existing-previous') {
+        expect(spoutSourceInventory(installed + '.node-previous')).toEqual([
+          { path: 'keep.txt', bytes: 8, sha256: digest(Buffer.from('preserve')) },
+        ]);
+      }
+    }
   } else {
-    expect(invoke).not.toThrow();
-    expect(fs.readFileSync(path.join(installed, 'new.txt'), 'utf8')).toBe('verified');
-    expect(fs.existsSync(oldFile)).toBe(mode === 'complete');
+    expect(invoke).toThrow();
+    if (['old-receipt', 'changed-current', 'existing-stage'].includes(mode)) {
+      expect(spoutSourceInventory(binary)).toEqual(before);
+      expect(deploy).not.toHaveBeenCalled();
+    } else {
+      expect(fs.existsSync(installed)).toBe(false);
+      expect(fs.readFileSync(path.join(stage, 'base.txt'), 'utf8')).toBe('prepared');
+    }
   }
-  expect(fs.existsSync(installed + '.before-spout')).toBe(false);
-  expect(fs.existsSync(installed + '.schema1-spout-backup')).toBe(mode === 'legacy');
-  if (mode === 'legacy') expect(fs.readFileSync(path.join(installed + '.schema1-spout-backup', 'old.txt'), 'utf8')).toBe('intact');
-  if (['complete', 'changed-complete', 'changed-old', 'legacy-changed'].includes(mode)) expect(fs.existsSync(installed + '.stage')).toBe(false);
 });

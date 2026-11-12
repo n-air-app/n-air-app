@@ -8,6 +8,13 @@
       "problemMatcher": []
     },
     {
+      "type": "cmake",
+      "label": "CMake: build official",
+      "command": "build",
+      "preset": "obs-bridge-official",
+      "problemMatcher": []
+    },
+    {
       "type": "npm",
       "script": "compile",
       "group": {

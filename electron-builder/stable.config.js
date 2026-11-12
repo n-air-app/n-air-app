@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../bin/obs-bridge-package');
+const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../native/obs-bridge/scripts/obs-bridge-package');
 
 const backend = process.env.NAIR_OBS_BACKEND;
 if (backend && backend !== 'bridge') throw new Error('Only the official OBS bridge is supported');
@@ -30,10 +30,12 @@ const config = {
     'main.js',
     'main-process/*.js',
     'obs-api',
-    'bin/obs-bridge-package.js',
-    'bin/obs-bridge-rtvc.js',
-    'bin/obs-bridge-official.js',
-    'bin/obs-bridge-plugins.js',
+    'native/obs-bridge/scripts/obs-bridge-package.js',
+    'native/obs-bridge/scripts/obs-bridge-rtvc.js',
+    'native/obs-bridge/scripts/obs-bridge-official.js',
+    'native/obs-bridge/scripts/obs-bridge-plugins.js',
+    'native/obs-bridge/scripts/obs-official-config.cjs',
+    'native/obs-bridge/scripts/obs-official-inputs.json',
   ],
   extraFiles: [
     'scene-presets',

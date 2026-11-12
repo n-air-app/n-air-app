@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { verifyPackagedBridge } = require('./obs-bridge-package');
+const { verifyDevelopmentBridge } = require('../native/obs-bridge/scripts/obs-bridge-package');
 
 const bridgeVariables = [
   'NAIR_OBS_BRIDGE_ADDON',
@@ -26,7 +26,7 @@ function createE2eEnvironment(environment, cacheDir) {
       result[name] = value;
     }
     const directory = path.dirname(result.NAIR_OBS_BRIDGE_ADDON);
-    const manifest = verifyPackagedBridge(directory, result.NAIR_OBS_BRIDGE_PACKAGE_SHA256);
+    const manifest = verifyDevelopmentBridge(directory, result.NAIR_OBS_BRIDGE_PACKAGE_SHA256);
     const runtime = path.join(directory, manifest.runtimeDirectory);
     if (result.NAIR_OBS_BRIDGE_ADDON !== path.join(directory, 'obs_bridge.node')
       || result.NAIR_OBS_BRIDGE_RUNTIME !== runtime

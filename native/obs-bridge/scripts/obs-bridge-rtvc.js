@@ -93,15 +93,20 @@ function verifyRtvcInput(directory, inputsPath) {
   return inputs;
 }
 
-function verifyUpstreamRtvc(runtimeRoot, runtime, obsSha256, inputsPath, deployScript) {
+function verifyUpstreamRtvc(runtimeRoot, runtime, obsSha256, inputsPath,
+  deployScript = path.join(__dirname, '..', 'official', 'deploy-official-rtvc.cjs')) {
   assertPlain(inputsPath);
   assertPlain(deployScript);
   const inputs = validateRtvcInputs(readJson(inputsPath));
   const marker = path.join(runtime, 'rtvc-provenance.json');
   assertPlain(marker);
   const receipt = readJson(marker);
+  if (receipt.generation !== 'node-v1') fail('unknown deploy generation');
+  require('./obs-bridge-setup-common.cjs').assertRecipe(receipt.generatorRecipe, 'rtvc');
+  const deployHash = receipt.generatorRecipe.files[0].sha256;
+  if (digest(deployScript) !== deployHash) fail('deploy recipe mismatch');
   if (receipt.schema !== inputs.schema || receipt.inputsSha256 !== digest(inputsPath)
-    || receipt.deployScriptSha256 !== digest(deployScript) || receipt.builtObsSha256 !== obsSha256
+    || receipt.deployScriptSha256 !== deployHash || receipt.builtObsSha256 !== obsSha256
     || receipt.releaseReady !== false || Object.hasOwn(receipt, 'baselinePackage')
     || JSON.stringify(receipt.inputIdentity) !== JSON.stringify(inputs.inputIdentity) || receipt.pluginVersion !== inputs.pluginVersion
     || receipt.runtimeVersion !== inputs.runtimeVersion || JSON.stringify(receipt.files) !== JSON.stringify(inputs.files)) {

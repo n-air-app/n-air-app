@@ -1,15 +1,29 @@
 jest.mock('node:child_process', () => ({ spawnSync: jest.fn(() => ({ status: 0 })) }));
 jest.mock('node:fs', () => ({ statSync: jest.fn(() => ({ isFile: () => true })) }));
 jest.mock('electron', () => 'electron-fixture.exe');
-jest.mock('./obs-bridge-package', () => ({ withDevelopmentStage: jest.fn() }));
+jest.mock('../native/obs-bridge/scripts/obs-bridge-package', () => ({ withDevelopmentStage: jest.fn() }));
+jest.mock('../native/obs-bridge/scripts/node-runtime-policy.cjs', () => ({
+  ...jest.requireActual('../native/obs-bridge/scripts/node-runtime-policy.cjs'),
+  supportsNodeVersion: jest.fn(),
+}));
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { withDevelopmentStage } = require('./obs-bridge-package');
+const { withDevelopmentStage } = require('../native/obs-bridge/scripts/obs-bridge-package');
+const { supportsNodeVersion, describeNodePolicy } = require('../native/obs-bridge/scripts/node-runtime-policy.cjs');
 const { startBridge, launchElectron, parseStartupArgs } = require('./start-bridge');
 
 beforeEach(() => {
   jest.clearAllMocks();
   spawnSync.mockImplementation(() => ({ status: 0 }));
+  supportsNodeVersion.mockImplementation(jest.requireActual('../native/obs-bridge/scripts/node-runtime-policy.cjs').supportsNodeVersion);
+});
+
+test('unsupported execution Node fails with the shared policy before staging or spawning', () => {
+  supportsNodeVersion.mockReturnValue(false);
+  expect(() => startBridge([], {})).toThrow(`${describeNodePolicy()} is required (current: ${process.versions.node})`);
+  expect(supportsNodeVersion).toHaveBeenCalledWith(process.versions.node);
+  expect(withDevelopmentStage).not.toHaveBeenCalled();
+  expect(spawnSync).not.toHaveBeenCalled();
 });
 
 test('default startup launches Electron directly with literal arguments and holds the lease until exit', () => {

@@ -3,9 +3,11 @@ const { mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const Module = require('node:module');
+const { getPriority, constants: { priority } } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
+const { windowsProcesses } = require('./windows-processes.cjs');
 
 const runtime = process.env.OBS_BRIDGE_RUNTIME;
 process.env.PATH = `${runtime};${process.env.PATH}`;
@@ -123,16 +125,11 @@ test('Legacy NVENC forms remain truthful across reads, saves and fresh backends 
 
 function backendPriority() {
   // Observe the child from Windows, not from a new production/debug RPC.
-  const executable = path.basename(process.env.OBS_BRIDGE_BACKEND).replaceAll('\'', '\'\'');
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    `$ErrorActionPreference = 'Stop'; $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${process.pid}" | ` +
-    `Where-Object { $_.Name -eq '${executable}' }); ` +
-    'if ($children.Count -ne 1) { throw \'Expected exactly one owned backend\' }; ' +
-    '(Get-Process -Id $children[0].ProcessId).PriorityClass.ToString()',
-  ], { encoding: 'utf8', timeout: 15000, windowsHide: true });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
+  const executable = path.basename(process.env.OBS_BRIDGE_BACKEND).toLowerCase();
+  const children = windowsProcesses().filter(child => child.ParentProcessId === process.pid
+    && child.Name.toLowerCase() === executable);
+  assert.equal(children.length, 1, 'Expected exactly one owned backend');
+  return getPriority(children[0].ProcessId);
 }
 
 test('Startup preserves browser acceleration preferences and applies saved process priority before settings.get', () => {
@@ -156,7 +153,7 @@ test('Startup preserves browser acceleration preferences and applies saved proce
   }
   try {
     let settings = start();
-    assert.equal(backendPriority(), 'Normal');
+    assert.equal(backendPriority(), priority.PRIORITY_NORMAL);
     const advanced = settings.OBS_settings_getSettings('Advanced');
     assert.equal(parameter(advanced, 'BrowserHWAccel').currentValue, true);
     assert.equal(parameter(advanced, 'ProcessPriority').currentValue, 'Normal');
@@ -165,29 +162,29 @@ test('Startup preserves browser acceleration preferences and applies saved proce
     const beforeInvalidSave = readFileSync(path.join(directory, 'global.ini'), 'utf8');
     assert.throws(() => settings.OBS_settings_saveSettings('Advanced', invalid.data), { code: 'invalid_argument' });
     assert.equal(readFileSync(path.join(directory, 'global.ini'), 'utf8'), beforeInvalidSave);
-    assert.equal(backendPriority(), 'Normal');
+    assert.equal(backendPriority(), priority.PRIORITY_NORMAL);
     assert.equal(parameter(settings.OBS_settings_getSettings('Advanced'), 'ProcessPriority').currentValue, 'Normal');
     parameter(advanced, 'BrowserHWAccel').currentValue = false;
     parameter(advanced, 'ProcessPriority').currentValue = 'BelowNormal';
     assert.equal(settings.OBS_settings_saveSettings('Advanced', advanced.data), undefined);
-    assert.equal(backendPriority(), 'BelowNormal');
+    assert.equal(backendPriority(), priority.PRIORITY_BELOW_NORMAL);
     assert.equal(parameter(settings.OBS_settings_getSettings('Advanced'), 'BrowserHWAccel').currentValue, false);
     const saved = readFileSync(path.join(directory, 'global.ini'), 'utf8');
     assert.match(saved, /^BrowserHWAccel=false\r?$/m);
     assert.match(saved, /^ProcessPriority=BelowNormal\r?$/m);
     stop();
     settings = start();
-    assert.equal(backendPriority(), 'BelowNormal');
+    assert.equal(backendPriority(), priority.PRIORITY_BELOW_NORMAL);
     const restarted = settings.OBS_settings_getSettings('Advanced');
     assert.equal(parameter(restarted, 'BrowserHWAccel').currentValue, false);
     assert.equal(parameter(restarted, 'ProcessPriority').currentValue, 'BelowNormal');
     parameter(restarted, 'BrowserHWAccel').currentValue = true;
     parameter(restarted, 'ProcessPriority').currentValue = 'Normal';
     settings.OBS_settings_saveSettings('Advanced', restarted.data);
-    assert.equal(backendPriority(), 'Normal');
+    assert.equal(backendPriority(), priority.PRIORITY_NORMAL);
     stop();
     settings = start();
-    assert.equal(backendPriority(), 'Normal');
+    assert.equal(backendPriority(), priority.PRIORITY_NORMAL);
     assert.equal(parameter(settings.OBS_settings_getSettings('Advanced'), 'BrowserHWAccel').currentValue, true);
     assert.deepEqual(callbackErrors, []);
     stop();

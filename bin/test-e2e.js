@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { withDevelopmentStage } = require('./obs-bridge-package');
+const { withDevelopmentStage } = require('../native/obs-bridge/scripts/obs-bridge-package');
 
 function parseArguments(args) {
   const remaining = args.filter(argument => argument !== '--');

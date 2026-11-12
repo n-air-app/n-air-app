@@ -19,8 +19,7 @@ beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-rtvc-'));
   runtime = path.join(directory, 'bin', '64bit');
   fs.mkdirSync(runtime, { recursive: true });
-  script = path.join(directory, 'deploy.ps1');
-  fs.writeFileSync(script, 'deploy');
+  script = path.join(__dirname, '../official/deploy-official-rtvc.cjs');
   inputsPath = path.join(directory, 'inputs.json');
   acquired = path.join(directory, 'inputs', 'rtvc-assets');
   inputs = { schema: 2, releaseReady: false, inputIdentity: { provider: 'n-air-app', downloads: [] },
@@ -38,7 +37,8 @@ beforeEach(() => {
     fs.writeFileSync(file, bytes);
   }
   fs.writeFileSync(inputsPath, JSON.stringify(inputs));
-  receipt = { ...inputs, inputsSha256: hash(fs.readFileSync(inputsPath)), deployScriptSha256: hash('deploy'), builtObsSha256: 'obs' };
+  receipt = { ...inputs, generation: 'node-v1', generatorRecipe: require('./obs-bridge-setup-common.cjs').recipe('rtvc'),
+    inputsSha256: hash(fs.readFileSync(inputsPath)), deployScriptSha256: hash(fs.readFileSync(script)), builtObsSha256: 'obs' };
   inputReceipt = { schema: 1, inputIdentity: inputs.inputIdentity, inputsSha256: hash(fs.readFileSync(inputsPath)),
     releaseReady: false, files: inputs.files };
 });
@@ -51,6 +51,54 @@ function verify() {
 
 test('accepts upstream plugin/VVFX and bin dependencies in their separate layouts', () => {
   expect(verify).not.toThrow();
+});
+
+test.each([undefined, 'node-verifier-v1', 'unknown', 'node-v1'])('verifier preserves receipt bytes for generation %s', generation => {
+  if (generation === undefined) { delete receipt.generation; delete receipt.generatorRecipe; } else receipt.generation = generation;
+  const marker = path.join(runtime, 'rtvc-provenance.json');
+  put(marker, '\uFEFF' + JSON.stringify(receipt));
+  const before = fs.readFileSync(marker);
+  const check = () => verifyUpstreamRtvc(directory, runtime, 'obs', inputsPath, script);
+  if (generation === 'node-v1') expect(check).not.toThrow();
+  else expect(check).toThrow(/unknown deploy generation/);
+  expect(fs.readFileSync(marker)).toEqual(before);
+  receipt.generation = 'node-v1';
+  receipt.generatorRecipe = require('./obs-bridge-setup-common.cjs').recipe('rtvc');
+  receipt.deployScriptSha256 = hash('old PS recipe');
+  put(marker, JSON.stringify(receipt));
+  const changed = fs.readFileSync(marker);
+  expect(check).toThrow(/provenance mismatch/);
+  expect(fs.readFileSync(marker)).toEqual(changed);
+});
+
+test('Node deployment binds the actual generator recipe, not the historical PS hash', () => {
+  const common = require('./obs-bridge-setup-common.cjs');
+  receipt.generation = 'node-v1';
+  receipt.generatorRecipe = common.recipe('rtvc');
+  receipt.deployScriptSha256 = receipt.generatorRecipe.files[0].sha256;
+  expect(verify).not.toThrow();
+  receipt.deployScriptSha256 = hash('deploy');
+  expect(verify).toThrow(/provenance mismatch/);
+  receipt.deployScriptSha256 = receipt.generatorRecipe.files[0].sha256;
+  receipt.generatorRecipe.files[1].sha256 = '0'.repeat(64);
+  expect(verify).toThrow(/recipe mismatch/);
+});
+
+test.each(['unknown', undefined])('rejects unrecognized/unmarked Node deployment recipes (%s)', generation => {
+  receipt.generatorRecipe = require('./obs-bridge-setup-common.cjs').recipe('rtvc');
+  if (generation) receipt.generation = generation;
+  else delete receipt.generation;
+  expect(verify).toThrow(/unknown deploy generation/);
+});
+
+test.each(['missing', 'stale'])('rejects %s RTVC recipe without rewriting the receipt or assets', mode => {
+  if (mode === 'missing') delete receipt.generatorRecipe;
+  else receipt.generatorRecipe.files[1].sha256 = '0'.repeat(64);
+  put(path.join(runtime, 'rtvc-provenance.json'), JSON.stringify(receipt));
+  const inventory = require('./obs-bridge-official').spoutSourceInventory;
+  const before = inventory(directory);
+  expect(() => verifyUpstreamRtvc(directory, runtime, 'obs', inputsPath, script)).toThrow(/recipe mismatch/);
+  expect(inventory(directory)).toEqual(before);
 });
 
 test.each(['pluginVersion', 'runtimeVersion', 'builtObsSha256', 'deployScriptSha256', 'inputsSha256',
@@ -75,7 +123,7 @@ function verifyInput() {
 }
 
 test('committed RTVC pins describe independent N Air downloads, never an installed OSN package', () => {
-  const pins = require('../native/obs-bridge/patches/rtvc-inputs.json');
+  const pins = require('../patches/rtvc-inputs.json');
   expect(validateRtvcInputs(pins)).toBe(pins);
   expect(pins.schema).toBe(2);
   expect(pins).not.toHaveProperty('baselinePackage');
@@ -162,11 +210,17 @@ test('verify-input CLI exercises real receipt and inventory validation', () => {
   expect(fs.readFileSync(path.join(acquired, 'unexpected.dll'), 'utf8')).toBe('extra');
 });
 
-describe('Windows PowerShell 5.1 actual acquisition and RTVC deploy', () => {
+describe('offline Node acquisition and RTVC deploy', () => {
   test('asset receipt CLI rejects invalid commands/pins and never overwrites a receipt', () => {
     const { main } = require('./obs-bridge-asset-receipt');
     const target = path.join(directory, 'input receipt.json');
+    const receiptInputs = inputsPath;
+    const receiptScript = script;
     expect(() => main(['unknown', inputsPath])).toThrow(/arguments/);
+    for (const command of ['create-rtvc-deploy-receipt', 'create-spout-deploy-receipt']) {
+      expect(() => main([command, receiptInputs, receiptScript, 'obs', target])).toThrow(/arguments/);
+      expect(fs.existsSync(target)).toBe(false);
+    }
     expect(() => main(['create-input-receipt', inputsPath])).toThrow(/arguments/);
     main(['validate-pins', inputsPath]);
     main(['create-input-receipt', inputsPath, target]);
@@ -184,39 +238,42 @@ describe('Windows PowerShell 5.1 actual acquisition and RTVC deploy', () => {
   let fixtureInputs;
   let fixtureRuntime;
   let fixturePins;
-  let launcher;
-  const quote = value => `'${value.replace(/'/g, "''")}'`;
-  const ps = file => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive',
-    '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8', windowsHide: true, stdio: 'pipe',
-    env: { ...process.env, PSModulePath: path.join(process.env.SystemRoot, 'System32',
-      'WindowsPowerShell', 'v1.0', 'Modules') } });
+  const acquire = () => require('./acquire-obs-official-assets.cjs').acquire({
+    root: fixtureRoot, inputsDirectory: fixtureInputs, offline: true,
+  });
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
   beforeEach(() => {
-    // Spaces and non-ASCII paths must survive PS5 native argument forwarding.
-    fixtureRoot = path.join(directory, 'PS5 assets 日本語');
+    fixtureRoot = path.join(directory, 'Node assets 日本語');
     fixtureInputs = path.join(fixtureRoot, 'inputs');
     fixtureRuntime = path.join(fixtureRoot, 'runtime');
     fixturePins = path.join(fixtureRoot, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json');
-    const root = path.resolve(__dirname, '..');
-    for (const relative of ['scripts/obs-bridge-setup-common.ps1', 'scripts/acquire-obs-official-assets.ps1',
-      'scripts/obs-official-inputs.json', 'native/obs-bridge/official/deploy-official-rtvc.ps1',
-      'bin/obs-bridge-rtvc.js', 'bin/obs-bridge-asset-receipt.js']) {
+    const root = path.resolve(__dirname, '../../..');
+    const common = require('./obs-bridge-setup-common.cjs');
+    const files = new Set(['native/obs-bridge/scripts/obs-official-inputs.json', ...['setup', 'pthread', 'rtvc', 'spout']
+      .flatMap(kind => common.recipe(kind).files.map(file => file.path))]);
+    for (const relative of files) {
       put(path.join(fixtureRoot, relative), fs.readFileSync(path.join(root, relative)));
     }
     const cache = path.join(fixtureInputs, 'cache');
     fs.mkdirSync(cache, { recursive: true });
-    const zipSource = path.join(fixtureRoot, 'zip source');
     const zip = path.join(cache, 'mkl.zip');
-    put(path.join(zipSource, 'mkl.dll'), Buffer.from(inputs.files[2].destination));
-    const zipScript = path.join(fixtureRoot, 'zip.ps1');
-    put(zipScript, '\uFEFF' + `
-$ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'PS5.1 required' }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory(${quote(zipSource)}, ${quote(zip)})
-`);
-    ps(zipScript);
+    // A real stored ZIP with a CRC, central directory and end record; no shell or network.
+    const name = Buffer.from('mkl.dll');
+    const data = Buffer.from(inputs.files[2].destination);
+    let crc = 0xffffffff;
+    for (const byte of data) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    crc = (crc ^ 0xffffffff) >>> 0;
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50); local.writeUInt16LE(0x800, 6);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46); central.writeUInt32LE(0x02014b50); central.writeUInt16LE(0x800, 8);
+    central.writeUInt32LE(crc, 16); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28);
+    const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+    end.writeUInt32LE(central.length + name.length, 12); end.writeUInt32LE(local.length + name.length + data.length, 16);
+    put(zip, Buffer.concat([local, name, data, central, name, end]));
     const zipBytes = fs.readFileSync(zip);
     inputs.inputIdentity.downloads[2].bytes = zipBytes.length;
     inputs.inputIdentity.downloads[2].sha256 = hash(zipBytes);
@@ -224,47 +281,35 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
       put(path.join(cache, inputs.inputIdentity.downloads[index].file), Buffer.from(inputs.files[index].destination));
     }
     put(fixturePins, JSON.stringify(inputs));
-    const pins = read(path.join(fixtureRoot, 'scripts', 'obs-official-inputs.json'));
+    const pins = read(path.join(fixtureRoot, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
     const output = path.join(fixtureRuntime, 'bin', '64bit');
     put(path.join(output, 'obs.dll'), 'fixed OBS');
     put(path.join(output, 'obs-ffmpeg-mux.exe'), 'fixed mux');
     put(path.join(output, 'official-runtime-provenance.json'), JSON.stringify({ schemaVersion: 1,
       supplier: 'official', releaseReady: false, version: pins.source.tag, sdkSourceCommit: pins.source.commit,
       runtimeArchiveSha256: pins.runtime.sha256, obsSha256: hash('fixed OBS'), muxHelperSha256: hash('fixed mux') }));
-    launcher = path.join(fixtureRoot, 'acquire.ps1');
-    put(launcher, '\uFEFF' + `
-$ErrorActionPreference = 'Stop'
-if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) { throw 'PS5.1 required' }
-. ${quote(path.join(fixtureRoot, 'scripts', 'obs-bridge-setup-common.ps1'))}
-. ${quote(path.join(fixtureRoot, 'scripts', 'acquire-obs-official-assets.ps1'))}
-Invoke-ObsOfficialAssetAcquisition -Root ${quote(fixtureRoot)} -InputsDirectory ${quote(fixtureInputs)} -NodeExecutable ${quote(process.execPath)}
-`);
   });
 
   test('acquires cached ZIP/direct files, reuses verified inputs, deploys and verifies both receipts', () => {
-    ps(launcher);
+    acquire();
     const assets = path.join(fixtureInputs, 'rtvc-assets');
     const marker = path.join(assets, 'rtvc-input-provenance.json');
     const original = fs.readFileSync(marker);
     expect(read(marker)).toEqual({ schema: 1, inputIdentity: inputs.inputIdentity,
       releaseReady: false, inputsSha256: hash(fs.readFileSync(fixturePins)), files: inputs.files });
     expect(verifyRtvcInput(assets, fixturePins)).toEqual(inputs);
-    ps(launcher);
+    acquire();
     expect(fs.readFileSync(marker)).toEqual(original);
-    const deployScript = path.join(fixtureRoot, 'native', 'obs-bridge', 'official', 'deploy-official-rtvc.ps1');
-    const deployLauncher = path.join(fixtureRoot, 'deploy.ps1');
+    const deployScript = path.join(fixtureRoot, 'native', 'obs-bridge', 'official', 'deploy-official-rtvc.cjs');
     const output = path.join(fixtureRuntime, 'bin', '64bit');
-    put(deployLauncher, '\uFEFF' + `
-$ErrorActionPreference = 'Stop'
-& ${quote(deployScript)} -InputsDirectory ${quote(fixtureInputs)} -OutputDir ${quote(output)}
-`);
-    ps(deployLauncher);
+    const deploy = () => require(deployScript).deploy({ inputsDirectory: fixtureInputs, outputDir: output });
+    deploy();
     expect(() => verifyUpstreamRtvc(fixtureRuntime, output, hash('fixed OBS'), fixturePins, deployScript)).not.toThrow();
     const receiptPath = path.join(output, 'rtvc-provenance.json');
     const deployed = fs.readFileSync(receiptPath);
     expect(read(receiptPath).files).toEqual(inputs.files);
     expect(read(receiptPath).inputIdentity.downloads).toEqual(inputs.inputIdentity.downloads);
-    expect(() => ps(deployLauncher)).toThrow();
+    expect(deploy).toThrow();
     expect(fs.readFileSync(receiptPath)).toEqual(deployed);
   });
 
@@ -277,12 +322,12 @@ $ErrorActionPreference = 'Stop'
       } else if (mode === 'changed cache') put(cacheFile, 'tampered cache');
       else if (mode === 'existing stage') put(path.join(fixtureInputs, 'rtvc-assets.stage', 'keep.txt'), 'preserve');
       else {
-        ps(launcher);
+        acquire();
         put(path.join(fixtureInputs, 'rtvc-assets', inputs.files[0].source), 'tampered input');
       }
       const originalPins = fs.readFileSync(fixturePins);
       const originalCache = fs.readFileSync(cacheFile);
-      expect(() => ps(launcher)).toThrow();
+      expect(acquire).toThrow();
       expect(fs.readFileSync(fixturePins)).toEqual(originalPins);
       expect(fs.readFileSync(cacheFile)).toEqual(originalCache);
       if (mode === 'existing stage') expect(fs.readFileSync(path.join(fixtureInputs, 'rtvc-assets.stage', 'keep.txt'), 'utf8')).toBe('preserve');

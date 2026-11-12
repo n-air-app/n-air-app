@@ -13,6 +13,6 @@
     "types": ["node"],
     "typeRoots": ["./node_modules/@types"]
   },
-  "include": ["**/*.js", "**/*.d.ts"],
+  "include": ["**/*.js", "**/*.d.ts", "../native/obs-bridge/scripts/*.js"],
   "exclude": ["node_modules"]
 }

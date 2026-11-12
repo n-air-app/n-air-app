@@ -2,43 +2,156 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const childProcess = require('node:child_process');
 const { test } = require('node:test');
-const root = path.resolve(__dirname, '..', '..', '..');
-const script = path.join(root, 'scripts', 'setup-obs-bridge.ps1');
-const manifest = require('../../../scripts/obs-bridge-setup-inputs.json');
-const officialScript = path.join(root, 'scripts', 'setup-obs-official.ps1');
-const commonScript = path.join(root, 'scripts', 'obs-bridge-setup-common.ps1');
+const manifest = require('../scripts/obs-bridge-setup-inputs.json');
+const common = require('../scripts/obs-bridge-setup-common.cjs');
+const official = require('../scripts/setup-obs-official.cjs');
+const selectionApi = require('../scripts/obs-bridge-selection.cjs');
 const windows = { skip: process.platform !== 'win32' };
-function quote(value) { return `'${value.replace(/'/g, "''")}'`; }
 function fixture(run) {
-  const parent = path.join(root, '.local', 'obs-bridge-setup-tests');
-  fs.mkdirSync(parent, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(parent, 'offline-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-portable-setup 日本語 '));
   try { run(directory); } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 }
-function ps(directory, code) {
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
-    `$ErrorActionPreference='Stop';
-      trap {
-        $exception=$_.Exception;
-        while ($null -ne $exception) {
-          [Console]::Error.WriteLine(('SETUP_EXCEPTION type={0} hresult=0x{1:X8} fixture={2} pid={3}' -f $exception.GetType().FullName,$exception.HResult,${quote(directory)},$PID));
-          $exception=$exception.InnerException
-        };
-        break
-      };
-      . ${quote(script)}; $fixture=${quote(directory)}; ${code}`,
-  ], {
-    encoding: 'utf8', timeout: 120000,
-    env: { ...process.env, PSModulePath: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'Modules') },
-  });
-  assert.ifError(result.error);
-  return result;
+function selectionFixture(directory) {
+  const file = path.join(directory, '.local', 'obs-bridge-selection.json');
+  const selection = { schemaVersion: 1, owner: 'setup-obs-bridge.cjs', presetName: 'obs-bridge-official',
+    binaryDirectory: path.join(directory, 'build-official-30.2.3-ninja'), supplier: 'official', version: '30.2.3' };
+  const request = { root: directory, preset: selection.presetName, binaryDirectory: selection.binaryDirectory,
+    supplier: selection.supplier, version: selection.version, expectedHash: '' };
+  return { file, stage: `${file}.setup-stage`, selection, request };
 }
-function passed(result) { assert.equal(result.status, 0, result.stdout + result.stderr); }
-function failed(result, message) { assert.notEqual(result.status, 0); assert.match(result.stdout + result.stderr, message); }
+test('Node selection API reports missing selection and prepares without committing or building', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  assert.throws(() => selectionApi.readSelection(directory), /selection is missing/);
+  assert.equal(selectionApi.getSelectionHash(directory), '');
+  assert.deepEqual(selectionApi.prepareSelectionWrite(request), { path: file, stage });
+  assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), selection);
+  assert.ok(!fs.existsSync(file));
+  assert.ok(!fs.existsSync(selection.binaryDirectory));
+  fs.renameSync(stage, file);
+  assert.deepEqual(selectionApi.readSelection(directory), selection);
+  assert.equal(selectionApi.getSelectionHash(directory), crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').toUpperCase());
+  assert.ok(!fs.existsSync(stage));
+}));
+
+test('Node selection validation rejects malformed and unknown selections without mutation', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  for (const invalid of [null, { schemaVersion: 1 }, { ...selection, owner: 'unknown' },
+    { ...selection, supplier: 'unknown' }, { ...selection, schemaVersion: '1' },
+    { ...selection, presetName: '../escape' }, { ...selection, binaryDirectory: 'relative' },
+    { ...selection, version: '' }, { ...selection, extra: true }, { ...selection, binaryDirectory: directory + '\u0000' }]) {
+    assert.throws(() => selectionApi.assertSelection(invalid, file), /Invalid bridge selection/);
+    const content = JSON.stringify(invalid);
+    fs.writeFileSync(file, content);
+    assert.throws(() => selectionApi.readSelection(directory, true), /Invalid bridge selection/);
+    assert.throws(() => selectionApi.getSelectionHash(directory), /Invalid bridge selection/);
+    assert.throws(() => selectionApi.prepareSelectionWrite(request), /Invalid bridge selection/);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    assert.ok(!fs.existsSync(stage));
+  }
+  fs.writeFileSync(file, '{invalid');
+  assert.throws(() => selectionApi.getSelectionHash(directory), /Invalid bridge selection JSON/);
+  fs.writeFileSync(file, '\uFEFF' + JSON.stringify(selection));
+  assert.deepEqual(selectionApi.readSelection(directory), selection);
+}));
+
+test('legacy selections remain hashable only for replacement; no reader accepts them', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  for (const obsolete of ['current', 'streamlabs', 'upstream', 'official'].map(supplier => ({ ...selection, owner: 'setup-obs-bridge.ps1', supplier }))
+    .concat([{ ...selection, version: 'unsupported' }, { ...selection, presetName: 'other-preset' },
+      { ...selection, binaryDirectory: directory }])) {
+    const content = JSON.stringify(obsolete);
+    fs.writeFileSync(file, content);
+    assert.throws(() => selectionApi.readSelection(directory), /Invalid bridge selection|Obsolete or unsupported/);
+    // Passing the removed escape hatch cannot restore legacy acceptance.
+    assert.throws(() => selectionApi.readSelection(directory, true), /Invalid bridge selection|Obsolete or unsupported/);
+    const expectedHash = selectionApi.getSelectionHash(directory);
+    assert.throws(() => selectionApi.prepareSelectionWrite({ ...request, expectedHash: 'old-hash' }), /selection changed/);
+    if (obsolete.supplier !== 'official' || obsolete.version !== '30.2.3' || obsolete.presetName !== selection.presetName || obsolete.binaryDirectory !== selection.binaryDirectory) {
+      assert.throws(() => selectionApi.prepareSelectionWrite({ ...request, expectedHash,
+        supplier: obsolete.supplier, version: obsolete.version, preset: obsolete.presetName,
+        binaryDirectory: obsolete.binaryDirectory }), /Obsolete or unsupported/);
+    }
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    assert.ok(!fs.existsSync(stage));
+    selectionApi.prepareSelectionWrite({ ...request, expectedHash });
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), selection);
+    fs.unlinkSync(stage);
+  }
+}));
+
+test('Node prepare preserves an unknown stage and cleans only its own stage after failures', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify(selection));
+  const original = fs.readFileSync(file);
+  const expectedHash = selectionApi.getSelectionHash(directory);
+  fs.writeFileSync(stage, 'unknown owner');
+  assert.throws(() => selectionApi.prepareSelectionWrite({ ...request, expectedHash }), /Unowned selection staging file/);
+  assert.equal(fs.readFileSync(stage, 'utf8'), 'unknown owner');
+  assert.deepEqual(fs.readFileSync(file), original);
+  fs.unlinkSync(stage);
+  const write = fs.writeFileSync;
+  // Inject only the owned descriptor write, restoring the shared fs method immediately.
+  for (const failure of ['write', 'hash-change']) {
+    try {
+      fs.writeFileSync = function (target, ...args) {
+        if (typeof target === 'number') {
+          if (failure === 'write') throw new Error('selection write fixture failure');
+          write.call(fs, file, JSON.stringify({ ...selection, version: 'changed' }));
+        }
+        return write.call(fs, target, ...args);
+      };
+      assert.throws(() => selectionApi.prepareSelectionWrite({ ...request, expectedHash }),
+        failure === 'write' ? /selection write fixture failure/ : /selection changed/);
+    } finally { fs.writeFileSync = write; }
+    assert.ok(!fs.existsSync(stage));
+    if (failure === 'write') assert.deepEqual(fs.readFileSync(file), original);
+    else assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 'changed');
+  }
+}));
+
+test('Node selection refuses Windows junction ancestors, destination and staging junctions', windows, () => fixture(directory => {
+  const target = path.join(directory, 'target');
+  const linked = path.join(directory, 'linked');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, linked, 'junction');
+  try {
+    const { request } = selectionFixture(linked);
+    assert.throws(() => selectionApi.readSelection(linked), /Refusing reparse point/);
+    assert.throws(() => selectionApi.getSelectionHash(linked), /Refusing reparse point/);
+    assert.throws(() => selectionApi.prepareSelectionWrite(request), /Refusing reparse point/);
+    assert.throws(() => selectionApi.writeSelection(request), /Refusing reparse point/);
+    assert.deepEqual(fs.readdirSync(target), []);
+  } finally { fs.unlinkSync(linked); }
+  const { file, stage, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(path.join(target, 'keep'), 'preserved');
+  fs.symlinkSync(target, stage, 'junction');
+  try {
+    assert.throws(() => selectionApi.prepareSelectionWrite(request), /Refusing reparse point/);
+    assert.throws(() => selectionApi.writeSelection(request), /Refusing reparse point/);
+    assert.ok(fs.lstatSync(stage).isSymbolicLink());
+    assert.equal(fs.readFileSync(path.join(target, 'keep'), 'utf8'), 'preserved');
+    assert.ok(!fs.existsSync(file));
+  } finally { fs.unlinkSync(stage); }
+  fs.symlinkSync(target, file, 'junction');
+  try {
+    assert.throws(() => selectionApi.readSelection(directory), /Refusing reparse point/);
+    assert.throws(() => selectionApi.getSelectionHash(directory), /Refusing reparse point/);
+    assert.throws(() => selectionApi.prepareSelectionWrite(request), /Refusing reparse point/);
+    assert.throws(() => selectionApi.writeSelection(request), /Refusing reparse point/);
+    assert.ok(fs.lstatSync(file).isSymbolicLink());
+    assert.equal(fs.readFileSync(path.join(target, 'keep'), 'utf8'), 'preserved');
+    assert.ok(!fs.existsSync(stage));
+  } finally { fs.unlinkSync(file); }
+}));
 
 test('shared setup manifest pins only the consumed JSON and Node SDK contracts', () => {
   assert.equal(manifest.json.sha256, 'bac28658a4c9410faa55960a70c1ac541e8a51bbaae57dc395e23ca5abd3159a');
@@ -53,16 +166,7 @@ test('shared setup manifest pins only the consumed JSON and Node SDK contracts',
   assert.deepEqual(manifest.node.supportedMajors, [24, 26]);
 });
 
-test('setup defaults to official and never acquires the old source-built routes', () => {
-  const content = fs.readFileSync(script, 'utf8');
-  assert.match(content, /\$PresetName = 'obs-bridge-official'/);
-  assert.match(content, /\$Supplier = 'official'/);
-  assert.match(content, /if \(\$Supplier -ne 'official'\)/);
-  assert.match(content, /setup-obs-official\.ps1/);
-  assert.match(content, /Invoke-ObsOfficialSetup/);
-  assert.ok(content.indexOf('$ready = Invoke-ObsOfficialSetup') < content.indexOf('Write-ObsBridgeSelection $root'));
-  assert.doesNotMatch(content, /Get-PinnedDownload|Get-NodeDownload|Invoke-Git|setup-obs-upstream|full-product-inputs|Resolve-RtvcBaseline|Select-BaseRuntimeFiles/);
-  assert.doesNotMatch(content, /--build|Build-ObsBridge|ctest\.exe/);
+test('base preset remains official, test-enabled and Ninja', () => {
   const presets = require('../CMakePresets.json');
   assert.deepEqual(presets.configurePresets.map(preset => preset.name), ['obs-bridge-official-base']);
   assert.equal(presets.configurePresets[0].cacheVariables.OBS_USE_OFFICIAL_RUNTIME, 'ON');
@@ -74,553 +178,391 @@ test('setup defaults to official and never acquires the old source-built routes'
   assert.equal(presets.configurePresets[0].generator, 'Ninja');
 });
 
-test('official setup contract keeps verified inputs isolated and OBS build-free', () => {
-  const content = fs.readFileSync(officialScript, 'utf8');
-  for (const name of ['NODE_INCLUDE_DIR', 'NODE_LIBRARY', 'NODE_EXECUTABLE', 'JSON_INCLUDE_DIR',
-    'OBS_SDK_ROOT', 'OBS_UPSTREAM_DEPS_DIR', 'OBS_OFFICIAL_INPUTS_DIR', 'OBS_OFFICIAL_QT_DIR',
-    'OBS_RUNTIME_DIR']) assert.ok(content.includes(name), name);
-  assert.match(content, /"Pinned official input" FORCE/);
-  assert.match(content, /'\.local\\obs-official-30\.2\.3-inputs'/);
-  assert.match(content, /'native\\obs-bridge\\build-official-30\.2\.3-ninja'/);
-  assert.match(content, /'obs-source'/);
-  assert.match(content, /OBS_BRIDGE_INPUTS_FILE = \$inputsFile/);
-  assert.match(content, /inherits = 'obs-bridge-official-base'/);
-  assert.match(content, /@\('INCLUDE', 'LIB', 'LIBPATH', 'PATH',/);
-  assert.match(content, /\$environment.PATH = "\$\(Split-Path \$node.execPath\);/);
-  assert.match(content, /'pthread.h', 'sched.h', 'semaphore.h'/);
-  assert.match(content, /'obsconfig.h'/);
-  assert.match(content, /'win-x64\/node.lib'/);
-  assert.match(fs.readFileSync(commonScript, 'utf8'), /SHASUMS256.txt/);
-  assert.match(content, /\$sdkVersion = \$common.node.sdkVersion/);
-  assert.match(content, /Get-NodeDownload \$sdkVersion/);
-  assert.doesNotMatch(content, /Get-NodeDownload \$node.version/);
-  assert.doesNotMatch(content, /git(?:\.exe)?[^\n]*(?:restore|reset --hard)|ctest\.exe/);
-  assert.doesNotMatch(content, /--build|Build-ObsBridge|full-product-inputs|deploy-mux-|Resolve-RtvcBaseline/);
+function patch(object, name, replacement, run) {
+  const original = object[name];
+  object[name] = replacement(original);
+  try { run(); } finally { object[name] = original; }
+}
+function mockCommands(invoke, run) {
+  // Only a fresh common module captures the fake runner; restore module identity
+  // and shared globals in finally. No curl/tar/toolchain process is executed.
+  const file = require.resolve('../scripts/obs-bridge-setup-common.cjs');
+  const cached = require.cache[file];
+  patch(childProcess, 'execFileSync', () => invoke, () => {
+    delete require.cache[file];
+    try { run(require(file)); } finally { require.cache[file] = cached; }
+  });
+}
+
+test('atomic selection creates and replaces via one rename, never building or falling back', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  assert.equal(typeof selectionApi.writeSelection, 'function', 'Parent must provide atomic Node writeSelection');
+  for (const existing of [false, true]) {
+    const expectedHash = selectionApi.getSelectionHash(directory);
+    assert.equal(fs.existsSync(file), existing);
+    const calls = [];
+    patch(fs, 'renameSync', rename => function (source, destination) {
+      calls.push([source, destination]);
+      assert.deepEqual([source, destination], [stage, file]);
+      assert.equal(selectionApi.getSelectionHash(directory), expectedHash);
+      assert.equal(JSON.parse(fs.readFileSync(stage, 'utf8')).supplier, 'official');
+      return rename.call(fs, source, destination);
+    }, () => selectionApi.writeSelection({ ...request, expectedHash: expectedHash.toLowerCase() }));
+    assert.deepEqual(calls, [[stage, file]]);
+    const actual = selectionApi.readSelection(directory);
+    for (const [key, value] of Object.entries(selection)) assert.deepEqual(actual[key], value, key);
+    assert.ok(!fs.existsSync(stage));
+    assert.ok(!fs.existsSync(selection.binaryDirectory));
+  }
+}));
+
+test('atomic rename failure preserves prior selection and cleans only owned staging', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  for (const existing of [false, true]) {
+    if (existing) fs.writeFileSync(file, JSON.stringify(selection));
+    const original = existing ? fs.readFileSync(file) : null;
+    const expectedHash = selectionApi.getSelectionHash(directory);
+    const failure = Object.assign(new Error('selection rename fixture failure'), { code: 'EACCES' });
+    let calls = 0;
+    patch(fs, 'unlinkSync', unlink => function (target) {
+      assert.equal(target, stage, 'Never delete the destination for replacement');
+      return unlink.call(fs, target);
+    }, () => patch(fs, 'copyFileSync', () => () => assert.fail('No copy fallback'), () => {
+      patch(fs, 'renameSync', () => function (source, destination) {
+        calls++;
+        assert.deepEqual([source, destination], [stage, file]);
+        throw failure;
+      }, () => assert.throws(() => selectionApi.writeSelection({ ...request, expectedHash }), error => error === failure));
+    }));
+    assert.equal(calls, 1, 'No retry');
+    assert.equal(fs.existsSync(file), existing);
+    if (existing) assert.deepEqual(fs.readFileSync(file), original);
+    assert.ok(!fs.existsSync(stage));
+  }
+}));
+
+test('atomic selection rejects foreign stages, malformed selections and stale hashes without mutation', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  for (const content of ['{invalid', JSON.stringify({ ...selection, supplier: 'unknown' })]) {
+    fs.writeFileSync(file, content);
+    assert.throws(() => selectionApi.writeSelection(request), /Invalid bridge selection/);
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    assert.ok(!fs.existsSync(stage));
+  }
+  for (const supplier of ['current', 'streamlabs', 'upstream', 'official']) {
+    const content = JSON.stringify({ ...selection, supplier, version: 'obsolete' });
+    fs.writeFileSync(file, content);
+    const expectedHash = selectionApi.getSelectionHash(directory);
+    assert.throws(() => selectionApi.writeSelection({ ...request, expectedHash: 'stale' }), /selection changed/);
+    assert.throws(() => selectionApi.writeSelection({ ...request, supplier, version: 'obsolete', expectedHash }), /Obsolete or unsupported/);
+    fs.writeFileSync(stage, 'foreign');
+    assert.throws(() => selectionApi.writeSelection({ ...request, expectedHash }), /Unowned selection staging file/);
+    assert.equal(fs.readFileSync(stage, 'utf8'), 'foreign');
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+    fs.unlinkSync(stage);
+    selectionApi.writeSelection({ ...request, expectedHash });
+    assert.equal(selectionApi.readSelection(directory).supplier, 'official');
+    assert.ok(!fs.existsSync(stage));
+  }
+}));
+
+test('atomic selection rechecks concurrent changes and cleans its own descriptor-write failure', () => fixture(directory => {
+  const { file, stage, selection, request } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  for (const failure of ['write', 'hash-change']) {
+    fs.writeFileSync(file, JSON.stringify(selection));
+    const original = fs.readFileSync(file);
+    const expectedHash = selectionApi.getSelectionHash(directory);
+    patch(fs, 'writeFileSync', write => function (target, ...args) {
+      if (typeof target === 'number') {
+        if (failure === 'write') throw new Error('selection write fixture failure');
+        write.call(fs, file, JSON.stringify({ ...selection, version: 'changed' }));
+      }
+      return write.call(fs, target, ...args);
+    }, () => assert.throws(() => selectionApi.writeSelection({ ...request, expectedHash }),
+      failure === 'write' ? /selection write fixture failure/ : /selection changed/));
+    assert.ok(!fs.existsSync(stage));
+    if (failure === 'write') assert.deepEqual(fs.readFileSync(file), original);
+    else assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, 'changed');
+  }
+}));
+
+test('setup failure preserves obsolete selection; successful setup alone commits the captured hash', () => fixture(directory => {
+  const setup = require('../scripts/setup-obs-bridge.cjs');
+  const { file, stage, selection } = selectionFixture(directory);
+  fs.mkdirSync(path.dirname(file));
+  const original = JSON.stringify({ ...selection, owner: 'setup-obs-bridge.ps1', supplier: 'streamlabs', version: 'obsolete' });
+  fs.writeFileSync(file, original);
+  const expectedHash = selectionApi.getSelectionHash(directory);
+  const ready = { presetName: selection.presetName, binaryDirectory: selection.binaryDirectory,
+    supplier: selection.supplier, version: selection.version };
+  let writes = 0;
+  const writeSelection = request => {
+    writes++;
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    assert.equal(request.expectedHash, expectedHash);
+    selectionApi.writeSelection(request);
+  };
+  assert.throws(() => setup.invokeSetup({ root: directory }, {
+    setup: () => { throw new Error('official fixture failure'); }, writeSelection,
+  }), /official fixture failure/);
+  assert.equal(writes, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.throws(() => selectionApi.readSelection(directory), /Invalid bridge selection/);
+  patch(console, 'log', () => () => {}, () => {
+    assert.deepEqual(setup.invokeSetup({ root: directory }, { setup: () => ready, writeSelection }), ready);
+  });
+  assert.equal(writes, 1);
+  assert.equal(selectionApi.readSelection(directory).supplier, 'official');
+  assert.ok(!fs.existsSync(stage));
+  assert.ok(!fs.existsSync(selection.binaryDirectory));
+}));
+
+test('cached download hash and size failures never acquire or rewrite evidence', () => fixture(directory => {
+  const bytes = Buffer.from('verified fixture');
+  const file = path.join(directory, 'fixture.zip');
+  fs.writeFileSync(file, bytes);
+  const spec = { file: 'fixture.zip', sha256: common.hash(bytes), bytes: bytes.length, url: 'https://invalid.example/never' };
+  mockCommands(() => assert.fail('Must not acquire'), api => {
+    assert.equal(api.download(spec, directory, { offline: true }), file);
+    assert.throws(() => api.download({ ...spec, sha256: '0'.repeat(64) }, directory), /pin mismatch/);
+    assert.throws(() => api.assertDownload(file, spec.sha256, bytes.length + 1), /pin mismatch/);
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  });
+}));
+
+test('corrupt acquisition never promotes and preserves partial evidence under Node policy', () => fixture(directory => {
+  const calls = [];
+  mockCommands((executable, args, options) => {
+    calls.push(executable);
+    assert.equal(executable, 'curl.exe');
+    assert.equal(options.shell, false);
+    fs.writeFileSync(args[args.indexOf('--output') + 1], 'bad');
+    return '';
+  }, api => {
+    const spec = { file: 'bad.zip', sha256: '0'.repeat(64), bytes: 3, url: 'https://invalid.example/mock' };
+    assert.throws(() => api.download(spec, directory), /pin mismatch/);
+    assert.ok(!fs.existsSync(path.join(directory, 'bad.zip')));
+    assert.equal(fs.readFileSync(path.join(directory, 'bad.zip.download'), 'utf8'), 'bad');
+    assert.throws(() => api.download(spec, directory), /Incomplete download preserved/);
+    assert.deepEqual(calls, ['curl.exe']);
+  });
+}));
+
+test('Node checksum uniquely names the x64 SDK before acquisition', () => fixture(directory => {
+  const version = manifest.node.sdkVersion;
+  const sums = path.join(directory, `node-${version}-SHASUMS256.txt`);
+  mockCommands(() => assert.fail('Invalid checksum must not acquire'), api => {
+    for (const text of [`${'a'.repeat(64)}  win-arm64/node.lib\n`,
+      `${'a'.repeat(64)}  win-x64/node.lib\n${'b'.repeat(64)}  win-x64/node.lib\n`]) {
+      fs.writeFileSync(sums, text);
+      fs.writeFileSync(`${sums}.receipt.json`, JSON.stringify({ bytes: Buffer.byteLength(text), sha256: common.hash(Buffer.from(text)),
+        url: `https://nodejs.org/dist/v${version}/SHASUMS256.txt` }));
+      assert.throws(() => api.nodeDownload(version, 'win-x64/node.lib', directory, 'https://nodejs.org/dist', { offline: true }), /Missing\/ambiguous Node checksum/);
+      assert.equal(fs.readFileSync(sums, 'utf8'), text);
+    }
+  });
+}));
+
+test('directory promotion preserves dotfiles and refuses merging an existing destination', () => fixture(directory => {
+  const stage = path.join(directory, 'source.stage');
+  const destination = path.join(directory, 'source');
+  fs.mkdirSync(path.join(stage, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(stage, '.git', 'config'), 'git fixture');
+  common.move(stage, destination);
+  assert.equal(fs.readFileSync(path.join(destination, '.git', 'config'), 'utf8'), 'git fixture');
+  assert.ok(!fs.existsSync(stage));
+  fs.mkdirSync(stage);
+  fs.writeFileSync(path.join(stage, 'user-file'), 'keep');
+  assert.throws(() => common.move(stage, destination), /Existing destination/);
+  assert.equal(fs.readFileSync(path.join(stage, 'user-file'), 'utf8'), 'keep');
+}));
+
+test('missing component and orphan receipts fail without recreation', () => fixture(directory => {
+  const component = common.component(directory, 'sdk', stage => fs.writeFileSync(path.join(stage, 'obs.h'), 'header'));
+  fs.unlinkSync(`${component}.receipt.json`);
+  assert.throws(() => common.component(directory, 'sdk', () => assert.fail('Must not recreate')), /ENOENT/);
+  assert.equal(fs.readFileSync(path.join(component, 'obs.h'), 'utf8'), 'header');
+  fs.writeFileSync(path.join(directory, 'orphan.receipt.json'), '[]');
+  assert.throws(() => common.component(directory, 'orphan', () => assert.fail('Must not recreate')), /Incomplete component/);
+}));
+
+test('setup-only preset takeover preserves unrelated fields and accepts known historical owners', () => fixture(directory => {
+  const file = path.join(directory, 'presets.json');
+  for (const generation of ['legacy', 'node']) {
+    const vendor = {};
+    for (const name of ['bridge', 'official']) {
+      vendor[`n-air-app/obs-${name}-setup/1`] = { owner: `setup-obs-${name}.${generation === 'node' ? 'cjs' : 'ps1'}`,
+        ...(generation === 'node' ? { generation: 'node-v1', generator: `setup-obs-${name}.cjs` } : {}) };
+    }
+    const document = { version: 6, configurePresets: [{ name: 'user', cacheVariables: { KEEP: 'yes' } }, { name: 'obs-bridge-official', vendor }],
+      buildPresets: [{ name: 'user-build', configurePreset: 'user' }], testPresets: [{ name: 'user-test', configurePreset: 'user' }],
+      vendor: { 'example/test/1': { untouched: true } } };
+    const original = JSON.stringify(document);
+    fs.writeFileSync(file, original);
+    assert.deepEqual(official.presetDocument(file, 'obs-bridge-official'), document);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  }
+  for (const document of [{ version: 2 }, { version: 11 }, { version: 3, configurePresets: {} },
+    { version: 3, configurePresets: [{ name: 'obs-bridge-official' }] },
+    { version: 3, configurePresets: [{ name: 'obs-bridge-official', vendor: {
+      'n-air-app/obs-bridge-setup/1': { owner: 'setup-obs-bridge.ps1' },
+      'n-air-app/obs-official-setup/1': { owner: 'setup-obs-official.cjs', generation: 'node-v1', generator: 'setup-obs-official.cjs' },
+    } }] }]) {
+    const original = JSON.stringify(document);
+    fs.writeFileSync(file, original);
+    assert.throws(() => official.presetDocument(file, 'obs-bridge-official'), /Incompatible|user-owned/);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+  }
+}));
+
+test('legacy preset replacement requires independent trees without modifying the historical document', () => fixture(directory => {
+  const inputs = path.join(directory, 'old-inputs');
+  const binary = path.join(directory, 'old-build');
+  const document = { configurePresets: [{ name: 'obs-bridge-official', binaryDir: binary,
+    vendor: { 'n-air-app/obs-bridge-setup/1': { owner: 'setup-obs-bridge.ps1', inputsDirectory: inputs } } }] };
+  const original = JSON.stringify(document);
+  const freshInputs = path.join(directory, 'new-inputs');
+  const freshBinary = path.join(directory, 'new-build');
+  official.assertIndependentLegacyTrees(document, 'obs-bridge-official', directory, freshInputs, freshBinary);
+  for (const old of [inputs, binary, path.join(inputs, 'nested'), path.join(binary, 'nested')]) {
+    assert.throws(() => official.assertIndependentLegacyTrees(document, 'obs-bridge-official', directory, old, freshBinary), /overlap/);
+    assert.throws(() => official.assertIndependentLegacyTrees(document, 'obs-bridge-official', directory, freshInputs, old), /overlap/);
+  }
+  assert.equal(JSON.stringify(document), original);
+  delete document.configurePresets[0].binaryDir;
+  assert.throws(() => official.assertIndependentLegacyTrees(document, 'obs-bridge-official', directory, freshInputs, freshBinary), /paths are missing/);
+}));
+
+test('tar traversal, links, duplicates and file/parent overlaps fail before extraction', () => fixture(directory => {
+  for (const [names, types] of [['../outside.txt\n', '- regular\n'], ['link\n', 'l symlink\n'],
+    ['a\nA\n', '- regular\n- regular\n'], ['a\na/b\n', '- regular\n- regular\n'],
+    ['a:stream\n', '- regular\n'], ['CON.dll\n', '- regular\n']]) {
+    const calls = [];
+    mockCommands((executable, args, options) => {
+      assert.equal(executable, 'tar.exe');
+      assert.equal(options.shell, false);
+      calls.push(args[0]);
+      assert.ok(['-tf', '-tvf'].includes(args[0]), 'Extraction must not run');
+      return args[0] === '-tf' ? names : types;
+    }, api => assert.throws(() => api.extract('mock.tar.gz', directory), /Unsafe|Duplicate|overlap/));
+    assert.deepEqual(calls, ['-tf', '-tvf']);
+    assert.deepEqual(fs.readdirSync(directory), []);
+  }
+}));
+
+test('pinned toolchain, safe CMake paths and numeric minimum versions remain enforced', () => {
+  const pins = require('../scripts/obs-official-inputs.json');
+  assert.deepEqual(pins.toolchain, { visualStudioMajor: 18, msvcVersion: '14.44.35207',
+    windowsSdkVersion: '10.0.26100.0', minimumCmakeVersion: '4.1.0' });
+  assert.equal(pins.releaseReady, false);
+  assert.equal(common.cmakePath('C:\\日本語 空白\\sdk'), 'C:/日本語 空白/sdk');
+  for (const value of ['a\nb', 'a\rb', 'a;b', 'a"b', 'a$b']) assert.throws(() => common.cmakePath(value), /Unsafe CMake path/);
+  for (const [actual, minimum, expected] of [['4.1.0', '4.1.0', true], ['4.10.0', '4.2.0', true],
+    ['4.0.9', '4.1.0', false], ['24.13.99', '24.14.0', false]]) assert.equal(common.versionAtLeast(actual, minimum), expected);
 });
 
-test('official runtime stage keeps helper diagnostics out of its return value', windows, () => fixture(directory => {
+test('interrupted source transactions preserve checkout, stage and receipt before git/acquisition', () => fixture(directory => {
+  const pins = require('../scripts/obs-official-inputs.json');
+  const source = path.join(directory, 'obs-source');
+  const stage = `${source}.stage`;
+  fs.mkdirSync(stage);
+  fs.writeFileSync(path.join(stage, 'evidence'), 'preserved');
+  const options = { root: directory, inputsDirectory: directory, pins, offline: true };
+  assert.throws(() => official.sourceTree(options), /Partial official source preserved/);
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'evidence'), 'preserved');
+  assert.throws(() => official.sourceTree(options), /ENOENT/);
+  for (const item of [source, stage]) assert.equal(fs.readFileSync(path.join(item, 'evidence'), 'utf8'), 'preserved');
+  const receipt = { ...pins.source, commit: 'wrong' };
+  fs.writeFileSync(`${source}.receipt.json`, JSON.stringify(receipt));
+  assert.throws(() => official.sourceTree(options), /SDK source acquisition receipt mismatch/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${source}.receipt.json`)), receipt);
+}));
+
+test('verified runtime helper diagnostics do not contaminate the returned path', () => fixture(directory => {
+  const verifier = require('../scripts/obs-bridge-official');
   const runtime = path.join(directory, 'official-runtime');
   const bin = path.join(runtime, 'bin', '64bit');
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, 'spout-provenance.json'), JSON.stringify({ schema: 3 }));
   fs.writeFileSync(path.join(bin, 'plugins-provenance.json'), '{}');
-  passed(ps(directory, `
-    . ${quote(officialScript)};
-    function Invoke-NoisyFixtureHelper { 'helper diagnostic'; $global:LASTEXITCODE=0 };
-    $result = @(Invoke-ObsOfficialRuntimeStage -Root $fixture -NodeExecutable Invoke-NoisyFixtureHelper -Helper fixture -InputsDirectory $fixture -BinaryDirectory $fixture -EnablePlugins);
-    if ($result.Count -ne 1 -or $result[0] -ne (Join-Path $fixture 'official-runtime')) { throw 'Helper output contaminated runtime return' }
-  `));
+  const logs = [];
+  patch(console, 'log', () => message => logs.push(message), () => {
+    patch(verifier, 'verifyOfficialRuntime', () => (inputs, actual, options) => {
+      assert.equal(inputs, directory);
+      assert.equal(actual, runtime);
+      assert.deepEqual(options, { prepared: true });
+      console.log('helper diagnostic');
+      return 'not a runtime path';
+    }, () => assert.equal(official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), runtime));
+  });
+  assert.deepEqual(logs, ['helper diagnostic']);
 }));
 
-for (const supplier of ['current', 'streamlabs', 'upstream', 'unknown']) {
-  test(`setup rejects ${supplier} before selection lookup or acquisition`, windows, () => fixture(directory => {
-    failed(ps(directory, `
-      $Supplier='${supplier}';
-      function Get-ObsBridgeSelectionHash { throw 'SELECTION MUST NOT BE READ' };
-      function Get-PinnedDownload { throw 'NETWORK MUST NOT RUN' };
-      function Invoke-Git { throw 'CHECKOUT MUST NOT RUN' };
-      Invoke-SelectedObsBridgeSetup`), /Deprecated or unsupported OBS supplier/);
-    assert.deepEqual(fs.readdirSync(directory), []);
-  }));
-}
-
-for (const mode of ['success', 'failure']) {
-  test(`default setup delegates only to official and commits selection after success (${mode})`, windows, () => fixture(directory => {
-    const scripts = path.join(directory, 'scripts');
-    fs.mkdirSync(scripts);
-    for (const file of ['setup-obs-bridge.ps1', 'obs-bridge-setup-common.ps1', 'obs-bridge-selection.ps1']) {
-      fs.copyFileSync(path.join(root, 'scripts', file), path.join(scripts, file));
-    }
-    fs.writeFileSync(path.join(scripts, 'setup-obs-official.ps1'), `
-      param($InputsDirectory,$PresetName,$BinaryDirectory)
-      function Invoke-ObsOfficialSetup {
-        param($InputsDirectory,$PresetName,$BinaryDirectory)
-        if ($PresetName -ne 'obs-bridge-official') { throw 'Default preset ignored' }
-        ${mode === 'failure' ? "throw 'official fixture failure'" : ''}
-        [pscustomobject]@{presetName=$PresetName;binaryDirectory=(Join-Path (Split-Path $PSScriptRoot -Parent) 'build-official-30.2.3-ninja');supplier='official';version='30.2.3'}
-      }
-    `);
-    const local = path.join(directory, '.local');
-    fs.mkdirSync(local);
-    const selection = path.join(local, 'obs-bridge-selection.json');
-    const original = JSON.stringify({ schemaVersion: 1, owner: 'setup-obs-bridge.ps1', presetName: 'obs-bridge-local', binaryDirectory: path.join(directory, 'build-portable'), supplier: 'streamlabs', version: 'obsolete' });
-    fs.writeFileSync(selection, original);
-    const result = ps(directory, `& ${quote(path.join(scripts, 'setup-obs-bridge.ps1'))}`);
-    if (mode === 'failure') {
-      failed(result, /official fixture failure/);
-      assert.equal(fs.readFileSync(selection, 'utf8'), original);
-    } else {
-      passed(result);
-      const selected = JSON.parse(fs.readFileSync(selection, 'utf8'));
-      assert.equal(selected.supplier, 'official');
-      assert.equal(selected.presetName, 'obs-bridge-official');
-      assert.equal(selected.binaryDirectory, path.join(directory, 'build-official-30.2.3-ninja'));
-    }
-    assert.ok(!fs.existsSync(`${selection}.setup-stage`));
-    assert.ok(!fs.existsSync(path.join(directory, 'build-official-30.2.3-ninja')));
-  }));
-}
-
-test('setup and standalone compile repair inherited PowerShell module paths for native command children', windows, () => fixture(directory => {
-  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const modules = path.join(directory, 'Modules');
-  const utility = path.join(modules, 'Microsoft.PowerShell.Utility');
-  fs.mkdirSync(utility, { recursive: true });
-  fs.writeFileSync(path.join(utility, 'Microsoft.PowerShell.Utility.psd1'),
-    "@{ ModuleVersion='1.0'; GUID='b8a8b71d-ce7b-4801-b2a4-0acefd508882'; PowerShellVersion='7.0' }");
-  for (const entry of ['setup', 'compile', 'test']) {
-    const result = spawnSync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `
-      $ErrorActionPreference='Stop';
-      ${entry === 'test' ? `. ${quote(script)};` : ''}
-      . ${quote(path.join(root, 'scripts', `${entry}-obs-bridge.ps1`))};
-      & (Join-Path $PSHOME 'powershell.exe') -NoProfile -Command "Get-FileHash -LiteralPath ${quote(script)} -Algorithm SHA256 | ConvertTo-Json -Compress";
-      exit $LASTEXITCODE`], {
-      encoding: 'utf8', timeout: 30000, env: { ...process.env, PSModulePath: modules },
-    });
-    assert.ifError(result.error);
-    passed(result);
-    assert.equal(JSON.parse(result.stdout.trim()).Hash.toLowerCase(),
-      crypto.createHash('sha256').update(fs.readFileSync(script)).digest('hex'));
-  }
+test('old runtime verification failure preserves every byte and creates no migration stage or backup', () => fixture(directory => {
+  const verifier = require('../scripts/obs-bridge-official');
+  const runtime = path.join(directory, 'official-runtime');
+  fs.mkdirSync(runtime);
+  fs.writeFileSync(path.join(runtime, 'historical-evidence'), 'immutable old runtime');
+  const before = common.inventory(runtime);
+  let calls = 0;
+  patch(verifier, 'verifyOfficialRuntime', () => (inputs, actual, options) => {
+    calls++;
+    assert.equal(inputs, directory); assert.equal(actual, runtime);
+    assert.deepEqual(options, { prepared: true });
+    throw new Error('Node setup ownership mismatch');
+  }, () => assert.throws(() => official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), /ownership mismatch/));
+  assert.equal(calls, 1);
+  assert.deepEqual(common.inventory(runtime), before);
+  assert.deepEqual(fs.readdirSync(directory), ['official-runtime']);
 }));
 
-const compileScript = path.join(root, 'scripts', 'compile-obs-bridge.ps1');
-const testScript = path.join(root, 'scripts', 'test-obs-bridge.ps1');
-
-test('native test entry point runs serial CTest without acquisition or compilation', windows, () => fixture(directory => {
-  passed(ps(directory, `
-    . ${quote(testScript)} -PresetName 'custom-preset' -TestRegex '^transport$';
-    if ($PresetName -ne 'custom-preset' -or $TestRegex -ne '^transport$') { throw 'Arguments were reset' };
-    $script:calls=@();
-    function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) { $script:calls+=@{exe=$exe;arguments=$arguments;cwd=$cwd} };
-    Test-ObsBridge $fixture 'fixture-ctest.exe' $PresetName '';
-    Test-ObsBridge $fixture 'fixture-ctest.exe' $PresetName $TestRegex;
-    Write-Json (Join-Path $fixture 'calls.json') $script:calls`));
-  const calls = JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8'));
-  const args = ['--preset', 'custom-preset', '--output-on-failure', '--no-tests=error', '--parallel', '1'];
-  assert.deepEqual(calls.map(call => call.arguments), [args, [...args, '--tests-regex', '^transport$']]);
-  for (const call of calls) {
-    assert.equal(call.exe, 'fixture-ctest.exe');
-    assert.equal(call.cwd, path.join(directory, 'native', 'obs-bridge'));
-  }
-  assert.equal(require('../../../package.json').scripts['native:test'],
-    'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-obs-bridge.ps1');
-  assert.doesNotMatch(fs.readFileSync(testScript, 'utf8'), /Build-ObsBridge|Invoke-ObsBridgeSetup/);
+test('new runtime stages once and promotes only after current prepared verification', () => fixture(directory => {
+  const verifier = require('../scripts/obs-bridge-official');
+  const plugins = require('../scripts/obs-bridge-plugins');
+  const rtvc = require('../official/deploy-official-rtvc.cjs');
+  const spout = require('../official/deploy-official-spout.cjs');
+  const runtime = path.join(directory, 'official-runtime');
+  const stage = `${runtime}.stage`;
+  const calls = [];
+  patch(verifier, 'prepareOfficialRuntime', () => (inputs, actual, deploy) => {
+    assert.equal(inputs, directory);
+    calls.push(actual);
+    fs.writeFileSync(path.join(actual, 'fixture'), 'new runtime');
+    deploy();
+    assert.equal(fs.readFileSync(path.join(actual, 'fixture'), 'utf8'), 'new runtime');
+  }, () => patch(rtvc, 'deploy', () => request => {
+    assert.deepEqual(request, { inputsDirectory: directory, outputDir: path.join(stage, 'bin', '64bit') });
+  }, () => patch(spout, 'deploy', () => request => {
+    assert.deepEqual(request, { inputsDirectory: directory, outputDir: path.join(stage, 'bin', '64bit') });
+  }, () => patch(plugins, 'prepare', () => (inputs, actual) => {
+    assert.equal(inputs, directory); assert.equal(actual, stage);
+  }, () => assert.equal(official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), runtime)))));
+  assert.deepEqual(calls, [stage]);
+  assert.ok(!fs.existsSync(stage));
+  assert.deepEqual(fs.readdirSync(directory), ['official-runtime']);
 }));
 
-test('native test entry point checks setup and propagates failures', windows, () => fixture(directory => {
-  failed(ps(directory, `
-    . ${quote(testScript)};
-    function Get-ObsBridgeSelection { @{presetName='obs-bridge-official'} };
-    function Assert-BridgeCompileNode {};
-    function Get-BridgeCompileToolchain { throw 'missing setup fixture' };
-    function Test-ObsBridge { throw 'TEST MUST NOT RUN' };
-    Invoke-ObsBridgeTest`), /missing setup fixture/);
-  fs.mkdirSync(path.join(directory, 'native', 'obs-bridge'), { recursive: true });
-  failed(ps(directory, `
-    . ${quote(testScript)};
-    function fixture-ctest.exe { $global:LASTEXITCODE=7 };
-    Test-ObsBridge $fixture 'fixture-ctest.exe' 'custom-preset' ''`), /Native tests.*failed with exit code 7/);
+test('failed new runtime preparation preserves stage evidence without promoting or retrying', () => fixture(directory => {
+  const verifier = require('../scripts/obs-bridge-official');
+  const runtime = path.join(directory, 'official-runtime');
+  const stage = `${runtime}.stage`;
+  patch(verifier, 'prepareOfficialRuntime', () => (inputs, actual) => {
+    assert.equal(inputs, directory); assert.equal(actual, stage);
+    fs.writeFileSync(path.join(stage, 'evidence'), 'failed preparation');
+    throw new Error('prepare failed');
+  }, () => assert.throws(() => official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), /prepare failed/));
+  assert.ok(!fs.existsSync(runtime));
+  assert.equal(fs.readFileSync(path.join(stage, 'evidence'), 'utf8'), 'failed preparation');
+  assert.throws(() => official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), /Incomplete runtime transaction preserved/);
 }));
 
-test('missing selection has no fallback and official selection round-trips without building', windows, () => fixture(directory => {
-  failed(ps(directory, 'Get-ObsBridgeSelection $fixture'), /selection is missing/);
-  passed(ps(directory, `
-    if ((Get-ObsBridgeSelectionHash $fixture) -ne '') { throw 'Missing selection hash' };
-    $binary=Join-Path $fixture 'build-official-30.2.3-ninja';
-    Write-ObsBridgeSelection $fixture 'obs-bridge-official' $binary 'official' '30.2.3' '';
-    $selected=Get-ObsBridgeSelection $fixture;
-    if ($selected.presetName -ne 'obs-bridge-official' -or $selected.binaryDirectory -ne $binary -or $selected.supplier -ne 'official' -or $selected.version -ne '30.2.3') { throw 'Selection mismatch' };
-    if (Test-Path -LiteralPath $binary) { throw 'Selection must not build' }`));
-}));
-
-for (const supplier of ['current', 'streamlabs', 'upstream']) {
-  test(`obsolete ${supplier} selection is rejected but official setup may replace it atomically`, windows, () => fixture(directory => {
-    const local = path.join(directory, '.local');
-    fs.mkdirSync(local);
-    const selection = path.join(local, 'obs-bridge-selection.json');
-    const content = JSON.stringify({ schemaVersion: 1, owner: 'setup-obs-bridge.ps1', presetName: 'obs-bridge-local', binaryDirectory: path.join(directory, 'build-portable'), supplier, version: 'obsolete' });
-    fs.writeFileSync(selection, content);
-    failed(ps(directory, 'Get-ObsBridgeSelection $fixture'), /Obsolete or unsupported bridge selection/);
-    failed(ps(directory, `Write-ObsBridgeSelection $fixture 'obs-bridge-local' $fixture '${supplier}' 'obsolete' (Get-ObsBridgeSelectionHash $fixture)`), /Obsolete or unsupported bridge selection/);
-    failed(ps(directory, 'Write-ObsBridgeSelection $fixture \'obs-bridge-official\' (Join-Path $fixture \'build-official-30.2.3-ninja\') \'official\' \'30.2.3\' \'wrong\''), /selection changed during setup/);
-    assert.equal(fs.readFileSync(selection, 'utf8'), content);
-    passed(ps(directory, `
-      $hash=Get-ObsBridgeSelectionHash $fixture;
-      Write-ObsBridgeSelection $fixture 'obs-bridge-official' (Join-Path $fixture 'build-official-30.2.3-ninja') 'official' '30.2.3' $hash;
-      if ((Get-ObsBridgeSelection $fixture).supplier -ne 'official') { throw 'Official replacement failed' }`));
-    assert.ok(!fs.existsSync(`${selection}.setup-stage`));
-    assert.ok(!fs.existsSync(path.join(directory, 'build-official-30.2.3-ninja')));
-  }));
-}
-
-test('malformed or unowned selection fails closed without replacing the prior selection', windows, () => fixture(directory => {
-  const local = path.join(directory, '.local');
-  fs.mkdirSync(local);
-  const selection = path.join(local, 'obs-bridge-selection.json');
-  for (const content of ['{invalid', JSON.stringify({ schemaVersion: 1 }), JSON.stringify({ schemaVersion: 1, owner: 'user-owned', presetName: 'legacy', binaryDirectory: directory, supplier: 'current', version: 'test' })]) {
-    fs.writeFileSync(selection, content);
-    const error = /ConvertFrom-Json|Invalid/;
-    failed(ps(directory, 'Get-ObsBridgeSelection $fixture'), error);
-    failed(ps(directory, 'Get-ObsBridgeSelectionHash $fixture'), error);
-    failed(ps(directory, 'Write-ObsBridgeSelection $fixture \'obs-bridge-official\' (Join-Path $fixture \'build-official-30.2.3-ninja\') \'official\' \'30.2.3\' \'\''), error);
-    assert.equal(fs.readFileSync(selection, 'utf8'), content);
-    assert.ok(!fs.existsSync(`${selection}.setup-stage`));
-  }
-}));
-
-test('compile and test resolve the official selection without acquiring inputs', windows, () => fixture(directory => {
-  for (const entry of ['compile', 'test']) {
-    passed(ps(directory, `
-      . ${quote(path.join(root, 'scripts', `${entry}-obs-bridge.ps1`))};
-      function Assert-BridgeCompileNode {};
-      function Get-ObsBridgeSelection { @{presetName='obs-bridge-official'} };
-      function Get-BridgeCompileToolchain($root,$preset) {
-        if ($preset -ne 'obs-bridge-official') { throw 'Selected preset ignored' };
-        @{cmake=(Join-Path $PSHOME 'powershell.exe')}
-      };
-      function Build-ObsBridge($root,$cmake,$preset) { if ($preset -ne 'obs-bridge-official') { throw 'Wrong build' } };
-      function Require-File {};
-      function Test-ObsBridge($root,$ctest,$preset,$regex) { if ($preset -ne 'obs-bridge-official') { throw 'Wrong test' } };
-      ${entry === 'compile' ? 'Invoke-ObsBridgeCompile' : 'Invoke-ObsBridgeTest'}`));
-    const content = fs.readFileSync(path.join(root, 'scripts', `${entry}-obs-bridge.ps1`), 'utf8');
-    assert.doesNotMatch(content, /streamlabs|upstream|Get-PinnedDownload|Invoke-ObsBridgeSetup|Invoke-SelectedObsBridgeSetup/);
-  }
-}));
-
-test('compile preserves custom preset and refuses missing setup without acquisition', windows, () => fixture(directory => {
-  passed(ps(directory, `
-    . ${quote(compileScript)} -PresetName 'custom-preset';
-    if ($PresetName -ne 'custom-preset') { throw 'Preset was reset' }`));
-  failed(ps(directory, `
-    . ${quote(compileScript)};
-    function Get-PinnedDownload { throw 'NETWORK MUST NOT RUN' };
-    Get-BridgeCompileToolchain $fixture 'custom-preset'`), /selection is missing/);
-  passed(ps(directory, 'Write-ObsBridgeSelection $fixture \'obs-bridge-official\' (Join-Path $fixture \'build-official-30.2.3-ninja\') \'official\' \'30.2.3\' \'\''));
-  failed(ps(directory, `. ${quote(compileScript)}; Get-BridgeCompileToolchain $fixture 'custom-preset'`), /Preset must match the official setup selection/);
-  failed(ps(directory, `. ${quote(compileScript)}; Get-BridgeCompileToolchain $fixture 'obs-bridge-official'`), /Run pnpm run native:setup first/);
-  const native = path.join(directory, 'native', 'obs-bridge');
-  fs.mkdirSync(native, { recursive: true });
-  fs.writeFileSync(path.join(native, 'CMakeUserPresets.json'), JSON.stringify({
-    version: 3,
-    configurePresets: [{ name: 'obs-bridge-official', binaryDir: path.join(directory, 'build-official-30.2.3-ninja'), vendor: {
-      'n-air-app/obs-bridge-setup/1': { owner: 'setup-obs-bridge.ps1', inputsDirectory: directory },
-      'n-air-app/obs-official-setup/1': { owner: 'setup-obs-official.ps1' },
-    } }],
-  }));
-  failed(ps(directory, `. ${quote(compileScript)}; Get-BridgeCompileToolchain $fixture 'obs-bridge-official'`), /Setup toolchain is missing/);
-}));
-
-for (const version of ['24.22.1', '26.12.1', '24.13.0', '25.0.0', '27.0.0']) {
-  test(`compile checks Node ${version} before building`, windows, () => fixture(directory => {
-    const result = ps(directory, `
-      . ${quote(compileScript)};
-      function node.exe { '{"version":"${version}","arch":"x64","platform":"win32"}'; $global:LASTEXITCODE=0 };
-      Assert-BridgeCompileNode`);
-    if (['24.22.1', '26.12.1'].includes(version)) passed(result);
-    else failed(result, /Use Windows x64 Node.js 24/);
-  }));
-}
-
-{
-  test('native compile builds and stages without compiling application assets', windows, () => fixture(directory => {
-    passed(ps(directory, `
-    . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
-    $script:calls=@();
-    function Get-BridgeConfigureState { @{reuse=$false} };
-    function Save-BridgeConfigureState {};
-    function Get-PresetDocument {
-      @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})}
-    };
-    function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) { $script:calls+=@{exe=$exe;arguments=$arguments;cwd=$cwd;stage=$stage} };
-    Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset';
-    Write-Json (Join-Path $fixture 'calls.json') $script:calls`));
-    const calls = JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8'));
-    assert.deepEqual(calls.map(call => call.arguments), [
-      ['--preset', 'fixture-preset'], ['--build', '--preset', 'fixture-preset'],
-      [path.join(directory, 'bin', 'obs-bridge-package-cli.js'), 'development-stage', path.join(directory, 'build')],
-    ]);
-    assert.deepEqual(calls.map(call => call.cwd), [path.join(directory, 'native', 'obs-bridge'), path.join(directory, 'native', 'obs-bridge'), directory]);
-    assert.deepEqual(calls.map(call => call.exe), ['fixture-cmake.exe', 'fixture-cmake.exe', 'node.exe']);
-  }));
-
-  test('native compile entry point validates before building without requiring pnpm', windows, () => fixture(directory => {
-    const result = ps(directory, `
-    . ${quote(compileScript)};
-    $script:calls=@();
-    function Get-ObsBridgeSelection { $script:calls+='selection'; @{presetName='obs-bridge-official'} };
-    function Assert-BridgeCompileNode { $script:calls+='node' };
-    function Get-BridgeCompileToolchain($root,$preset) {
-      if ($preset -ne 'obs-bridge-official') { throw 'Selected preset ignored' };
-      $script:calls+='toolchain'; @{cmake='fixture-cmake.exe'}
-    };
-    function Get-Command($name) {
-      throw 'PNPM MUST NOT BE REQUIRED'
-    };
-    function Build-ObsBridge($root,$cmake,$preset) {
-      if ($cmake -ne 'fixture-cmake.exe' -or $preset -ne 'obs-bridge-official') { throw 'Build arguments mismatch' };
-      $script:calls+='build'
-    };
-    Invoke-ObsBridgeCompile;
-    Write-Json (Join-Path $fixture 'calls.json') $script:calls`);
-    passed(result);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'calls.json'), 'utf8')),
-      ['selection', 'node', 'toolchain', 'build']);
-    assert.match(result.stdout, /development stage refreshed/);
-    assert.match(result.stdout, /Build N Air assets separately/);
-  }));
-
-  for (const validation of ['Get-ObsBridgeSelection', 'Assert-BridgeCompileNode', 'Get-BridgeCompileToolchain']) {
-    test(`native compile rejects failed ${validation} before building`, windows, () => fixture(directory => {
-      failed(ps(directory, `
-      . ${quote(compileScript)};
-      function Get-ObsBridgeSelection { @{presetName='obs-bridge-official'} };
-      function Assert-BridgeCompileNode {};
-      function Get-BridgeCompileToolchain { @{cmake='fixture-cmake.exe'} };
-      function ${validation} { throw 'validation fixture failure' };
-      function Build-ObsBridge { throw 'BUILD MUST NOT RUN' };
-      Invoke-ObsBridgeCompile`), /validation fixture failure/);
-    }));
-  }
-
-  for (const failedStage of ['Native configure', 'Native build', 'Native stage']) {
-    test(`native compile stops on ${failedStage} failure without running later stages`, windows, () => fixture(directory => {
-      const result = ps(directory, `
-      . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
-      function Get-BridgeConfigureState { @{reuse=$false} };
-      function Save-BridgeConfigureState {};
-      function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
-      function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) {
-        Add-Content -LiteralPath (Join-Path $fixture 'stages.txt') $stage;
-        if ($stage -eq '${failedStage}') { throw 'fixture failure' }
-      };
-      Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset'`);
-      failed(result, /fixture failure/);
-      const stages = fs.readFileSync(path.join(directory, 'stages.txt'), 'utf8').trim().split(/\r?\n/);
-      const expected = ['Native configure', 'Native build', 'Native stage'];
-      assert.deepEqual(stages, expected.slice(0, expected.indexOf(failedStage) + 1));
-    }));
-  }
-}
-
-for (const linkedNode of [false, true]) {
-  test(`configure memo detects changed presets, inputs, recipes, tools and cache (${linkedNode ? 'nvm junction' : 'regular tools'})`, windows, () => fixture(directory => {
-    const native = path.join(directory, 'native', 'obs-bridge');
-    const inputs = path.join(directory, 'inputs');
-    const binary = path.join(directory, 'build');
-    for (const folder of [path.join(native, 'official'), path.join(directory, 'native', 'windows-addon'), inputs, binary,
-      path.join(directory, 'bin'), path.join(directory, 'scripts')]) fs.mkdirSync(folder, { recursive: true });
-    const cmake = path.join(inputs, 'cmake.exe');
-    const files = ['cmake.exe', 'ninja.exe', 'cl.exe', 'node.exe', 'inputs.cmake'];
-    for (const file of files) fs.writeFileSync(path.join(inputs, file), file);
-    const nodeDirectory = path.join(directory, 'nodejs');
-    if (linkedNode) fs.symlinkSync(inputs, nodeDirectory, 'junction');
-    const nodeExecutable = path.join(linkedNode ? nodeDirectory : inputs, 'node.exe');
-    const userPresets = path.join(native, 'CMakeUserPresets.json');
-    fs.writeFileSync(userPresets, JSON.stringify({ version: 3, configurePresets: [{ name: 'fixture-preset', binaryDir: binary,
-      vendor: { 'n-air-app/obs-bridge-setup/1': { owner: 'setup-obs-bridge.ps1', inputsDirectory: inputs } } }] }));
-    fs.writeFileSync(path.join(inputs, 'toolchain.json'), JSON.stringify({ inputsFile: path.join(inputs, 'inputs.cmake'),
-      ninja: path.join(inputs, 'ninja.exe'), compiler: path.join(inputs, 'cl.exe'), nodeExecutable }));
-    const recipe = path.join(native, 'official', 'fixture.cmake');
-    const verifier = path.join(directory, 'bin', 'obs-bridge-fixture.js');
-    const cache = path.join(binary, 'CMakeCache.txt');
-    const base = path.join(native, 'CMakePresets.json');
-    const manifest = path.join(directory, 'scripts', 'obs-fixture-inputs.json');
-    for (const file of [base, path.join(native, 'CMakeLists.txt'), path.join(directory, 'native', 'windows-addon', 'CMakeLists.txt'),
-      recipe, verifier, cache, manifest, path.join(binary, 'build.ninja')]) fs.writeFileSync(file, 'fixture');
-    passed(ps(directory, `
-    . ${quote(compileScript)};
-    $cmake=${quote(cmake)};
-    $initial=Get-BridgeConfigureState $fixture $cmake 'fixture-preset';
-    if ($initial.reuse) { throw 'Unrecorded configure reused' };
-    Save-BridgeConfigureState $initial;
-    if (-not (Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw 'Matching configure not reused' };
-    foreach ($file in @(${[userPresets, base, path.join(inputs, 'inputs.cmake'), recipe, verifier, cmake, nodeExecutable, cache, manifest].map(quote).join(',')})) {
-      $bytes=[IO.File]::ReadAllBytes($file);
-      try {
-        [IO.File]::AppendAllText($file, ' ');
-        if ((Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw "Changed configure reused: $file" }
-      } finally { [IO.File]::WriteAllBytes($file, $bytes) }
-    };
-    ${linkedNode ? `
-    $toolchainPath=${quote(path.join(inputs, 'toolchain.json'))};
-    $bytes=[IO.File]::ReadAllBytes($toolchainPath);
-    try {
-      $toolchain=Get-Content -LiteralPath $toolchainPath -Raw | ConvertFrom-Json;
-      $toolchain.inputsFile=${quote(path.join(nodeDirectory, 'inputs.cmake'))};
-      Write-Json $toolchainPath $toolchain;
-      $rejected=$false;
-      try { Get-BridgeConfigureState $fixture $cmake 'fixture-preset' | Out-Null }
-      catch { if ($_.Exception.Message -notlike 'Refusing reparse point:*') { throw }; $rejected=$true };
-      if (-not $rejected) { throw 'Linked owned input accepted' }
-    } finally { [IO.File]::WriteAllBytes($toolchainPath, $bytes) };` : ''}
-    Remove-Item -LiteralPath ${quote(path.join(binary, 'build.ninja'))};
-    if ((Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw 'Missing Ninja reused' };
-    Write-Utf8 ${quote(path.join(binary, '.nair-configure-state.json'))} '{}';
-    if ((Get-BridgeConfigureState $fixture $cmake 'fixture-preset').reuse) { throw 'Invalid memo reused' }`));
-  }));
-}
-
-for (const failBuild of [false, true]) {
-  test(`compatible configure reuse always builds and ${failBuild ? 'does not save on failure' : 'saves on success'}`, windows, () => fixture(directory => {
-    const result = ps(directory, `
-      . ${quote(compileScript)};
-      function Get-BridgeConfigureState { @{reuse=$true} };
-      function Save-BridgeConfigureState { Add-Content -LiteralPath (Join-Path $fixture 'calls.txt') 'save' };
-      function Get-PresetDocument { @{configurePresets=@(@{name='fixture-preset';binaryDir=(Join-Path $fixture 'build')})} };
-      function Invoke-BridgeCompileCommand($exe,$arguments,$cwd,$stage) {
-        if ($stage -notin @('Native build', 'Native stage')) { throw 'Unexpected configure' };
-        Add-Content -LiteralPath (Join-Path $fixture 'calls.txt') $stage;
-        if ($stage -eq 'Native build') { ${failBuild ? "throw 'build failure'" : ''} }
-      };
-      Build-ObsBridge $fixture 'fixture-cmake.exe' 'fixture-preset'`);
-    if (failBuild) failed(result, /build failure/);
-    else passed(result);
-    assert.deepEqual(fs.readFileSync(path.join(directory, 'calls.txt'), 'utf8').trim().split(/\r?\n/), failBuild ? ['Native build'] : ['Native build', 'save', 'Native stage']);
-  }));
-}
-
-test('command failures propagate and restore the working directory', windows, () => fixture(directory => {
-  failed(ps(directory, `
-    . ${quote(path.join(root, 'scripts', 'compile-obs-bridge.ps1'))};
-    function fixture-command { $global:LASTEXITCODE=7 };
-    $before=(Get-Location).Path;
-    try { Invoke-BridgeCompileCommand 'fixture-command' @() $fixture 'Fixture stage' }
-    finally { if ((Get-Location).Path -ne $before) { throw 'Working directory leaked' } }`), /Fixture stage failed with exit code 7/);
-}));
-
-test('cache rejects wrong SHA256 and size without acquisition', windows, () => fixture(directory => {
-  const bytes = Buffer.from('verified fixture');
-  fs.writeFileSync(path.join(directory, 'fixture.zip'), bytes);
-  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
-  passed(ps(directory, `$input=@{file='fixture.zip';sha256='${sha}';bytes=${bytes.length};url='https://invalid.example/never'}; function curl.exe { throw 'NETWORK MUST NOT RUN' }; Get-PinnedDownload $input $fixture | Out-Null`));
-  failed(ps(directory, `$input=@{file='fixture.zip';sha256='${'0'.repeat(64)}';bytes=${bytes.length};url='https://invalid.example/never'}; function curl.exe { throw 'NETWORK MUST NOT RUN' }; Get-PinnedDownload $input $fixture`), /SHA256 mismatch/);
-  failed(ps(directory, `Assert-Download (Join-Path $fixture 'fixture.zip') '${sha}' ${bytes.length + 1}`), /size mismatch/);
-}));
-
-test('failed acquisition never promotes corrupt staging and cleans its download', windows, () => fixture(directory => {
-  const result = ps(directory, 'function curl.exe { $output=$args[[Array]::IndexOf($args,\'--output\')+1]; Write-Utf8 $output \'bad\'; $global:LASTEXITCODE=0 }; Get-PinnedDownload @{file=\'bad.zip\';sha256=(\'0\'*64);bytes=3;url=\'https://invalid.example/mock\'} $fixture');
-  failed(result, /SHA256 mismatch/);
-  assert.ok(!fs.existsSync(path.join(directory, 'bad.zip')));
-  assert.ok(!fs.existsSync(path.join(directory, 'bad.zip.download')));
-}));
-
-test('official Node checksum must uniquely name the matching x64 SDK', windows, () => fixture(directory => {
-  const sums = path.join(directory, 'node-24.22.1-SHASUMS256.txt');
-  function writeSums(text) {
-    fs.writeFileSync(sums, text);
-    fs.writeFileSync(`${sums}.receipt.json`, JSON.stringify({ bytes: Buffer.byteLength(text), sha256: crypto.createHash('sha256').update(text).digest('hex') }));
-  }
-  writeSums(`${'a'.repeat(64)}  win-arm64/node.lib\n`);
-  failed(ps(directory, "Get-NodeDownload '24.22.1' 'win-x64/node.lib' $fixture 'https://nodejs.org/dist'"), /Missing or ambiguous official Node checksum/);
-  writeSums(`${'a'.repeat(64)}  win-x64/node.lib\n${'b'.repeat(64)}  win-x64/node.lib\n`);
-  failed(ps(directory, "Get-NodeDownload '24.22.1' 'win-x64/node.lib' $fixture 'https://nodejs.org/dist'"), /Missing or ambiguous official Node checksum/);
-}));
-
-test('component receipts detect unknown/modified/partial inputs and resume owned staging', windows, () => fixture(directory => {
-  passed(ps(directory, "$script:inputsRoot=$fixture; New-Item -ItemType Directory (Join-Path $fixture 'sdk.stage') | Out-Null; Write-Utf8 (Join-Path $fixture 'sdk.stage\\partial') 'partial'; Ensure-Component 'sdk' {param($stage) Write-Utf8 (Join-Path $stage 'obs.h') 'header'} | Out-Null; Ensure-Component 'sdk' {throw 'MUST NOT RECREATE'} | Out-Null"));
-  fs.writeFileSync(path.join(directory, 'sdk', 'obs.h'), 'tampered');
-  failed(ps(directory, "$script:inputsRoot=$fixture; Ensure-Component 'sdk' {throw 'MUST NOT RECREATE'}"), /Modified setup input/);
-  fs.unlinkSync(path.join(directory, 'sdk.receipt.json'));
-  failed(ps(directory, "$script:inputsRoot=$fixture; Ensure-Component 'sdk' {throw 'MUST NOT RECREATE'}"), /Required file missing/);
-}));
-
-test('directory promotion preserves hidden git files and never merges a partial destination', windows, () => fixture(directory => {
-  passed(ps(directory, "$stage=Join-Path $fixture 'source.stage'; New-Item -ItemType Directory (Join-Path $stage '.git') | Out-Null; Write-Utf8 (Join-Path $stage '.git\\config') 'git fixture'; (Get-Item -LiteralPath (Join-Path $stage '.git') -Force).Attributes=[IO.FileAttributes]::Directory -bor [IO.FileAttributes]::Hidden; Move-SetupDirectory $stage (Join-Path $fixture 'source')"));
-  assert.equal(fs.readFileSync(path.join(directory, 'source', '.git', 'config'), 'utf8'), 'git fixture');
-  assert.ok(!fs.existsSync(path.join(directory, 'source.stage')));
-  fs.mkdirSync(path.join(directory, 'source.stage'));
-  fs.writeFileSync(path.join(directory, 'source.stage', 'user-file'), 'keep');
-  failed(ps(directory, "Move-SetupDirectory (Join-Path $fixture 'source.stage') (Join-Path $fixture 'source')"), /Refusing existing setup destination/);
-  assert.equal(fs.readFileSync(path.join(directory, 'source.stage', 'user-file'), 'utf8'), 'keep');
-}));
-
-test('shared preset validation preserves schema and unrelated configure/build/test/vendor fields', windows, () => fixture(directory => {
-  const presetPath = path.join(directory, 'presets.json');
-  const other = { name: 'user-preset', generator: 'Ninja', cacheVariables: { KEEP: 'yes' } };
-  const owned = { name: 'obs-bridge-official', vendor: { 'n-air-app/obs-bridge-setup/1': { owner: 'setup-obs-bridge.ps1' } } };
-  const document = { version: 6, configurePresets: [other, owned], buildPresets: [{ name: 'user-build', configurePreset: 'user-preset' }], testPresets: [{ name: 'user-test', configurePreset: 'user-preset' }], vendor: { 'example/test/1': { untouched: true } } };
-  fs.writeFileSync(presetPath, JSON.stringify(document));
-  passed(ps(directory, "Write-Json (Join-Path $fixture 'validated.json') (Get-PresetDocument (Join-Path $fixture 'presets.json') 'obs-bridge-official')"));
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'validated.json'))), document);
-  assert.equal(fs.readFileSync(presetPath, 'utf8'), JSON.stringify(document));
-}));
-
-test('archive traversal is rejected before extraction', windows, () => fixture(directory => {
-  failed(ps(directory, "function tar.exe { if ($args[0] -ne '-tf') { throw 'EXTRACTION MUST NOT RUN' }; '../outside.txt'; $global:LASTEXITCODE=0 }; Expand-VerifiedArchive 'mock.tar.gz' $fixture"), /Unsafe archive entry/);
-}));
-
-function officialSetupScript(directory) {
-  const scripts = path.join(directory, 'scripts');
-  fs.mkdirSync(scripts);
-  for (const file of ['setup-obs-official.ps1', 'obs-bridge-setup-common.ps1', 'acquire-obs-official-assets.ps1', 'obs-official-inputs.json', 'obs-bridge-setup-inputs.json']) {
-    fs.copyFileSync(path.join(root, 'scripts', file), path.join(scripts, file));
-  }
-  return path.join(scripts, 'setup-obs-official.ps1');
-}
-
-for (const version of ['24.22.1', '26.12.1']) {
-  test(`Node ${version} reaches the official unowned-directory guard before acquisition`, windows, () => fixture(directory => {
-    const setup = officialSetupScript(directory);
-    const inputs = path.join(directory, 'obs-official-30.2.3-inputs');
-    fs.mkdirSync(inputs);
-    fs.writeFileSync(path.join(inputs, 'user-file'), 'preserve me');
-    const result = ps(directory, `
-      . ${quote(setup)};
-      function node.exe { '{"version":"${version}","arch":"x64","platform":"win32","execPath":"C:\\\\node\\\\node.exe"}'; $global:LASTEXITCODE=0 };
-      function Get-ObsPinnedTools { throw 'TOOLS MUST NOT RUN' };
-      function git.exe { throw 'CHECKOUT MUST NOT RUN' };
-      function curl.exe { throw 'NETWORK MUST NOT RUN' };
-      Invoke-ObsOfficialSetup -InputsDirectory ${quote(inputs)} -BinaryDirectory (Join-Path $fixture 'build-official-30.2.3-ninja')`);
-    failed(result, /Refusing unowned official inputs/);
-    assert.deepEqual(fs.readdirSync(inputs), ['user-file']);
-    assert.equal(fs.readFileSync(path.join(inputs, 'user-file'), 'utf8'), 'preserve me');
-    assert.ok(!fs.existsSync(path.join(directory, 'build-official-30.2.3-ninja')));
-  }));
-}
-
-for (const version of ['24.13.0', '25.0.0', '27.0.0']) {
-  test(`Node ${version} is rejected before acquisition`, windows, () => fixture(directory => {
-    const setup = officialSetupScript(directory);
-    const result = ps(directory, `
-      . ${quote(setup)};
-      function node.exe { '{"version":"${version}","arch":"x64","platform":"win32","execPath":"C:\\\\node\\\\node.exe"}'; $global:LASTEXITCODE=0 };
-      function Get-ObsPinnedTools { throw 'TOOLS MUST NOT RUN' };
-      function git.exe { throw 'CHECKOUT MUST NOT RUN' };
-      function curl.exe { throw 'NETWORK MUST NOT RUN' };
-      Invoke-ObsOfficialSetup`);
-    failed(result, /Use supported x64 Node 24\/26/);
-    assert.deepEqual(fs.readdirSync(directory), ['scripts']);
-  }));
-}
-
-test('interrupted official source staging preserves both partial checkout and staging', windows, () => fixture(directory => {
-  const setup = officialSetupScript(directory);
-  const inputs = path.join(directory, 'obs-official-30.2.3-inputs');
-  fs.mkdirSync(inputs);
-  for (const name of ['obs-source', 'obs-source.stage']) {
-    fs.mkdirSync(path.join(inputs, name));
-    fs.writeFileSync(path.join(inputs, name, 'user-file'), 'preserve');
-  }
-  const result = ps(directory, `
-    . ${quote(setup)};
-    Write-Json ${quote(path.join(inputs, 'setup-owner.json'))} @{owner='setup-obs-official.ps1';schemaVersion=1;manifestSha256=(Get-ObsManifestHash (Join-Path $fixture 'scripts\\obs-official-inputs.json'));commonManifestSha256=(Get-ObsManifestHash (Join-Path $fixture 'scripts\\obs-bridge-setup-inputs.json'))};
-    function node.exe { '{"version":"24.22.1","arch":"x64","platform":"win32","execPath":"C:\\\\node24\\\\node.exe"}'; $global:LASTEXITCODE=0 };
-    function Get-ObsPinnedTools { throw 'TOOLS MUST NOT RUN' };
-    function git.exe { throw 'CHECKOUT MUST NOT RUN' };
-    function curl.exe { throw 'NETWORK MUST NOT RUN' };
-    Invoke-ObsOfficialSetup -InputsDirectory ${quote(inputs)} -BinaryDirectory (Join-Path $fixture 'build-official-30.2.3-ninja')`);
-  failed(result, /Incomplete official input preserved for inspection/);
-  for (const name of ['obs-source', 'obs-source.stage']) assert.equal(fs.readFileSync(path.join(inputs, name, 'user-file'), 'utf8'), 'preserve');
-  assert.ok(!fs.existsSync(path.join(directory, 'build-official-30.2.3-ninja')));
-}));
-
-test('user-owned/incompatible presets are refused without modifying user files', windows, () => fixture(directory => {
-  const presetPath = path.join(directory, 'presets.json');
-  for (const document of [{ version: 2 }, { version: 3, configurePresets: [{ name: 'obs-bridge-official' }] }, { version: 3, configurePresets: {} }]) {
-    const original = JSON.stringify(document);
-    fs.writeFileSync(presetPath, original);
-    failed(ps(directory, "Get-PresetDocument (Join-Path $fixture 'presets.json') 'obs-bridge-official'"), /Incompatible|user-owned/);
-    assert.equal(fs.readFileSync(presetPath, 'utf8'), original);
-  }
-}));
+// These offline Node suites replace legacy setup/execution fixtures, including
+// ZIP/CRC, paths, inventories, recipes, preset transactions, Node guards,
+// toolchain ownership, configure memo/nvm invalidation and serial CTest failures.
+require('../scripts/native-setup.test.cjs');
+require('../scripts/native-execution.test.cjs');
+require('../scripts/node-runtime-policy.test.cjs');

@@ -1,4 +1,4 @@
-// File-based CLI: Windows PowerShell 5.1 cannot safely forward node -e quotes.
+// Exclusive receipt authoring for current Node acquisition/deployment recipes.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { validateRtvcInputs } = require('./obs-bridge-rtvc');
@@ -8,11 +8,11 @@ const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).d
 function main(args) {
   const [command, inputsPath, ...rest] = args;
   const counts = { 'validate-pins': 0, 'create-input-receipt': 1,
-    'create-rtvc-deploy-receipt': 3, 'create-spout-deploy-receipt': 3 };
+    'create-node-rtvc-deploy-receipt': 3, 'create-node-spout-deploy-receipt': 3 };
   if (!Object.hasOwn(counts, command) || !inputsPath || rest.length !== counts[command]
     || rest.some(value => !value)) throw new Error('Invalid asset receipt arguments');
   const pins = JSON.parse(fs.readFileSync(inputsPath, 'utf8').replace(/^\uFEFF/, ''));
-  const spout = command === 'create-spout-deploy-receipt';
+  const spout = command.endsWith('spout-deploy-receipt');
   if (spout) require('./obs-bridge-official').validateSpoutInputs(pins);
   else validateRtvcInputs(pins);
   if (command === 'validate-pins') return;
@@ -24,6 +24,11 @@ function main(args) {
   if (!input) {
     receipt.builtObsSha256 = obsSha256;
     receipt.deployScriptSha256 = hash(deployScript);
+    const common = require('./obs-bridge-setup-common.cjs');
+    const recipe = common.recipe(spout ? 'spout' : 'rtvc');
+    if (require('node:path').resolve(deployScript) !== require('node:path').join(common.root, recipe.generator)) throw new Error('Invalid Node deploy generator');
+    receipt.generation = 'node-v1';
+    receipt.generatorRecipe = recipe;
     if (!spout) {
       receipt.pluginVersion = pins.pluginVersion;
       receipt.runtimeVersion = pins.runtimeVersion;
