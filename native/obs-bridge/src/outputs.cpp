@@ -53,7 +53,7 @@ namespace
   std::string EncoderId(const std::string &id)
   {
     static const std::map<std::string, std::string> aliases{
-        {"x264", "obs_x264"}, {"x264_lowcpu", "obs_x264"}, {"qsv", "obs_qsv11"}, {"qsv_av1", "obs_qsv11_av1"}, {"nvenc", "ffmpeg_nvenc"}, {"nvenc_hevc", "jim_hevc_nvenc"}, {"nvenc_av1", "jim_av1_nvenc"}, {"amd", "h264_texture_amf"}, {"amd_hevc", "h265_texture_amf"}, {"amd_av1", "av1_texture_amf"}, {"aac", "ffmpeg_aac"}, {"opus", "ffmpeg_opus"}};
+        {"x264", "obs_x264"}, {"x264_lowcpu", "obs_x264"}, {"qsv", "obs_qsv11_v2"}, {"qsv_av1", "obs_qsv11_av1"}, {"nvenc", "ffmpeg_nvenc"}, {"nvenc_hevc", "jim_hevc_nvenc"}, {"nvenc_av1", "jim_av1_nvenc"}, {"amd", "h264_texture_amf"}, {"amd_hevc", "h265_texture_amf"}, {"amd_av1", "av1_texture_amf"}, {"aac", "ffmpeg_aac"}, {"opus", "ffmpeg_opus"}};
     const auto it = aliases.find(id);
     return it == aliases.end() ? id : it->second;
   }
@@ -728,6 +728,7 @@ struct Outputs::Impl
       const bool legacy = config_has_user_value(basic, "SimpleOutput", "NVENCPreset");
       simpleConfig.nvencPreset = bridge_encoder::SavedNvencPreset(modern, legacy, String("SimpleOutput", "NVENCPreset2"));
       simpleConfig.nvencLegacy = legacy ? String("SimpleOutput", "NVENCPreset") : "";
+      simpleConfig.nvencBFrames = Number("SimpleOutput", "NVENCBFrames", 2);
       simpleConfig.qsvPreset = String("SimpleOutput", "QSVPreset");
       simpleConfig.amdPreset = String("SimpleOutput", "AMDPreset");
       const double width = Number("Video", "OutputCX", 1920);

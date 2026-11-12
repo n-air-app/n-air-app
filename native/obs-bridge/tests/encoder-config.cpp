@@ -25,6 +25,7 @@ Properties Nvenc(bool modern = true)
     }
     else
         properties["preset"] = List({"hq", "mq", "hp", "default", "ll", "llhq", "llhp"});
+    properties["bf"] = {Property::Integer, {}};
     return properties;
 }
 int main()
@@ -32,6 +33,7 @@ int main()
     assert(SavedNvencPreset(false, true, "p5").empty());
     assert(SavedNvencPreset(true, true, "p7") == "p7");
     assert(SavedNvencPreset(false, false, "p5") == "p5");
+    assert(SavedNvencPreset(true, true, "").empty());
     const auto properties = Nvenc();
     for (const auto *id : {"jim_nvenc", "jim_hevc_nvenc", "jim_av1_nvenc"})
     {
@@ -60,6 +62,12 @@ int main()
     Json ffmpeg = Json::object();
     NvencPreset(ffmpeg, properties, "ffmpeg_nvenc", "", "mq");
     assert(ffmpeg == Json({{"preset", "mq"}}));
+    for (const auto *id : {"jim_nvenc", "ffmpeg_nvenc"})
+    {
+        Json explicitModern = Json::object();
+        NvencPreset(explicitModern, properties, id, "p3", "llhq");
+        assert(explicitModern == Json({{"preset2", "p3"}}));
+    }
     SimpleConfig config;
     config.advanced = true;
     config.nvencPreset = "p6";
@@ -68,6 +76,32 @@ int main()
     auto settings = SimpleSettings("jim_nvenc", properties, config);
     assert(settings["preset2"] == "p6" && !settings.contains("x264opts"));
     assert(!settings.contains("crf") && !settings.contains("cqp"));
+    assert(config.nvencBFrames == 2 && settings["bf"] == 2);
+    for (const auto *id : {"jim_nvenc", "ffmpeg_nvenc"})
+    {
+        for (int frames : {0, 2, 4})
+        {
+            config.nvencBFrames = frames;
+            assert(SimpleSettings(id, properties, config)["bf"] == frames);
+        }
+        auto missing = properties;
+        missing.erase("bf");
+        assert(!SimpleSettings(id, missing, config).contains("bf"));
+        missing["bf"] = {Property::Boolean, {}};
+        assert(!SimpleSettings(id, missing, config).contains("bf"));
+        config.advanced = false;
+        auto defaults = Json({{"bf", 3}});
+        const auto basic = SimpleSettings(id, properties, config);
+        defaults.update(basic);
+        assert(!basic.contains("bf") && defaults["bf"] == 3);
+        config.advanced = true;
+        config.stream = false;
+        const auto recording = SimpleSettings(id, properties, config);
+        defaults.update(recording);
+        assert(!recording.contains("bf") && defaults["bf"] == 3);
+        config.stream = true;
+    }
+    config.nvencBFrames = 2;
     config.stream = false;
     config.qp = 17;
     settings = SimpleSettings("jim_hevc_nvenc", properties, config);
@@ -82,6 +116,8 @@ int main()
                    {"icq_quality", {Property::Integer, {}}},
                    {"cqp", {Property::Integer, {}}}};
     assert(SimpleSettings("obs_qsv11", qsv, config)["target_usage"] == "TU1");
+    assert(SimpleSettings("obs_qsv11_v2", qsv, config)["target_usage"] == "TU1");
+    assert(!SimpleSettings("obs_qsv11_v2", qsv, config).contains("bf"));
     config.qsvPreset = "balanced";
     assert(SimpleSettings("obs_qsv11", qsv, config)["target_usage"] == "TU4");
     config.qsvPreset = "speed";
@@ -125,11 +161,31 @@ int main()
     assert((VideoCandidates("nvenc", false) == std::vector<std::string>{"ffmpeg_nvenc"}));
     assert((VideoCandidates("ffmpeg_nvenc", true) == std::vector<std::string>{"ffmpeg_nvenc"}));
     assert(VideoCandidates("nvenc_av1", true)[0] == "jim_av1_nvenc");
-    const Json advanced{{"preset2", "custom"}, {"profile", "main10"}, {"unrecognized_supplier_key", 73}};
-    for (const auto *id : {"jim_nvenc", "jim_hevc_nvenc", "jim_av1_nvenc", "h264_texture_amf"})
+    assert(VideoCandidates("qsv", false)[0] == "obs_qsv11_v2");
+    assert(VideoCandidates("qsv", true)[0] == "obs_qsv11_v2");
+    assert(VideoCandidates("obs_qsv11", false)[0] == "obs_qsv11");
+    assert(VideoCandidates("obs_qsv11", true)[0] == "obs_qsv11");
+    const Json advanced{{"preset2", "custom"}, {"profile", "main10"}, {"bf", 3}, {"unrecognized_supplier_key", 73}};
+    for (const auto *id : {"jim_nvenc", "jim_hevc_nvenc", "jim_av1_nvenc", "h264_texture_amf", "obs_qsv11"})
         assert(VideoSettings(id, {}, nullptr, advanced) == advanced);
     int encoder = 0;
     std::vector<std::string> tried;
+    auto qsvCreate = [&](const std::string &id) -> int *
+    {
+        tried.push_back(id);
+        return &encoder;
+    };
+    assert(CreateVideo("qsv", false, [](const auto &id)
+                       { return id == "obs_qsv11_v2"; }, qsvCreate) == &encoder);
+    assert(tried == std::vector<std::string>{"obs_qsv11_v2"});
+    tried.clear();
+    assert(!CreateVideo("qsv", false, [](const auto &id)
+                       { return id == "obs_qsv11"; }, qsvCreate));
+    assert(tried.empty());
+    assert(CreateVideo("obs_qsv11", false, [](const auto &id)
+                       { return id == "obs_qsv11"; }, qsvCreate) == &encoder);
+    assert(tried == std::vector<std::string>{"obs_qsv11"});
+    tried.clear();
     auto create = [&](const std::string &id) -> int *
     {
         tried.push_back(id);

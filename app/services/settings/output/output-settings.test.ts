@@ -13,7 +13,12 @@ function setup(mode: string, encoder: string, fields: Record<string, any>) {
     findSettingValue: jest.fn((_form, _category, key) => values[key]),
     findValidListValue: jest.fn((_form, _category, key) => values[key]),
     findSetting: jest.fn((_form, _category, key) => key === 'Output'
-      ? { options: [{ value: '1920x1080' }] } : key in values ? { value: values[key] } : undefined),
+      ? { options: [{ value: '1920x1080' }] } : key in values ? {
+        value: values[key],
+        options: (key === 'NVENCPreset2' || key === 'preset2'
+          ? ['', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'] : [values[key]])
+          .map(value => ({ value })),
+      } : undefined),
     setSettingValue: jest.fn(),
   };
   return { service, settings: service.settingsService, values };
@@ -25,8 +30,11 @@ describe('OutputSettingsService encoder presets', () => {
     ['Advanced', 'ffmpeg_nvenc', { preset: 'mq' }, 'preset', 'mq'],
     ['Simple', 'nvenc', { NVENCPreset2: 'p6', NVENCPreset: 'hp', Preset: 'veryfast' }, 'NVENCPreset2', 'p6'],
     ['Simple', 'nvenc', { NVENCPreset: 'hq' }, 'NVENCPreset', 'hq'],
+    ['Simple', 'nvenc', { NVENCPreset2: '', NVENCPreset: 'mq' }, 'NVENCPreset', 'mq'],
     ['Advanced', 'obs_qsv11', { target_usage: 'TU1', preset: 'wrong' }, 'target_usage', 'TU1'],
+    ['Advanced', 'obs_qsv11_v2', { target_usage: 'TU7', preset: 'wrong' }, 'target_usage', 'TU7'],
     ['Simple', 'qsv', { QSVPreset: 'quality' }, 'QSVPreset', 'quality'],
+    ['Simple', 'obs_qsv11_v2', { QSVPreset: 'speed' }, 'QSVPreset', 'speed'],
     ['Advanced', 'amd_amf_h264', { QualityPreset: 'speed', Preset: 'wrong' }, 'QualityPreset', 'speed'],
     ['Advanced', 'h264_texture_amf', { preset: 'balanced', Preset: 'wrong' }, 'preset', 'balanced'],
     ['Simple', 'amd', { AMDPreset: 'quality', Preset: 'wrong' }, 'AMDPreset', 'quality'],
@@ -44,6 +52,13 @@ describe('OutputSettingsService encoder presets', () => {
     const { service, settings } = setup('Advanced', 'jim_nvenc', {});
     service.setStreamingEncoderSettings({ mode: 'Advanced', streaming: { encoder: EEncoderFamily.jim_nvenc } }, { preset: 'p5' });
     expect(settings.setSettingValue).not.toHaveBeenCalled();
+  });
+
+  test('selects a modern NVENC preset while retaining the legacy field', () => {
+    const { service, settings } = setup('Simple', 'nvenc', { NVENCPreset2: '', NVENCPreset: 'mq' });
+    service.setStreamingEncoderSettings({ mode: 'Simple', streaming: { encoder: EEncoderFamily.nvenc } }, { preset: 'p3' });
+    expect(settings.setSettingValue).toHaveBeenCalledWith('Output', 'NVENCPreset2', 'p3');
+    expect(settings.setSettingValue).not.toHaveBeenCalledWith('Output', 'NVENCPreset', 'p3');
   });
 
   test('refreshes the registered schema after changing encoder', () => {
@@ -72,6 +87,7 @@ describe('OutputSettingsService encoder presets', () => {
     ['jim_hevc_nvenc', EEncoderFamily.jim_nvenc], ['jim_av1_nvenc', EEncoderFamily.jim_nvenc],
     ['h265_texture_amf', EEncoderFamily.amd], ['av1_texture_amf', EEncoderFamily.amd],
     ['obs_qsv11_av1', EEncoderFamily.qsv],
+    ['obs_qsv11_v2', EEncoderFamily.qsv],
   ])('recognizes %s without treating it as x264', (id, family) => {
     expect(obsEncoderToEncoderFamily(id)).toBe(family);
   });

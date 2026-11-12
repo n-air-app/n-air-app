@@ -160,6 +160,7 @@ namespace bridge_encoder
         bool lowCpu = false;
         int bitrate = 2500;
         int qp = 23;
+        int nvencBFrames = 2;
         std::string preset = "veryfast", profile = "main", x264Options;
         std::string nvencPreset, nvencLegacy, qsvPreset, amdPreset;
     };
@@ -192,6 +193,8 @@ namespace bridge_encoder
                         config.stream ? (config.advanced ? config.nvencLegacy : "") : "hq");
             Set(data, properties, "profile", Hevc(id) || Av1(id) ? "main" : config.stream ? config.profile
                                                                                           : "high");
+            if (config.stream && config.advanced)
+                Set(data, properties, "bf", config.nvencBFrames);
             if (!config.stream)
                 Set(data, properties, "cqp", config.qp);
         }
@@ -235,7 +238,7 @@ namespace bridge_encoder
             return independentRecording
                        ? std::vector<std::string>{"jim_nvenc", "ffmpeg_nvenc"}
                        : std::vector<std::string>{"ffmpeg_nvenc"};
-        static const std::map<std::string, std::string> aliases{{"x264", "obs_x264"}, {"x264_lowcpu", "obs_x264"}, {"qsv", "obs_qsv11"}, {"qsv_av1", "obs_qsv11_av1"}, {"nvenc_hevc", "jim_hevc_nvenc"}, {"nvenc_av1", "jim_av1_nvenc"}, {"amd", "h264_texture_amf"}, {"amd_hevc", "h265_texture_amf"}, {"amd_av1", "av1_texture_amf"}};
+        static const std::map<std::string, std::string> aliases{{"x264", "obs_x264"}, {"x264_lowcpu", "obs_x264"}, {"qsv", "obs_qsv11_v2"}, {"qsv_av1", "obs_qsv11_av1"}, {"nvenc_hevc", "jim_hevc_nvenc"}, {"nvenc_av1", "jim_av1_nvenc"}, {"amd", "h264_texture_amf"}, {"amd_hevc", "h265_texture_amf"}, {"amd_av1", "av1_texture_amf"}};
         const auto it = aliases.find(requested);
         return {it == aliases.end() ? requested : it->second};
     }

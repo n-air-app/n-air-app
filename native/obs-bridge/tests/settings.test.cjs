@@ -42,7 +42,7 @@ function parameter(settings, name) {
   return found;
 }
 
-test('Legacy NVENC forms remain truthful across reads, saves and fresh backends without shadow defaults', () => {
+test('Legacy NVENC forms preserve semantics until an explicit modern update across fresh backends', t => {
   const directory = path.join(__dirname, `.settings-nvenc-${randomUUID()}`);
   mkdirSync(directory);
   const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
@@ -65,12 +65,30 @@ test('Legacy NVENC forms remain truthful across reads, saves and fresh backends 
     assert.equal(preset.currentValue, value);
     const choices = preset.values.flatMap(item => Object.values(item));
     assert.ok(choices.includes(value), `Saved ${value} must not display the first choice`);
-    assert.deepEqual(choices, name === 'NVENCPreset'
-      ? ['mq', 'hq', 'hp', 'default', 'll', 'llhq', 'llhp']
-      : ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']);
-    const other = name === 'NVENCPreset' ? 'NVENCPreset2' : 'NVENCPreset';
-    assert.ok(!form.data.flatMap(group => group.parameters).some(p => p.name === other));
+    if (name === 'NVENCPreset') {
+      assert.deepEqual(choices, ['mq', 'hq', 'hp', 'default', 'll', 'llhq', 'llhp']);
+      const modern = parameter(form, 'NVENCPreset2');
+      assert.equal(modern.currentValue, '');
+      const modernChoices = modern.values.flatMap(item => Object.values(item));
+      assert.equal(modernChoices[0], '');
+      assert.ok(modernChoices.includes('p3'));
+    } else {
+      assert.ok(choices.includes('p3') && !choices.includes(''));
+      assert.ok(!form.data.flatMap(group => group.parameters).some(p => p.name === 'NVENCPreset'));
+    }
     return form;
+  }
+  function availableForm(settings, name, value, encoder) {
+    const id = encoder === 'nvenc' ? 'ffmpeg_nvenc' : encoder;
+    const registered = session.request('substream.enumEncoderTypes', []).encoders.video.some(item => item.id === id);
+    if (!registered) {
+      assert.throws(() => settings.OBS_settings_getSettings('Output'), {
+        code: 'settings_dependency_unavailable', message: 'NVENC preset properties are unavailable',
+      });
+      t.diagnostic(`${id} is not registered; hardware-independent encoder-config covers its translation`);
+      return null;
+    }
+    return verify(settings, name, value);
   }
   try {
     const encoders = ['nvenc', 'jim_nvenc', 'ffmpeg_nvenc'];
@@ -80,8 +98,15 @@ test('Legacy NVENC forms remain truthful across reads, saves and fresh backends 
       writeFileSync(path.join(directory, 'basic.ini'),
         `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=${encoder}\nUseAdvanced=true\nNVENCPreset=${legacy}\n`);
       let settings = start();
+      const original = readFileSync(path.join(directory, 'basic.ini'));
+      if (!availableForm(settings, 'NVENCPreset', legacy, encoder)) {
+        assert.deepEqual(readFileSync(path.join(directory, 'basic.ini')), original);
+        stop();
+        continue;
+      }
       verify(settings, 'NVENCPreset', legacy);
       const form = verify(settings, 'NVENCPreset', legacy);
+      assert.deepEqual(readFileSync(path.join(directory, 'basic.ini')), original);
       settings.OBS_settings_saveSettings('Output', form.data);
       const saved = readFileSync(path.join(directory, 'basic.ini'), 'utf8');
       assert.match(saved, new RegExp(`^NVENCPreset=${legacy}\\r?$`, 'm'));
@@ -94,18 +119,31 @@ test('Legacy NVENC forms remain truthful across reads, saves and fresh backends 
       verify(settings, 'NVENCPreset', 'llhq');
       assert.doesNotMatch(readFileSync(path.join(directory, 'basic.ini'), 'utf8'), /^NVENCPreset2=/m);
       stop();
+      settings = start();
+      const modern = verify(settings, 'NVENCPreset', 'llhq');
+      parameter(modern, 'NVENCPreset2').currentValue = 'p3';
+      settings.OBS_settings_saveSettings('Output', modern.data);
+      verify(settings, 'NVENCPreset2', 'p3');
+      const updated = readFileSync(path.join(directory, 'basic.ini'), 'utf8');
+      assert.match(updated, /^NVENCPreset2=p3\r?$/m);
+      assert.match(updated, /^NVENCPreset=llhq\r?$/m);
+      stop();
+      settings = start();
+      const restarted = verify(settings, 'NVENCPreset2', 'p3');
+      settings.OBS_settings_saveSettings('Output', restarted.data);
+      verify(settings, 'NVENCPreset2', 'p3');
+      stop();
     }
-    for (const [saved, expected] of [['', 'p5'], ['NVENCPreset2=p7\nNVENCPreset=hp\n', 'p7']]) {
+    for (const [saved, name, expected] of [
+      ['', 'NVENCPreset2', 'p5'],
+      ['NVENCPreset2=p7\nNVENCPreset=hp\n', 'NVENCPreset2', 'p7'],
+      ['NVENCPreset2=\nNVENCPreset=mq\n', 'NVENCPreset', 'mq'],
+    ]) {
       writeFileSync(path.join(directory, 'basic.ini'),
         `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=nvenc\nUseAdvanced=true\n${saved}`);
       let settings = start();
-      let form;
-      try {
-        form = verify(settings, 'NVENCPreset2', expected);
-      } catch (error) {
-        // NVENC is not registered on machines without supported NVIDIA hardware.
-        if (error.code !== 'settings_dependency_unavailable' ||
-          error.message !== 'NVENC preset properties are unavailable') throw error;
+      const form = availableForm(settings, name, expected, 'nvenc');
+      if (!form) {
         assert.match(readFileSync(path.join(directory, 'basic.ini'), 'utf8'), /StreamEncoder=nvenc/);
         stop();
         continue;
@@ -113,7 +151,118 @@ test('Legacy NVENC forms remain truthful across reads, saves and fresh backends 
       settings.OBS_settings_saveSettings('Output', form.data);
       stop();
       settings = start();
-      verify(settings, 'NVENCPreset2', expected);
+      verify(settings, name, expected);
+      stop();
+    }
+    assert.deepEqual(callbackErrors, []);
+  } finally {
+    session?.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Simple hardware settings preserve NVENC B-frames and map current QSV without requiring encoder initialization', t => {
+  const directory = path.join(__dirname, `.settings-hardware-${randomUUID()}`);
+  mkdirSync(directory);
+  const config = path.join(directory, 'basic.ini');
+  const { BridgeSession, NativeBridgeTransport, createSettingsFacade } = loadModules();
+  const callbackErrors = [];
+  let session;
+  function start() {
+    session = new BridgeSession(randomUUID(),
+      new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000),
+      error => callbackErrors.push(error));
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    return createSettingsFacade(session).NodeObs;
+  }
+  function stop() {
+    session.request('backend.destroy', []);
+    session.close();
+  }
+  function has(settings, name) {
+    return settings.data.flatMap(group => group.parameters).some(p => p.name === name);
+  }
+  try {
+    for (const encoder of ['nvenc', 'jim_nvenc', 'ffmpeg_nvenc']) {
+      writeFileSync(config, `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=${encoder}\nUseAdvanced=false\nNVENCBFrames=4\n`);
+      let settings = start();
+      const registered = session.request('substream.enumEncoderTypes', []).encoders.video;
+      const id = encoder === 'nvenc' ? 'ffmpeg_nvenc' : encoder;
+      let form = settings.OBS_settings_getSettings('Output');
+      assert.equal(has(form, 'NVENCBFrames'), false);
+      settings.OBS_settings_saveSettings('Output', form.data);
+      assert.match(readFileSync(config, 'utf8'), /^NVENCBFrames=4\r?$/m);
+      stop();
+      settings = start();
+      form = settings.OBS_settings_getSettings('Output');
+      assert.equal(has(form, 'NVENCBFrames'), false);
+      assert.match(readFileSync(config, 'utf8'), /^NVENCBFrames=4\r?$/m);
+      if (!registered.some(item => item.id === id)) {
+        t.diagnostic(`${id} is not registered; saved B-frames preserved with advanced controls disabled`);
+        stop();
+        continue;
+      }
+      parameter(form, 'UseAdvanced').currentValue = true;
+      settings.OBS_settings_saveSettings('Output', form.data);
+      form = settings.OBS_settings_getSettings('Output');
+      const frames = parameter(form, 'NVENCBFrames');
+      assert.equal(frames.type, 'OBS_PROPERTY_INT');
+      assert.equal(frames.currentValue, 4);
+      assert.equal(frames.minVal, 0);
+      assert.equal(frames.maxVal, 4);
+      assert.equal(frames.stepVal, 1);
+      for (const invalid of [-1, 5, 1.5, '0']) {
+        const changed = structuredClone(form);
+        parameter(changed, 'NVENCBFrames').currentValue = invalid;
+        const before = readFileSync(config);
+        assert.throws(() => settings.OBS_settings_saveSettings('Output', changed.data), { code: 'invalid_argument' });
+        assert.deepEqual(readFileSync(config), before);
+        assert.equal(parameter(settings.OBS_settings_getSettings('Output'), 'NVENCBFrames').currentValue, 4);
+      }
+      for (const value of [0, 2, 4]) {
+        parameter(form, 'NVENCBFrames').currentValue = value;
+        settings.OBS_settings_saveSettings('Output', form.data);
+        assert.match(readFileSync(config, 'utf8'), new RegExp(`^NVENCBFrames=${value}\\r?$`, 'm'));
+        stop();
+        settings = start();
+        form = settings.OBS_settings_getSettings('Output');
+        assert.equal(parameter(form, 'NVENCBFrames').currentValue, value);
+      }
+      parameter(form, 'StreamEncoder').currentValue = 'x264';
+      settings.OBS_settings_saveSettings('Output', form.data);
+      form = settings.OBS_settings_getSettings('Output');
+      assert.equal(has(form, 'NVENCBFrames'), false);
+      settings.OBS_settings_saveSettings('Output', form.data);
+      assert.match(readFileSync(config, 'utf8'), /^NVENCBFrames=4\r?$/m);
+      stop();
+      writeFileSync(config, `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=${encoder}\nUseAdvanced=true\n`);
+      settings = start();
+      assert.equal(parameter(settings.OBS_settings_getSettings('Output'), 'NVENCBFrames').currentValue, 2);
+      stop();
+    }
+    // Form/persistence do not create an encoder or start output. QSV may be
+    // absent on this machine; only assert registration-dependent choices if present.
+    for (const encoder of ['qsv', 'obs_qsv11_v2', 'obs_qsv11']) {
+      writeFileSync(config, `[Audio]\nDisableAudioDucking=false\n[SimpleOutput]\nStreamEncoder=${encoder}\nUseAdvanced=true\nQSVPreset=balanced\nNVENCBFrames=3\n`);
+      let settings = start();
+      const registered = session.request('substream.enumEncoderTypes', []).encoders.video;
+      let form = settings.OBS_settings_getSettings('Output');
+      const options = parameter(form, 'StreamEncoder').values;
+      const values = options.flatMap(item => Object.values(item));
+      assert.equal(values.includes('obs_qsv11'), false);
+      assert.equal(values.includes('obs_qsv11_v2'), false);
+      assert.equal(values.filter(value => value === 'qsv').length,
+        registered.some(item => item.id === 'obs_qsv11_v2') ? 1 : 0);
+      assert.equal(parameter(form, 'QSVPreset').currentValue, 'balanced');
+      assert.equal(has(form, 'NVENCBFrames'), false);
+      parameter(form, 'QSVPreset').currentValue = 'quality';
+      settings.OBS_settings_saveSettings('Output', form.data);
+      stop();
+      settings = start();
+      form = settings.OBS_settings_getSettings('Output');
+      assert.equal(parameter(form, 'StreamEncoder').currentValue, encoder);
+      assert.equal(parameter(form, 'QSVPreset').currentValue, 'quality');
+      assert.match(readFileSync(config, 'utf8'), /^NVENCBFrames=3\r?$/m);
       stop();
     }
     assert.deepEqual(callbackErrors, []);

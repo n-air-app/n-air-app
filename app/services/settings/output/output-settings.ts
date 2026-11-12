@@ -1,3 +1,4 @@
+import { IObsListInput } from 'components/obs/inputs/ObsInput';
 import { Inject } from 'services/core/injector';
 import { Service } from 'services/core/service';
 import { ISettingsSubCategory, SettingsService } from 'services/settings';
@@ -159,6 +160,7 @@ export function obsEncoderToEncoderFamily(
       return EEncoderFamily.x264;
     case EObsSimpleEncoder.qsv:
     case EObsAdvancedEncoder.obs_qsv11:
+    case 'obs_qsv11_v2':
     case 'obs_qsv11_av1':
     case 'obs_qsv11_hevc':
     case 'qsv_av1':
@@ -266,7 +268,7 @@ export class OutputSettingsService extends Service {
     const simple = this.settingsService.findSettingValue(output, 'Untitled', 'Mode') === 'Simple';
     const preset = presetFields(encoder, simple)
       .map(key => this.settingsService.findValidListValue(output, 'Streaming', key))
-      .find(item => item !== undefined) ?? '';
+      .find(item => item !== undefined && item !== '') ?? '';
 
     const bitrate: number = (this.settingsService.findSettingValue(output, 'Streaming', 'bitrate') as number)
       || (this.settingsService.findSettingValue(output, 'Streaming', 'VBitrate') as number);
@@ -427,7 +429,10 @@ export class OutputSettingsService extends Service {
       // the legacy supplier field. Never create a key absent from the form.
       const output = this.settingsService.getSettingsFormData('Output');
       const key = presetFields(encoder, currentSettings.mode === 'Simple')
-        .find(field => this.settingsService.findSetting(output, 'Streaming', field) != null);
+        .find(field => {
+          const setting = this.settingsService.findSetting(output, 'Streaming', field) as IObsListInput<string> | undefined;
+          return setting?.options?.some(option => option.value === settingsPatch.preset);
+        });
       if (key) this.settingsService.setSettingValue('Output', key, settingsPatch.preset);
     }
 

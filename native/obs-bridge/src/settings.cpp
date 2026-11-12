@@ -1,6 +1,7 @@
 #include "obs-adapter.hpp"
 #include "settings.hpp"
 #include "startup-settings.hpp"
+#include "encoder-config.hpp"
 #include <windows.h>
 #include <dshow.h>
 #include <shlobj.h>
@@ -786,6 +787,7 @@ namespace bridge_settings
       config_set_default_string(config, "SimpleOutput", "ABitrate", "160");
       config_set_default_bool(config, "SimpleOutput", "UseAdvanced", false);
       config_set_default_bool(config, "SimpleOutput", "EnforceBitrate", true);
+      config_set_default_int(config, "SimpleOutput", "NVENCBFrames", 2);
       const std::pair<const char *, const char *> advancedStrings[] = {{"Encoder", "obs_x264"}, {"RecEncoder", "none"}, {"RecType", "Standard"}, {"RecFormat", "mp4"}, {"RecAEncoder", "aac"}, {"RecSplitFileType", "Time"}};
       for (const auto &pair : advancedStrings)
         config_set_default_string(config, "AdvOut", pair.first, pair.second);
@@ -835,7 +837,7 @@ namespace bridge_settings
           }
           else if (value == "obs_x264")
             value = "x264";
-          else if (value == "obs_qsv11")
+          else if (value == "obs_qsv11_v2")
             value = "qsv";
           else if (value == "ffmpeg_nvenc")
             value = "nvenc";
@@ -942,13 +944,13 @@ namespace bridge_settings
         {
           add(streaming, "EnforceBitrate", Bool, "Enforce streaming service bitrate limits");
           const auto encoder = ConfigText(config, section, "StreamEncoder");
-          if (encoder == "qsv" || encoder == "obs_qsv11")
+          if (encoder == "qsv" || encoder == "obs_qsv11" || encoder == "obs_qsv11_v2")
             add(streaming, "QSVPreset", List, "Encoder Preset (higher = less CPU)", Options({"speed", "balanced", "quality"}));
           else if (encoder == "amd" || encoder == "h264_texture_amf")
             add(streaming, "AMDPreset", List, "Encoder Preset (higher = less CPU)", Options({"speed", "balanced", "quality"}));
           else if (encoder == "nvenc" || encoder == "jim_nvenc" || encoder == "ffmpeg_nvenc")
           {
-            const bool legacy = !config_has_user_value(config, section, "NVENCPreset2") && config_has_user_value(config, section, "NVENCPreset");
+            const bool legacy = ConfigText(config, section, "NVENCPreset2").empty() && config_has_user_value(config, section, "NVENCPreset");
             if (legacy)
             {
               // OBS 30 hides the legacy plugin property, but still accepts these
@@ -957,17 +959,18 @@ namespace bridge_settings
               add(streaming, "NVENCPreset", List, "Encoder Preset (higher = less CPU)",
                   Options({"mq", "hq", "hp", "default", "ll", "llhq", "llhp"}));
             }
-            else
-            {
-              Properties properties(obs_get_encoder_properties("ffmpeg_nvenc"), obs_properties_destroy);
-              auto *preset = properties ? obs_properties_get(properties.get(), "preset2") : nullptr;
-              if (!preset)
-                throw Failure("settings_dependency_unavailable", "NVENC preset properties are unavailable");
-              auto choices = Json::array();
-              for (size_t i = 0; i < obs_property_list_item_count(preset); ++i)
+            const auto id = bridge_encoder::VideoCandidates(encoder, false).front();
+            Properties properties(obs_get_encoder_properties(id.c_str()), obs_properties_destroy);
+            auto *preset = properties ? obs_properties_get(properties.get(), "preset2") : nullptr;
+            if (!preset || obs_property_get_type(preset) != OBS_PROPERTY_LIST || obs_property_list_format(preset) != OBS_COMBO_FORMAT_STRING)
+              throw Failure("settings_dependency_unavailable", "NVENC preset properties are unavailable");
+            auto choices = legacy ? Json::array({{{"Use legacy preset", ""}}}) : Json::array();
+            for (size_t i = 0; i < obs_property_list_item_count(preset); ++i)
+              if (!obs_property_list_item_disabled(preset, i))
                 choices.push_back({{obs_property_list_item_name(preset, i), obs_property_list_item_string(preset, i)}});
-              add(streaming, "NVENCPreset2", List, "Encoder Preset (higher = less CPU)", choices);
-            }
+            streaming.push_back(Parameter("NVENCPreset2", List, "Encoder Preset (higher = less CPU)",
+                                          legacy ? "" : ConfigText(config, section, "NVENCPreset2"), StringList, choices, enabled));
+            add(streaming, "NVENCBFrames", "OBS_PROPERTY_INT", "B-frames", Json::array(), 0, 4);
           }
           else
           {
@@ -1091,6 +1094,15 @@ namespace bridge_settings
       ValidateAgainst(groups, schema);
       const bool advanced = mode == "Advanced";
       const char *section = advanced ? "AdvOut" : "SimpleOutput";
+      if (!advanced)
+        for (const auto &group : groups)
+          for (const auto &parameter : group.at("parameters"))
+            if (parameter.at("name") == "NVENCBFrames")
+            {
+              const auto value = parameter.at("currentValue").get<int64_t>();
+              if (value < 0 || value > 4)
+                throw Failure("invalid_argument", "NVENC B-frames must be between 0 and 4");
+            }
       Json stream = Json::object(), record = Json::object();
       if (advanced)
       {
@@ -1134,6 +1146,11 @@ namespace bridge_settings
         {
           const auto &parameter = groups[i]["parameters"][j];
           const auto name = Text(parameter.at("name"));
+          // Merely saving a legacy form must not create a modern shadow value.
+          // An explicit nonempty modern selection is persisted and takes priority.
+          if (!advanced && name == "NVENCPreset2" && Text(parameter.at("currentValue")).empty() &&
+              config_has_user_value(config, section, "NVENCPreset"))
+            continue;
           if (j >= pluginStart)
           {
             if (!encoderChanged)
