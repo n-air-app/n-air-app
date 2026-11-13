@@ -36,8 +36,7 @@ process.env.NAIR_OBS_BACKEND = 'bridge';
 ////////////////////////////////////////////////////////////////////////////////
 const electron = require('electron');
 
-const { app, BrowserWindow, ipcMain, dialog, webContents, shell, crashReporter, net } =
-  electron;
+const { app, BrowserWindow, ipcMain, dialog, webContents, shell, crashReporter } = electron;
 const path = require('node:path');
 const fs = require('node:fs');
 const obsOfficialConfig = require('./native/obs-bridge/scripts/obs-official-config.cjs');
@@ -203,21 +202,11 @@ function getCookieFiles() {
 }
 
 async function clearCookies() {
-  // 読み込めている場合はファイルを消してもメモリから書き戻してしまうため、メモリ上のクッキーを先に削除する
+  // DB files were reset before Chromium opened them. Never unlink the live DB:
+  // subsequent Cookie writes must keep the compatible schema created at startup.
   const session = getAppSession();
   await session.clearStorageData({ storages: ['cookies'] });
-  session.flushStorageData();
-
-  // 読み込めていない場合は上記でも消えないので、実ファイルを削除する
-  const files = getCookieFiles();
-  console.log('clear cookies: ', files);
-  for (const file of files) {
-    try {
-      removePathWithRetry(file);
-    } catch (e) {
-      console.error('failed to delete cookie file', file, e);
-    }
-  }
+  await session.cookies.flushStore();
 }
 
 async function recollectUserSessionCookie() {
@@ -320,7 +309,9 @@ if (gotTheLock) {
     const { prepareCookieMigration } = require('./main-process/cookie-migration');
     cookieMigration = prepareCookieMigration(getCookieFiles()[0], process.argv.includes('--clearCookies'));
   } catch (error) {
-    console.error('Cookie migration preparation failed; continuing without migration:', error);
+    console.error('Cookie migration preparation failed:', error);
+    dialog.showErrorBox('Cookieの移行に失敗しました', 'ログイン情報を保護するため起動を中止します。Cookie DBとバックアップを確認してください。');
+    app.exit(1);
   }
 }
 
@@ -1290,7 +1281,11 @@ function initialize() {
      * @returns {Promise<import('./app/util/fetchViaMainProcess.ts').MainProcessFetchResponse>}
      * */
     async (_e, url, options) => {
-      return fetchViaElectronNet(net, url, options);
+      // net.fetch は常にデフォルトセッションの cookie jar を使うため、dev-hosts ビルドでは
+      // 本番側の user_session が混ざって dev サーバーに送られ 401 になる。
+      // アプリ用セッション(dev-hosts では persist:dev-hosts)で通信する。本番ビルドは従来と同じデフォルトセッション。
+      const appNet = { fetch: (u, o) => getAppSession().fetch(u, o) };
+      return fetchViaElectronNet(appNet, url, options);
     },
   );
 }

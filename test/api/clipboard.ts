@@ -9,7 +9,8 @@ import { getApiClient } from '../helpers/api-client';
 import { SceneBuilder } from '../helpers/scene-builder';
 import { afterAppStart, test, useWebdriver } from '../helpers/webdriver';
 
-useWebdriver({ restartAppAfterEachTest: false });
+// These tests cover N Air's internal copy buffer, not OS text/file pasting.
+useWebdriver({ restartAppAfterEachTest: false, appArgs: '--fake-system-clipboard' });
 
 let sceneBuilder: SceneBuilder;
 let getNode: (name: string) => SceneItemNode;
