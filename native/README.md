@@ -50,8 +50,8 @@ renderer と CMake も同じ manifest を参照します。履歴保存用の旧
 5. 実際の依存更新では `../CLAUDE.md` の手順に従い、setup → native compile と、
    native test・アプリ起動・E2E・パッケージの受入確認を区別して実施します。
    setup/compile にテストを組み込まず、開発ビルド成功を配布受入成功とは扱いません。
-6. strict packaging は開発 runtime と別に準備します。license review と製品受入が完了するまで
-   `licenseReview.releaseReady: false` を維持します。
+6. strict packaging は開発 runtime と別に準備します。厳密検証済みの公式配布 manifest は
+   `licenseReview.releaseReady: true` とし、開発用 manifest は false のまま配布を禁止します。
 
 設定の集約だけを行う変更では、固定 manifest の bytes と取得済み生成物を変更しません。
 詳細な生成物・配布方針は [OBS bridge packaging](../docs/obs-bridge-packaging.md) を参照してください。

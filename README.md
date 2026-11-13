@@ -139,8 +139,9 @@ manifest の hash 検証済み addon パスを設定し、不在・改変・ロ�
 hash 検証して asar 外へ配置します。`NAIR_OBS_BACKEND=bridge` の opt-in は不要です。
 `nair_windows.node` も必須の検証・配置対象で、継承された `NAIR_WINDOWS_ADDON` は
 検証済み配布先の絶対パスで上書きします。旧パッケージや build 直下への fallback はありません。
-取得・native build は自動実行しません。ライセンスと対応ソースのレビューは未受入で、
-`licenseReview.releaseReady: false` を維持し、公開・社内配布・リリース処理は阻止します。
+取得・native build は自動実行しません。厳密検証済みの公式配布 manifest は
+`licenseReview.releaseReady: true` とし、公開・社内配布・リリース処理を利用できます。
+開発用 runtime の配布禁止と、配布資産・来歴の検証は維持します。
 `package:local` はローカル検証用であり、配布受入の完了を意味しません。
 入力、main 接続 API、installer 不要の検証、未受入項目は [配布資産の手順](docs/obs-bridge-packaging.md) を参照してください。
 

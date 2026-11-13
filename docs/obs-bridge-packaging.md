@@ -25,8 +25,8 @@ compile/start/test/E2E/配布に旧 supplier や OSN への暗黙の fallback �
 `pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
 停止しており、実際の依存インストール完了は未確認です。旧 `crash-handler` は既に撤去済みです。
 
-公開受入は未完了で `licenseReview.releaseReady: false` を維持します。公開・社内配布設定と
-release script は阻止し、`package:local` のローカル検証だけを許可します。
+厳密検証済みの公式配布 manifest は `licenseReview.releaseReady: true` とし、公開・社内配布設定と
+release script を利用できます。開発用 runtime は配布不可で、来歴・全資産の検証は維持します。
 **撤去の実装済み状態と、クリーンインストール・native 受入は区別します。**
 `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止しました。
 ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功は未確認です。
@@ -131,7 +131,7 @@ helper／manifest 全 hash／VST・Qt・qwindows 同梱／fixture 除外を改�
 パッケージに対する Node 受入は `vst-runtime.test.cjs` と NDI／motion／missing／Spout
 のみを隔離プロファイルで実行し、自作 fixture は build の絶対パスから読み込みます
 （配布しません）。native build／CTest の再実行や install は必要ありません。
-第三者 VST の互換性と再配布／対応ソース受入は未完了で、`releaseReady: false` を維持します。
+第三者 VST の互換性は未検証です。公式配布 manifest の配布許可は、この実動作受入を証明しません。
 
 ### VST 対応版のローカル実パッケージ受入（2026-11-06）
 
@@ -203,8 +203,8 @@ data/locales、license ファイル、NDI SDK headers の埋込 notices を保�
 生成／更新／解放を要求し、欠如時は未登録を検証します。motion は登録、既定値、
 生成／更新／解放を検証します。sender/output を生成せず、画面／カメラ受信しません。
 モジュール初期化による NDI discovery は固定上流の挙動です。
-実映像受信、送出、motion の実アニメーション、再配布／対応ソース受入は未検証であり、
-`releaseReady: false` は変更しません。
+実映像受信、送出、motion の実アニメーションは未検証であり、
+公式パッケージの配布許可とは別に動作受入が必要です。
 
 ### 今後のプラグイン上流化方針（2026-11-12）
 
@@ -229,7 +229,7 @@ data/locales、license ファイル、NDI SDK headers の埋込 notices を保�
 必要な改変ソースをこのリポジトリで管理する場合は、出典・固定 revision・license と
 上流との差分を明示します。取得元や recipe の変更は新しい正規の provenance として
 検証し、既存の inputs/build を保持します。既存 receipt の書換えで検証を回避しません。
-Motion → Spout → NDI の順に独立して受け入れ、`licenseReview.releaseReady: false` を維持します。
+Motion → Spout → NDI の順に独立して受け入れます。現在の配布許可を将来の供給元変更の受入へ流用しません。
 
 別案の「未改変 Streamlabs 配布 DLL をそのまま使用」は、手元の3アーカイブから
 採取した8 DLL で Windows loader による検証を行いました。公式 OBS 30.2.3 の
@@ -379,8 +379,8 @@ Existing stages or altered/unknown trees are not overwritten or repaired.
 The CTest
 `spout-official-runtime` checks plugin registration and inactive source
 creation/release without selecting an external sender. Actual sender video,
-alpha, reconnect behavior and corresponding-source acceptance remain manual
-verification items; `releaseReady: false` is unchanged.
+alpha and reconnect behavior remain manual verification items;
+publication permission does not establish runtime acceptance.
 
 Setup/configure/package verify input inventories, clean source pins, pinned
 archive sizes/hashes, and re-extract both official/dependency archives into
@@ -394,12 +394,12 @@ I/O at configure/package time. A partial runtime stage is preserved for inspecti
 and is never silently merged/deleted. Setup may reuse only fixed, fully verified
 local cache archives, never arbitrary extracted trees.
 
-**Experimental / releaseReady: false.** Stock API limitations and missing
+**Runtime acceptance remains incomplete.** Stock API limitations and missing
 Streamlabs extensions remain; upstream parity, browser/plugin startup, RTVC ABI,
 recording/replay/streaming, shutdown and installed output still require native
-and manual acceptance. Official archive notices are preserved, but complete
-corresponding sources and redistribution review are not claimed complete.
-Do not use this supplier as a release replacement or downgrade saved profiles.
+and manual acceptance. Strict official packages allow publication and preserve
+official archive notices, source pins and owned patches. Publication permission
+does not establish functional parity; do not downgrade saved profiles.
 
 ## 性能差の是正（履歴：2026-11-05）
 
@@ -487,7 +487,8 @@ OSN／crash-handler の node_modules は配布対象から除外します。
 `nair_windows.node` は必須資産として asar 外の `resources/obs-bridge/` に配置し、
 manifest の SHA256 と inventory を検証します。不在・改変はエラーです。
 main の環境設定は継承された `NAIR_WINDOWS_ADDON` を検証済み配布先の絶対パスで上書きします。
-公開・社内構成は `assertPublicationReady` で停止し、local 構成だけが未受入資産のローカル検証を許可します。
+公開・社内構成は `assertPublicationReady` で厳密検証済み公式パッケージを許可し、
+開発用／非公式／配布不可 manifest を拒否します。local 構成は公開せずローカル検証に使用します。
 この処理は SDK / 依存物の取得・インストール・CMake / native build を行いません。
 アドオンは通信専用 N-API、libobs は別プロセス `obs_backend.exe` です。
 
@@ -600,8 +601,8 @@ WSH/WMIによる通常CTestのプロセス確認はPowerShellを起動せず、�
 
 オフラインの `official-setup` CTestは成功しました。Node版の実setup・native再ビルド・
 一連の起動・配布検証は未実施であり、回帰テスト成功を実環境の受入とは扱いません。
-公式構成の機能互換・実環境の録画／配信・配布版の受入検証は未完了で、
-`licenseReview.releaseReady: false` を維持します。旧供給元での成功記録を公式構成の検証結果として扱わないでください。
+公式構成の機能互換・実環境の録画／配信・配布版の受入検証は未完了です。
+配布許可と動作受入を区別し、旧供給元での成功記録を公式構成の検証結果として扱わないでください。
 
 ### native生成物のクリア
 
@@ -839,15 +840,15 @@ Electron / installer の全 build、製品 UI 起動、配信動作、署名・�
 local package は `package:local` を使用します。`NAIR_OBS_BACKEND=bridge` の指定は不要です。
 既存 `package:*` は bin 依存 install を含むので、取得禁止環境の試験では実行しません。
 
-## ライセンス / 権利表示と未受入
+## ライセンス / 権利表示
 
 現行の公式構成は、公式 provenance と component ごとの検証済み license inventory を
 配布 manifest に記録します。以下の2026-10-30の inventory と不足一覧は、削除済みの
 Streamlabs mux／full SDK 構成を調査した歴史的記録です。記載された旧 SDK／runtime／
 ローカル証跡は現行の入力ではなく、旧 full-product／MUX-SDK／upstream の手順・ファイルは
 現行リポジトリにありません。旧調査結果を公式配布資産の版数・来歴・告知の証明に流用しません。
-公式構成も対応ソース・推移依存・第三者 SDK 条件と実配布物を別途レビューする必要があり、
-`licenseReview.releaseReady: false` を維持します。
+現行の厳密検証済み公式パッケージは配布可能です。原典告知、固定入力と変更 patch は保持し、
+以下の旧構成の不足一覧を現行公式構成の公開阻止条件に流用しません。
 
 N Air 本体は repository `LICENSE` の GPL-3.0、OBS 原典は SDK `COPYING` の GPL-2.0-or-later です。
 SDK source 内で見つかったすべての LICENSE / COPYING / NOTICE / COPYRIGHT、AUTHORS、COMMITMENT を
@@ -909,8 +910,8 @@ UTF-16 の DLL import 一覧であり、license 本文ではありません。�
 告知が見つかったことと許諾条件が満たされたことを分離し、manifest は
 `completeSources=false` と `releaseReady=false` を維持します。
 
-manifest の `licenseReview.releaseReady=false` は未受入を明示します。現行の公式専用構成では
-`publish` と更新 channel の公開を無効化し、ローカル検証用に限定します。
-公開・社内の electron-builder 構成と release script は、build skip を含め gate で停止します。
-この module は法的な配布許可を認定しません。原典だけでは依存ライセンスの完全性を保証できないため、
-上記を解消してレビューするまで公開・社内配布を行ってはいけません。
+現行の厳密検証済み公式配布 manifest は `licenseReview.releaseReady=true` を持ちます。
+公開・社内の electron-builder 構成と release script は、開発用／非公式／配布不可 manifest を
+build skip を含め拒否します。`package:local` は引き続き公開しません。
+component 入力・provenance・既存 receipt の値は変更せず、package 単位の配布許可と区別します。
+配布 manifest の値は法的条件の自動判定や製品動作の受入結果を意味しません。

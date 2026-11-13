@@ -12,7 +12,7 @@
 - start／channel／dev は検証済み bridge launcher、test は公式 E2E stage に接続済み。前提資産は `native:setup` → `native:compile` → `compile` で準備し、`pnpm start` で公式 stage を起動する。
 - 起動の検証のみは `pnpm start --check-only`、stage 更新は `pnpm start --refresh-stage`、隔離は `pnpm start --profile-path path`。`--build-directory path` は公式選択と一致させ、`--node-directory path` は対応する Windows x64 Node のディレクトリを指定する。`--windows-native` は互換用 no-op。旧 PowerShell 起動スクリプトと `native:start` は廃止済み。
 - `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止。ローカルの OSN／crash-handler ディレクトリはないが、クリーンインストール成功と撤去後の native 再ビルド／CTest／E2E／新配布物の受入は未確認。
-- 既存 provenance 不整合と入力・build は保全し、receipt 書換えで回避しない。`licenseReview.releaseReady: false` を維持する。
+- 既存 provenance 不整合と入力・build は保全し、receipt 書換えで回避しない。現行の厳密検証済み公式パッケージの配布許可は、開発用や再導入する構成には適用しない。
 - 現行の手順：[OBS bridge の公式 prebuilt 構成と配布資産](obs-bridge-packaging.md)。
 - 旧 OSN の再導入は別の [OSN 復元ガイド](obs-osn-restore.md)。本資料の source supplier 復元とは異なる。
 

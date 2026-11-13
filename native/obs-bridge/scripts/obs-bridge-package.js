@@ -268,7 +268,7 @@ function prepareOfficialPackage(build, runtime, options) {
   const manifest = { version: 1, backend: 'bridge', supplier: 'official', runtimeDirectory: 'runtime/bin/64bit',
     sdk: { repository: verified.pins.source.repository, tag: verified.pins.source.tag,
       sdkSourceCommit: verified.pins.source.commit, provenance: verified.provenance },
-    licenseReview: { releaseReady: false, notice: 'licenses/PACKAGING-NOTICES.md' },
+    licenseReview: { releaseReady: true, notice: 'licenses/PACKAGING-NOTICES.md' },
     files: assets.map(({ path: file, sha256 }) => ({ path: file, sha256 })) };
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
   return { assets, manifest, manifestBytes, manifestSha256: hash(manifestBytes) };

@@ -21,7 +21,7 @@ E2E/new packaging after removal remain unverified. The 2026-11-10 native rebuild
 succeeded; the latest full CTest run passed 37/38, with an intermittent setup
 selection-file replacement failure still unresolved. Existing provenance
 mismatches must remain visible; preserve inputs/build trees and never rewrite receipts.
-`licenseReview.releaseReady: false` remains mandatory. Use the `native:*` workflow
+Strict official packages use `licenseReview.releaseReady: true`; development stages remain non-publishable. Use the `native:*` workflow
 below to prepare/build the prerequisites for normal startup and testing.
 Historical restoration is documented in [docs/obs-osn-restore.md](docs/obs-osn-restore.md);
 it is not a supported fallback or an instruction to reinstall OSN alone.
@@ -110,7 +110,7 @@ Missing selections and obsolete `current`/`streamlabs`/`upstream` selections req
 Bridge E2E and packaging also use the official runtime only; an explicit packaging build path does not restore old suppliers.
 An explicit packaging/E2E build path can be verified independently of the selection file;
 compile/start/test still require the official setup selection and matching paths/presets.
-Official parity and full runtime acceptance remain incomplete; `licenseReview.releaseReady: false` is mandatory.
+Official parity and full runtime acceptance remain incomplete; publication permission does not establish runtime acceptance.
 Changed hashed recipes/verifiers can invalidate existing provenance. Preserve inputs/build trees before fresh setup;
 never rewrite ownership receipts or repair runtime bytes to bypass verification.
 After the 2026-11-09 VST editor restriction removal, backend build and 158 unit tests passed,
@@ -156,8 +156,8 @@ Setup-generated inputs and local presets are not committed. See [docs/obs-bridge
 ```bash
 pnpm run compile:production     # Production build
 pnpm run package:local          # Local package verification from an existing official build
-pnpm run package                # Stable distribution: blocked pending release review
-pnpm run package:public-unstable  # Unstable distribution: blocked pending release review
+pnpm run package                # Stable distribution from a verified strict official build
+pnpm run package:public-unstable  # Unstable distribution from a verified strict official build
 pnpm run install:dist            # Install + launch whatever installer is already in dist/ unattended (any package:* output)
 pnpm run package:local:install   # compile:production + package:local + install:dist chained
 ```
@@ -166,8 +166,9 @@ pnpm run package:local:install   # compile:production + package:local + install:
 
 Packaging always verifies/stages the official bridge; `NAIR_OBS_BACKEND=bridge`
 is no longer an opt-in requirement. It does not acquire inputs or build native products.
-Public and internal configurations and the release script are gated by
-`licenseReview.releaseReady: false`; local packaging is not publication acceptance.
+Public and internal configurations and the release script require a strict official
+package with `licenseReview.releaseReady: true`; development packages remain rejected.
+Local packaging never enables publication. Input/component receipts are unchanged.
 RTVC is acquired independently with pinned hashes; Spout helpers/locales come from
 pinned plugin/SDK sources, never the installed OSN package.
 

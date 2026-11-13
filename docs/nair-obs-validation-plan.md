@@ -17,7 +17,7 @@ OSN 依存撤去の実装を、性能・機能同等性の受入完了と扱わ�
 - `pnpm start --check-only` は起動・プロファイル作成なしで stage を検証し、`pnpm start --refresh-stage` は同じ build の更新を反映する。`--build-directory path` は公式選択と一致させ、`--node-directory path` は対応する Windows x64 Node のディレクトリを指定する。`--windows-native` は互換用 no-op。起動オプションは kebab-case に統一し、旧 PowerShell 起動スクリプトと `native:start` は廃止済み。
 - setup成功時だけ `.local/obs-bridge-selection.json` を更新する。compileは検証済みstageを更新し、startはそのstageを検証・再利用する。選択欠落・旧供給元の選択はsetupが必要で、旧runtimeへのfallbackはない。
 - **旧Streamlabs portable／mux SDK／本家OBSの全ソース構築経路は廃止済み**。`native:setup:upstream` や `build-portable` を現行手順として使用しない。現行の構築・起動・配布条件は [配布設計](./obs-bridge-packaging.md) と `CLAUDE.md` を参照する。
-- 公式runtimeの全機能同等化・受入は未完了で、`licenseReview.releaseReady: false` を維持する。旧構成でのPASSは現行構成の受入結果に流用しない。
+- 公式runtimeの全機能同等化・受入は未完了。厳密検証済み公式パッケージの配布許可と動作受入を区別し、旧構成でのPASSは現行構成の受入結果に流用しない。
 - 配布は環境変数の opt-in なしで公式 bridge を検証・同梱する。公開・社内配布設定と release script は阻止し、local package の検証だけを許可する。
 - 今回の撤去後の native 再ビルド／CTest／E2E／新配布物の受入は未確認。2026-11-09 の VST 制限撤去後の backend build と unit 158件成功、CTest configure の `derived source owner mismatch`、古い `dist` は今回の撤去後の成功証拠ではない。既存 provenance 不整合は保持し、input／build を全 inventory/hash 付きで保全して fresh setup する。receipt 書換えで検証を迂回しない。
 - 旧 OSN の型・runtime・既定値・配布・追加資産・guard を協調して再導入する歴史的参照は [OSN 復元ガイド](obs-osn-restore.md) に分離する。旧経路を現行の fallback として扱わない。

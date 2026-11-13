@@ -3,7 +3,7 @@ const path = require('path');
 
 const config = require('./stable.config.js');
 
-// Local acceptance is allowed while releaseReady is false; never enable publication.
+// Local packaging never enables publication.
 delete config.beforePack;
 config.productName += '(Local)';
 delete config.publish;

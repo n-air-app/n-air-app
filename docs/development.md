@@ -48,7 +48,7 @@ native・配布受入の完了ではありません。旧 `crash-handler` は既
 撤去後の native 再ビルド／CTest／E2E／配布受入も未確認で、過去の成功や既存 `dist` は今回の証拠ではありません。
 過去の `-WindowsNative` opt-in による実機確認も、必須既定構成の新たな実起動・配布受入ではありません。
 既存 provenance 不整合は保持し、pin／verifier 変更時は入力・build 全体を保全して fresh setup します。
-receipt を書き換えず、`licenseReview.releaseReady: false` を維持してください。
+receipt を書き換えず、開発用 runtime の配布禁止と厳密な来歴検証を維持してください。
 
 ## 環境変数
 
@@ -171,7 +171,7 @@ dev-hosts は本番ドメイン（`*.nicovideo.jp` 等）を dev 環境ドメイ
 
 `dev-hosts.json` がプロジェクトルートに存在する状態でパッケージビルドを行うと、自動的に asar にバンドルされます:
 
-既存の公式 build が必要です。社内版の例は公開 gate 解除後の用途説明で、現在は阻止されます。
+厳密検証済みの既存公式 build が必要です。社内版は `INTERNAL_PUBLISH_URL` を指定します。
 インストーラー実行は UAC 確認と既存インストールへの影響があるため、人間が立ち会って行ってください。
 
 ```bash
@@ -227,10 +227,10 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 
 公式 bridge の既存 build が前提です。追加入力の取得・native build は配布処理では行いません。
 `NAIR_OBS_BACKEND=bridge` の opt-in は不要で、OSN／crash-handler は配布対象から除外します。
-`licenseReview.releaseReady: false` の間は **公開版・社内版の構成と release script は阻止**されます。
-下表の配布用スクリプト名は残っていますが、実行可能な公開手順ではありません。`package:local` のみ
-ローカル検証用として許可され、署名・インストール・完全な対応ソース受入を代替しません。
-前掲の社内版 dev-hosts 例も公開ゲート解除後の用途説明であり、現在の実行指示ではありません。
+厳密検証済みの公式配布 manifest は `licenseReview.releaseReady: true` となり、
+公開版・社内版の構成と release script を利用できます。開発用 runtime は配布できません。
+`package:local` は公開せずローカル検証に使用します。配布可能な設定であることと、
+署名・インストール・実配信などの製品動作の検証成功は区別してください。
 
 | スクリプト                       | 用途                                                                                                            |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------- |

@@ -100,8 +100,6 @@ const config = {
 };
 
 if (bridgePackage) {
-  // No publisher is enabled until the official runtime release review is complete.
-  config.publish = null;
   config.extraMetadata.nairObsBackend = 'bridge';
   config.extraMetadata.nairObsBridge = {
     directory: 'obs-bridge',

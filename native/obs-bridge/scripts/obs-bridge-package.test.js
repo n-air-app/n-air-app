@@ -117,7 +117,7 @@ test.each(['obs-official-30.2.3-inputs', 'obs-official-node-30.2.3-inputs', 'cus
   const plan = prepareBridgePackage({ build, runtime });
   expect(verifyOfficialRuntime).toHaveBeenCalledWith(configured.directory, path.join(build, 'official-runtime'));
   expect(plan.manifest.supplier).toBe('official');
-  expect(plan.manifest.licenseReview.releaseReady).toBe(false);
+  expect(plan.manifest.licenseReview.releaseReady).toBe(true);
   expect(fs.readFileSync(configured.inputsFile)).toEqual(before);
   expect(plan.manifestSha256).toBe(prepare().manifestSha256);
 });
@@ -343,7 +343,7 @@ test('packaging includes the startup module and its relative dependencies', () =
 test('copies complete assets outside asar and resolves relocated main environment', () => {
   const plan = prepare();
   const directory = copyBridgePackage(plan, resources);
-  expect(verifyPackagedBridge(directory, plan.manifestSha256).licenseReview.releaseReady).toBe(false);
+  expect(verifyPackagedBridge(directory, plan.manifestSha256).licenseReview.releaseReady).toBe(true);
   expect(fs.readFileSync(path.join(directory, 'runtime', 'bin', '64bit', 'resources', 'roboto.png'), 'utf8')).toBe('resources/roboto.png');
   const environment = { PATH: 'untouched', NAIR_OBS_BRIDGE_ADDON: 'override' };
   expect(configurePackagedBridgeEnvironment(resources, metadata(plan), environment)).toBe(true);
@@ -393,7 +393,7 @@ test('deployment omits OBS frontend UI and symbols only after full verification 
     expect(fs.readFileSync(path.join(directory, 'runtime', relative), 'utf8')).toBe(relative);
   }
   for (const file of files) expect(hash(fs.readFileSync(file.from))).toBe(file.sha256);
-  expect(verifyPackagedBridge(directory, plan.manifestSha256).licenseReview.releaseReady).toBe(false);
+  expect(verifyPackagedBridge(directory, plan.manifestSha256).licenseReview.releaseReady).toBe(true);
   // Trimming must never hide a verification failure in an omitted asset.
   verifyOfficialRuntime.mockImplementation(() => { throw new Error('official origin mismatch bin/64bit/obs64.exe'); });
   expect(prepare).toThrow(/official origin mismatch/);
@@ -551,7 +551,7 @@ test('rejects escaping manifest paths even when its digest is supplied', () => {
   expect(() => verifyPackagedBridge(directory, hash(bytes))).toThrow(/unsafe manifest path/);
 });
 
-test('all builder channels default to official bridge; only local packaging bypasses the publication gate', async () => {
+test('official builder channels retain their publishers; local packaging never publishes', async () => {
   const previous = process.env.NAIR_OBS_BACKEND;
   const previousPublish = process.env.INTERNAL_PUBLISH_URL;
   const plan = prepare();
@@ -562,12 +562,28 @@ test('all builder channels default to official bridge; only local packaging bypa
       process.env.INTERNAL_PUBLISH_URL = 'https://example.invalid';
       let config;
       jest.isolateModules(() => { config = require(`../../../electron-builder/${name}.config`); });
-      expect(config.publish).toBeFalsy();
+      const urls = {
+        stable: 'https://n-air-app.nicovideo.jp/download/windows',
+        unstable: 'https://n-air-app.nicovideo.jp/download/windows-unstable',
+        'internal-stable': 'https://example.invalid/windows',
+        'internal-unstable': 'https://example.invalid/windows-unstable',
+      };
       expect(config.extraMetadata.nairObsBackend).toBe('bridge');
       expect(config.extraMetadata.nairObsBridge.manifestSha256).toBe(plan.manifestSha256);
       expect(config.files).toEqual(expect.arrayContaining(['!node_modules/obs-studio-node/**', '!node_modules/crash-handler/**']));
-      if (name === 'local') expect(config.beforePack).toBeUndefined();
-      else await expect(config.beforePack()).rejects.toThrow(/publication is blocked/);
+      if (name === 'local') {
+        expect(config.publish).toBeFalsy();
+        expect(config.beforePack).toBeUndefined();
+      } else {
+        expect(config.publish).toMatchObject({ provider: 'generic', url: urls[name] });
+        await expect(config.beforePack()).resolves.toBeUndefined();
+        plan.manifest.licenseReview.releaseReady = false;
+        try {
+          await expect(config.beforePack()).rejects.toThrow(/publication is blocked/);
+        } finally {
+          plan.manifest.licenseReview.releaseReady = true;
+        }
+      }
     }
     for (const backend of ['osn', 'invalid']) {
       process.env.NAIR_OBS_BACKEND = backend;
@@ -584,13 +600,21 @@ test('all builder channels default to official bridge; only local packaging bypa
   }
 });
 
-test('official fixture cannot be published while release review remains false', () => {
+test('strict official packages allow publication without changing their manifest', () => {
   const plan = prepare();
   const before = Buffer.from(plan.manifestBytes);
-  expect(plan.manifest.licenseReview.releaseReady).toBe(false);
-  expect(() => assertPublicationReady(plan)).toThrow(/publication is blocked/);
+  expect(plan.manifest.licenseReview.releaseReady).toBe(true);
+  expect(() => assertPublicationReady(plan)).not.toThrow();
   expect(plan.manifestBytes).toEqual(before);
-  expect(plan.manifest.licenseReview.releaseReady).toBe(false);
+  expect(plan.manifest.licenseReview.releaseReady).toBe(true);
+});
+
+test.each([
+  { supplier: 'official', licenseReview: { releaseReady: false } },
+  { supplier: 'official' },
+  { supplier: 'streamlabs', licenseReview: { releaseReady: true } },
+])('publication rejects an unapproved or unofficial manifest: %j', manifest => {
+  expect(() => assertPublicationReady({ manifest })).toThrow(/publication is blocked/);
 });
 
 test('development stages are rejected by strict verification, configuration, copying and publication', () => {

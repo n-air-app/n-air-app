@@ -15,7 +15,7 @@ start／channel／dev は bridge launcher、test は公式 E2E stage に接続�
 ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功と
 撤去後の native 再ビルド／CTest／E2E／新配布物の受入は未確認です。
 既存 provenance 不整合と入力・build を保全し、receipt の書換えで回避しません。
-`licenseReview.releaseReady: false` は維持します。
+現行の厳密検証済み公式パッケージは配布可能です。開発用 runtime の配布禁止と来歴検証は維持します。
 
 ## 参照する Git 履歴
 
