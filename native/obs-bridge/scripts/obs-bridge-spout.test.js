@@ -524,7 +524,8 @@ test('official build is source-only, pinned, verified before compilation and dep
   const recipe = fs.readFileSync(path.join(official, 'spout-build.cmake'), 'utf8');
   expect(recipe).toContain('source/win-spout.cpp');
   expect(recipe).toContain('source/win-spout-source.cpp');
-  expect(recipe).toContain('add_custom_target(obs_official_spout_inputs DEPENDS');
+  expect(recipe).toContain('add_custom_target(obs_official_spout_inputs)');
+  expect(recipe).toContain('add_dependencies(obs_official_spout_inputs obs_official_inputs)');
   expect(recipe).toContain('add_dependencies(obs_official_spout obs_official_spout_inputs)');
   expect(recipe).toContain('obs_official_libobs');
   expect(recipe).toContain('SpoutLibrary.lib');
@@ -533,7 +534,10 @@ test('official build is source-only, pinned, verified before compilation and dep
   expect(deployment).toContain('add_custom_command(OUTPUT');
   expect(deployment).not.toMatch(/add_custom_target\([^\n]+\n\s+COMMAND/);
   expect(recipe).not.toMatch(/handle_aborts|ExternalProject|FetchContent/);
-  expect(fs.readFileSync(path.join(official, 'official-runtime.cmake'), 'utf8')).toContain('14[.]44[.]35207');
+  const configuration = fs.readFileSync(path.join(official, 'official-runtime.cmake'), 'utf8');
+  expect(configuration).toMatch(/string\(JSON official_msvc_version GET "\$\{official_pins\}" toolchain msvcVersion\)/);
+  expect(configuration).toMatch(/string\(REPLACE "\." "\[\.\]" official_msvc_pattern "\$\{official_msvc_version\}"\)/);
+  expect(require('./obs-official-inputs.json').toolchain.msvcVersion).toBe('14.44.35207');
   expect(fs.readFileSync(path.join(official, '..', 'CMakeLists.txt'), 'utf8')).toContain('add_dependencies(obs_backend obs_official_spout_runtime)');
 });
 
@@ -550,7 +554,9 @@ test('incremental graph verifies changed inputs and deploys changed modules once
     expect(plugins).toContain(`$<TARGET_FILE:obs_official_${target}>`);
   }
   expect(plugins.indexOf('record-spout')).toBeLessThan(plugins.indexOf('" record '));
-  expect(plugins.indexOf('" record ')).toBeLessThan(plugins.indexOf('-E touch'));
+  const recordIndex = plugins.indexOf('" record ');
+  const touchIndex = plugins.indexOf('-E touch', recordIndex);
+  expect(touchIndex).toBeGreaterThan(recordIndex);
   expect(plugins).toContain('official_runtime_dependencies');
   expect(plugins).toContain('official_inputs_stamp');
 });

@@ -24,12 +24,19 @@ test.each(['valid', 'changed', 'missing', 'extra', 'deploy failure', 'input fail
       verifyInputs = checkInputs;
       expectedRuntime = expected;
       provenance = () => ({ obsSha256: 'fixture' });
-      verifyUpstreamRtvc = () => {};
       verifyOfficialSpout = () => [];
       verifySpoutBuild = () => {};
-      readJson = file => file.endsWith('rtvc-inputs.json') ? { files: [] } : JSON.parse(fs.readFileSync(file, 'utf8'));
     `, {
-      require: name => name === './obs-bridge-plugins' ? plugins : actualRequire(name),
+      require: name => {
+        if (name === './obs-bridge-plugins') return plugins;
+        if (name === './obs-bridge-rtvc') return { verifyUpstreamRtvc: () => {} };
+        if (name === 'node:fs') return {
+          ...fs,
+          readFileSync: (file, ...args) => String(file).endsWith('rtvc-inputs.json')
+            ? '{"files":[]}' : fs.readFileSync(file, ...args),
+        };
+        return actualRequire(name);
+      },
       module, Buffer, __filename: filename, __dirname, checkInputs, expected,
     });
     try {
