@@ -565,7 +565,11 @@ Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMak
   初回、receipt がない stage、ビルド先変更時は新規配置します。同じビルド先の更新は
   `native:compile` または `pnpm start --refresh-stage` で反映します。
   検証失敗時に旧 stage、ビルド直下、別供給元へフォールバックしません。
-  起動中は lease が stage 更新を防ぎます。異常終了後の手動除去前に lease の PID を確認してください。
+  起動中は lease が stage 更新を防ぎます。Windows では異常終了後も `pnpm start` を再実行できます。
+  lease の PID が終了済みで、同じ Electron と stage 内の実行ファイルが動いていないことを
+  Windows PowerShell/CIM で確認してから、残った lease だけを自動回収します。
+  使用中・確認失敗・不正な lease は削除せず、理由を表示して停止します。
+  更新途中の `.obs-bridge-pending` / `.obs-bridge-previous` は自動削除しません。
 - `pnpm start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
   隔離には `pnpm start --profile-path .local\nair-obs\manual-profile` を使います（保存先はその `nair-client` 配下）。
   `NAIR_CACHE_DIR` は `--profile-path` なしでは無視します。`pnpm start --check-only` は起動・プロファイル作成なしの検証です。

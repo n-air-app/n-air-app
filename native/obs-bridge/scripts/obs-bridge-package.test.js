@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const childProcess = require('node:child_process');
 
 jest.mock('./obs-bridge-official', () => ({
   ...jest.requireActual('./obs-bridge-official'),
@@ -695,6 +696,134 @@ test('development stage refreshes assets, removes obsolete files and leases duri
     expect(fs.readFileSync(path.join(result.directory, 'nair_windows.node'), 'utf8')).toBe('windows addon');
   });
   expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+const windowsTest = process.platform === 'win32' ? test : test.skip;
+
+function exitedPid() {
+  const result = childProcess.spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' });
+  expect(result.status).toBe(0);
+  return Number(result.stdout.trim());
+}
+
+function recoverLease(electron = path.join(fixture, 'unused-electron.exe')) {
+  return childProcess.spawnSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', path.join(__dirname, 'recover-stage-lease.ps1'),
+    '-Resources', resources, '-Electron', electron,
+  ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+}
+
+windowsTest('startup recovers an abandoned lease, verifies the stage and releases the new lease', () => {
+  const options = { build, resources, reuseExisting: true };
+  withDevelopmentStage(options, () => {});
+  const lease = path.join(resources, '.obs-bridge-lease');
+  put(lease, JSON.stringify({ pid: exitedPid() }));
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const launch = jest.fn(() => {
+    expect(JSON.parse(fs.readFileSync(lease, 'utf8')).pid).toBe(process.pid);
+    expect(() => withDevelopmentStage(options, jest.fn())).toThrow(/in use by launcher PID/);
+    return 7;
+  });
+  try {
+    expect(withDevelopmentStage(options, launch)).toBe(7);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('recovered an abandoned lease'));
+    expect(fs.existsSync(lease)).toBe(false);
+  } finally { warning.mockRestore(); }
+});
+
+windowsTest('recovery refuses a live lease owner without changing its lease', () => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  const bytes = JSON.stringify({ pid: process.pid });
+  put(lease, bytes);
+  const result = recoverLease();
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toMatch(/in use by launcher PID/);
+  expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
+});
+
+windowsTest('recovery refuses a surviving application even when the launcher has exited', () => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  const bytes = JSON.stringify({ pid: exitedPid() });
+  put(lease, bytes);
+  const result = recoverLease(process.execPath);
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toMatch(/Stage may still be in use/);
+  expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
+});
+
+windowsTest('recovery refuses a surviving executable inside the stage', async () => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  const bytes = JSON.stringify({ pid: exitedPid() });
+  put(lease, bytes);
+  const executable = path.join(resources, 'obs-bridge', 'runtime', 'obs_backend.exe');
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  fs.copyFileSync(process.execPath, executable);
+  const child = childProcess.spawn(executable, ['-e', 'console.log("ready"); setTimeout(() => {}, 15000)'], {
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  });
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      child.stdout.once('data', resolve);
+      child.once('error', reject);
+      child.once('exit', () => reject(new Error('Stage fixture exited before readiness')));
+    });
+    const result = recoverLease();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/Stage may still be in use by obs_backend.exe/);
+    expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
+  } finally {
+    child.kill();
+    await exited;
+  }
+});
+
+windowsTest.each(['', '{', '{}', '{"pid":0}', '{"pid":"123"}'])('recovery preserves an invalid lease: %j', bytes => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  put(lease, bytes);
+  const launch = jest.fn();
+  expect(() => withDevelopmentStage({ build, resources }, launch)).toThrow(/cannot recover the existing lease/);
+  expect(launch).not.toHaveBeenCalled();
+  expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
+});
+
+windowsTest('failed process inspection preserves the lease and prevents launch', () => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  const bytes = JSON.stringify({ pid: exitedPid() });
+  put(lease, bytes);
+  const spawn = jest.spyOn(childProcess, 'spawnSync').mockReturnValue({ status: 1, stderr: 'CIM access denied' });
+  // Reload to capture the mocked inspection call without altering real filesystem verification.
+  const launch = jest.fn();
+  try {
+    jest.isolateModules(() => {
+      const isolated = require('./obs-bridge-package');
+      expect(() => isolated.withDevelopmentStage({ build, resources }, launch)).toThrow(/CIM access denied/);
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
+  } finally { spawn.mockRestore(); }
+});
+
+windowsTest('a competing launcher acquiring the recovered lease is never overwritten', () => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  put(lease, JSON.stringify({ pid: exitedPid() }));
+  const competitor = JSON.stringify({ pid: process.pid });
+  const spawn = jest.spyOn(childProcess, 'spawnSync').mockImplementation(() => {
+    fs.unlinkSync(lease);
+    fs.writeFileSync(lease, competitor, { flag: 'wx' });
+    return { status: 0 };
+  });
+  const launch = jest.fn();
+  try {
+    jest.isolateModules(() => {
+      const isolated = require('./obs-bridge-package');
+      expect(() => isolated.withDevelopmentStage({ build, resources }, launch)).toThrow(/another process acquired/);
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(fs.readFileSync(lease, 'utf8')).toBe(competitor);
+  } finally { spawn.mockRestore(); }
 });
 
 test('development compile reuses matching current build without copying or replacing stage', () => {

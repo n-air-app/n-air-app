@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { verifyOfficialRuntime, matchesManifestHash, assertPlain } = require('./obs-bridge-official');
 const config = require('./obs-official-config.cjs');
 
@@ -400,6 +401,35 @@ function configureStageBridgeEnvironment(resourcesPath, metadata, environment, a
   return true;
 }
 
+function acquireStageLease(resources) {
+  const lock = path.join(resources, '.obs-bridge-lease');
+  try {
+    return fs.openSync(lock, 'wx');
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  if (process.platform !== 'win32') {
+    throw new Error(`Bridge stage: lease already exists; inspect the owner before removing ${lock}`);
+  }
+  const result = spawnSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', path.join(__dirname, 'recover-stage-lease.ps1'),
+    '-Resources', resources, '-Electron', require('electron'),
+  ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  if (result.error) throw new Error(`Bridge stage: cannot inspect the existing lease: ${result.error.message}`, { cause: result.error });
+  if (result.status !== 0) {
+    throw new Error(`Bridge stage: cannot recover the existing lease: ${(result.stderr || result.stdout).trim()}`);
+  }
+  try {
+    const descriptor = fs.openSync(lock, 'wx');
+    console.warn('Bridge stage: recovered an abandoned lease; startup can continue.');
+    return descriptor;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error('Bridge stage: another process acquired the stage; close it before retrying.', { cause: error });
+  }
+}
+
 function withDevelopmentStage(options, action) {
   options = { ...options, build: selectedBuild(options) };
   const resources = path.resolve(options.resources || path.join(root, '.local', 'obs-bridge-stage', 'resources'));
@@ -411,8 +441,7 @@ function withDevelopmentStage(options, action) {
   }
   fs.mkdirSync(resources, { recursive: true });
   const lock = path.join(resources, '.obs-bridge-lease');
-  // Keep the lease for the entire application lifetime. A stale lease fails closed after abnormal termination.
-  const descriptor = fs.openSync(lock, 'wx');
+  const descriptor = acquireStageLease(resources);
   const directory = path.join(resources, 'obs-bridge');
   const pending = path.join(resources, '.obs-bridge-pending');
   const previous = path.join(resources, '.obs-bridge-previous');

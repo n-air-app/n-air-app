@@ -104,7 +104,11 @@ Native build changes in the same directory are applied by `native:compile` or `p
 `pnpm start --node-directory path` selects the directory containing the supported Windows x64 Node executable.
 Startup options use kebab-case flags in `bin/start-bridge.js`; the old PowerShell startup scripts and `native:start` entry are removed.
 A lease prevents stage replacement during `pnpm start`; failed staging/verification never falls back.
-After an abnormal launcher exit, inspect the lease PID before manually removing a stale lease/pending directory.
+On Windows, startup recovers an abandoned stage lease after checking that its PID
+has exited and neither the same Electron executable nor any executable in that
+stage is running, using Windows PowerShell/CIM. Concurrent recovery is serialized.
+Live/uninspectable processes and invalid leases block recovery with an explicit error.
+Interrupted pending/previous staging directories still require manual inspection.
 Compile/start/test require a valid official selection; there is no missing-selection or old-supplier fallback.
 Missing selections and obsolete `current`/`streamlabs`/`upstream` selections require successful `native:setup` first.
 Bridge E2E and packaging also use the official runtime only; an explicit packaging build path does not restore old suppliers.
