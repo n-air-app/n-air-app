@@ -150,8 +150,11 @@ function sourceTree({ root, inputsDirectory, pins, offline }) {
       fs.cpSync(cached, stage, { recursive: true, errorOnExist: true, force: false, dereference: false });
     } else {
       if (offline) throw new Error('Offline OBS source cache miss');
-      common.git(root, ['-c', 'core.autocrlf=false', 'clone', '--no-hardlinks', '--quiet', '--depth', '1', '--branch', pins.source.tag, pins.source.repository, stage]);
-      common.git(stage, ['-c', 'core.autocrlf=false', 'submodule', 'update', '--init', '--recursive', '--depth', '1']);
+      common.git(root, ['-c', 'core.autocrlf=false', 'clone', '--config=core.symlinks=false', '--no-hardlinks', '--quiet', '--depth', '1', '--branch', pins.source.tag, pins.source.repository, stage]);
+      common.git(stage, ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', 'submodule', 'update', '--init', '--recursive', '--depth', '1']);
+      common.assertSdkSource(stage, pins.source);
+      // Only fresh, validated checkouts may write initialized submodule metadata.
+      common.git(stage, ['submodule', 'foreach', '--quiet', '--recursive', 'git config --local core.symlinks false']);
     }
     common.assertSdkSource(stage, pins.source); common.move(stage, source); common.writeJson(receipt, pins.source);
   }
@@ -174,9 +177,12 @@ function spoutSource({ root, inputsDirectory, offline }) {
       fs.cpSync(cached, stage, { recursive: true, errorOnExist: true, force: false, dereference: false });
     } else {
       if (offline) throw new Error('Offline Spout source cache miss');
-      common.git(root, ['-c', 'core.autocrlf=false', 'clone', '--no-checkout', pins.pluginSource.repository, stage]);
+      common.git(root, ['-c', 'core.autocrlf=false', 'clone', '--config=core.symlinks=false', '--no-checkout', pins.pluginSource.repository, stage]);
       common.git(stage, ['-c', 'core.autocrlf=false', 'checkout', '--detach', pins.pluginSource.revision]);
-      common.git(stage, ['-c', 'core.autocrlf=false', 'submodule', 'update', '--init', '--recursive']);
+      common.git(stage, ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', 'submodule', 'update', '--init', '--recursive']);
+      common.assertTree(stage);
+      common.assertGitMetadata(stage);
+      common.git(stage, ['submodule', 'foreach', '--quiet', '--recursive', 'git config --local core.symlinks false']);
     }
     common.assertGitMetadata(stage);
     common.move(stage, source);

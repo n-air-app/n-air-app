@@ -89,8 +89,8 @@ function peer() {
 test('substream protocol, aliases, refused/stalled retry, independent main outputs and cleanup', { timeout: 90000 }, async () => {
   const server = peer();
   const port = await new Promise((resolve, reject) => { server.once('message', resolve); server.once('error', reject); });
-  let connections = 0;
-  server.on('message', value => { if (value === 'connected') connections++; });
+  const connections = { count: 0 };
+  server.on('message', value => { if (value === 'connected') connections.count++; });
   const f = fixture();
   const { request, events } = f;
   try {
@@ -117,9 +117,9 @@ test('substream protocol, aliases, refused/stalled retry, independent main outpu
       assert.deepEqual(request('substream.stop'), { result: 'OK' });
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const previous = connections;
+      const previous = connections.count;
       assert.deepEqual(request('substream.start', [param(port)]), { result: 'OK' });
-      await waitFor(() => connections > previous, 'stalled handshake');
+      await waitFor(() => connections.count > previous, 'stalled handshake');
       const state = request('substream.status');
       assert.equal(state.busy, true);
       assert.equal(state.status, 'starting');
@@ -149,9 +149,9 @@ test('substream protocol, aliases, refused/stalled retry, independent main outpu
     assert.deepEqual(request('substream.stop'), { result: 'OK' });
     assert.equal(request('backend.resetVideo', [video]), 0);
     assert.ok(!JSON.stringify(events).includes('synthetic-substream-key'));
-    const previous = connections;
+    const previous = connections.count;
     request('substream.start', [param(port)]);
-    await waitFor(() => connections > previous, 'shutdown handshake');
+    await waitFor(() => connections.count > previous, 'shutdown handshake');
     assert.equal(request('output.isActive'), false);
     assert.throws(() => request('backend.resetVideo', [video]), { code: 'output_active' });
     assert.throws(() => request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 2 }]), { code: 'output_active' });
@@ -165,6 +165,5 @@ test('substream protocol, aliases, refused/stalled retry, independent main outpu
   } finally { try { f.close(); } finally { await server.terminate(); } }
   // Restart owns a fresh isolated process, with no surviving worker or callback.
   const restarted = fixture();
-  try { assert.equal(restarted.request('substream.status').status, 'stopped'); restarted.request('backend.destroy'); }
-  finally { restarted.close(); }
+  try { assert.equal(restarted.request('substream.status').status, 'stopped'); restarted.request('backend.destroy'); } finally { restarted.close(); }
 });

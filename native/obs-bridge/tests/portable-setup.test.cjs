@@ -482,6 +482,146 @@ test('interrupted source transactions preserve checkout, stage and receipt befor
   assert.deepEqual(JSON.parse(fs.readFileSync(`${source}.receipt.json`)), receipt);
 }));
 
+test('OBS and Spout reject unsafe acquired metadata before persisting submodule config or receipts', () => fixture(directory => {
+  const pins = require('../scripts/obs-official-inputs.json');
+  const spoutPins = fs.readFileSync(path.resolve(__dirname, '../official/spout-inputs.json'));
+  const spoutManifest = path.join(directory, 'native/obs-bridge/official/spout-inputs.json');
+  fs.mkdirSync(path.dirname(spoutManifest), { recursive: true });
+  fs.writeFileSync(spoutManifest, spoutPins);
+  for (const [name, acquire] of [['obs-source', official.sourceTree], ['spout-source', official.spoutSource]]) {
+    const inputs = path.join(directory, name);
+    fs.mkdirSync(inputs);
+    const stage = path.join(inputs, `${name}.stage`);
+    const calls = [];
+    patch(common, 'git', () => (_cwd, args) => {
+      calls.push(args);
+      if (args.includes('clone')) {
+        assert.ok(args.includes('--config=core.symlinks=false'));
+        fs.mkdirSync(path.join(stage, '.git'), { recursive: true });
+        fs.writeFileSync(path.join(stage, '.git/config'), '[core]\n');
+      }
+      if (args.includes('update')) {
+        assert.ok(args.includes('core.symlinks=false'));
+        fs.mkdirSync(path.join(stage, 'module'));
+        fs.writeFileSync(path.join(stage, 'module/.git'), `gitdir: ${path.join(directory, 'external.git')}\n`);
+      }
+      return '';
+    }, () => assert.throws(() => acquire({ root: directory, inputsDirectory: inputs, pins, offline: false }), /outside owned source/));
+    assert.ok(!calls.some(args => args.includes('git config --local core.symlinks false')));
+    assert.ok(fs.existsSync(stage));
+    assert.ok(!fs.existsSync(path.join(inputs, name)));
+    assert.ok(!fs.existsSync(path.join(inputs, `${name}.receipt.json`)));
+  }
+}));
+
+function gitAcquisitionFixture(directory) {
+  const globalConfig = path.join(directory, 'gitconfig');
+  fs.writeFileSync(globalConfig, '[core]\n\tsymlinks = true\n\tautocrlf = false\n[protocol "file"]\n\tallow = always\n');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: '0',
+    GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  for (const key of ['GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
+    'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete env[key];
+  const exec = childProcess.execFileSync;
+  const git = (cwd, args, input) => exec('git.exe', ['-C', cwd, ...args],
+    { encoding: 'utf8', env, input, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }).replace(/\r?\n$/, '');
+  const create = (name, modules = []) => {
+    const repository = path.join(directory, name);
+    fs.mkdirSync(repository);
+    git(repository, ['init', '--quiet']);
+    git(repository, ['config', '--local', 'core.symlinks', 'false']);
+    fs.writeFileSync(path.join(repository, 'target'), 'fixture target\n');
+    fs.writeFileSync(path.join(repository, 'CMakePresets.json'), JSON.stringify({ configurePresets: [
+      { name: 'windows-x64', generator: 'Visual Studio 17 2022' },
+    ] }));
+    git(repository, ['add', '.']);
+    const blob = git(repository, ['hash-object', '-w', '--stdin'], '../../target');
+    git(repository, ['update-index', '--add', '--cacheinfo', `120000,${blob},.github/scripts/build-macos`]);
+    git(repository, ['checkout-index', '-a', '-f']);
+    for (const [name, source] of modules) git(repository, ['-c', 'core.symlinks=false', 'submodule', 'add', source, name]);
+    git(repository, ['commit', '--quiet', '-m', 'fixture']);
+    git(repository, ['tag', 'fixture']);
+    return { repository, commit: git(repository, ['rev-parse', 'HEAD']), tag: 'fixture' };
+  };
+  const leaf = create('leaf');
+  const middle = create('middle', [['nested', leaf.repository]]);
+  const parent = create('parent', [['module', middle.repository], ['other', middle.repository]]);
+  return { git, parent, middle };
+}
+function assertPlainGitLinks(git, source, modules) {
+  common.assertTree(source);
+  common.assertGitMetadata(source);
+  for (const relative of ['', ...modules]) {
+    const checkout = path.join(source, relative);
+    const file = path.join(checkout, '.github/scripts/build-macos');
+    assert.ok(fs.lstatSync(file).isFile());
+    assert.ok(!fs.lstatSync(file).isSymbolicLink());
+    assert.equal(fs.readFileSync(file, 'utf8'), '../../target');
+    assert.match(git(checkout, ['ls-files', '--stage', '.github/scripts/build-macos']), /^120000 /);
+    assert.equal(git(checkout, ['config', '--local', '--get', 'core.symlinks']), 'false');
+    assert.equal(git(checkout, ['status', '--porcelain', '--untracked-files=all', '--ignored']), '');
+  }
+}
+test('fresh OBS acquisition keeps mode 120000 plain and recursive Git clean despite ambient symlinks', windows, () => fixture(directory => {
+  const { git, parent } = gitAcquisitionFixture(directory);
+  const inputs = path.join(directory, 'inputs');
+  fs.mkdirSync(inputs);
+  const options = { root: directory, inputsDirectory: inputs, pins: { source: parent }, offline: false };
+  patch(common, 'git', () => git, () => {
+    const source = official.sourceTree(options);
+    assertPlainGitLinks(git, source, ['module', 'module/nested', 'other', 'other/nested']);
+    const receipt = fs.readFileSync(`${source}.receipt.json`);
+    const config = fs.readFileSync(path.join(source, '.git/config'));
+    // Reuse validates only; it must not normalize old local configuration.
+    git(source, ['config', '--local', '--replace-all', 'core.symlinks', 'true']);
+    const changed = fs.readFileSync(path.join(source, '.git/config'));
+    assert.notDeepEqual(changed, config);
+    assert.throws(() => official.sourceTree({ ...options, offline: true }), /recursive clean mismatch/);
+    assert.deepEqual(fs.readFileSync(path.join(source, '.git/config')), changed);
+    assert.deepEqual(fs.readFileSync(`${source}.receipt.json`), receipt);
+    const link = path.join(source, 'unexpected-link');
+    fs.symlinkSync(directory, link, 'junction');
+    try {
+      assert.throws(() => official.sourceTree(options), /reparse|link/i);
+      assert.deepEqual(fs.readFileSync(`${source}.receipt.json`), receipt);
+      assert.deepEqual(fs.readFileSync(path.join(source, '.git/config')), changed);
+    } finally { fs.unlinkSync(link); }
+  });
+}));
+
+test('fresh plugin init persists plain Git links and recursive submodule configuration', windows, () => fixture(directory => {
+  const { git, parent, middle } = gitAcquisitionFixture(directory);
+  const pinsPath = path.resolve(__dirname, '../official/plugins-inputs.json');
+  const pins = require(pinsPath);
+  const manifest = { ...pins, baselineParent: { ...pins.baselineParent, repository: parent.repository, revision: parent.commit },
+    plugins: pins.plugins.map((plugin, index) => ({ ...plugin, repository: middle.repository, revision: middle.commit,
+      gitlink: index === 0 ? 'module' : 'other' })) };
+  const inputs = path.join(directory, 'inputs');
+  fs.mkdirSync(inputs);
+  // Fresh module captures the isolated real Git runner, not any network mock.
+  const modulePath = require.resolve('../scripts/obs-bridge-plugins');
+  const cached = require.cache[modulePath];
+  patch(fs, 'readFileSync', read => function (file, ...args) {
+    return file === pinsPath ? JSON.stringify(manifest) : read.call(fs, file, ...args);
+  }, () => patch(childProcess, 'execFileSync', exec => (program, args, options) => {
+    if (program !== 'git.exe') return exec(program, args, options);
+    return args[0] === '-C' ? git(args[1], args.slice(2)) : git(directory, args);
+  }, () => {
+    delete require.cache[modulePath];
+    try {
+      const api = require(modulePath);
+      api.acquire(inputs);
+      for (const name of ['plugins-parent', 'ndi-source', 'motion-source']) {
+        assertPlainGitLinks(git, path.join(inputs, name), name === 'plugins-parent' ? [] : ['nested']);
+      }
+      const before = common.inventory(inputs);
+      api.acquire(inputs);
+      assert.deepEqual(common.inventory(inputs), before);
+    } finally { require.cache[modulePath] = cached; }
+  }));
+}));
+
 test('verified runtime helper diagnostics do not contaminate the returned path', () => fixture(directory => {
   const verifier = require('../scripts/obs-bridge-official');
   const runtime = path.join(directory, 'official-runtime');

@@ -820,7 +820,8 @@ test.each([undefined, 'current', 'streamlabs', 'upstream', 'invalid', 'official-
   const spies = [
     jest.spyOn(fs, 'existsSync').mockImplementation(file => file === selectionFile ? supplier !== undefined : exists(file)),
     jest.spyOn(fs, 'lstatSync').mockImplementation(file => file === selectionFile
-      ? { isFile: () => true, isSymbolicLink: () => false } : stat(file)),
+      ? { isFile: () => true, isSymbolicLink: () => false }
+      : file === path.dirname(selectionFile) ? { isDirectory: () => true, isSymbolicLink: () => false } : stat(file)),
     jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => file === selectionFile
       ? JSON.stringify(supplier === 'official-incomplete' ? { supplier: 'official', binaryDirectory: build }
         : { schemaVersion: 1, owner: supplier === 'old-owner' ? 'setup-obs-bridge.ps1' : 'setup-obs-bridge.cjs',

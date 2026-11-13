@@ -211,11 +211,12 @@ test('Simple hardware settings preserve NVENC B-frames and map current QSV witho
       assert.equal(frames.minVal, 0);
       assert.equal(frames.maxVal, 4);
       assert.equal(frames.stepVal, 1);
+      const validationSettings = settings;
       for (const invalid of [-1, 5, 1.5, '0']) {
         const changed = structuredClone(form);
         parameter(changed, 'NVENCBFrames').currentValue = invalid;
         const before = readFileSync(config);
-        assert.throws(() => settings.OBS_settings_saveSettings('Output', changed.data), { code: 'invalid_argument' });
+        assert.throws(() => validationSettings.OBS_settings_saveSettings('Output', changed.data), { code: 'invalid_argument' });
         assert.deepEqual(readFileSync(config), before);
         assert.equal(parameter(settings.OBS_settings_getSettings('Output'), 'NVENCBFrames').currentValue, 4);
       }

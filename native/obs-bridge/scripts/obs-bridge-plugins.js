@@ -75,10 +75,16 @@ function acquire(inputs) {
     helpers().assertPlain(inputs, true);
     if (fs.existsSync(receipt) || fs.existsSync(stage)) fail('partial acquisition preserved');
     execFileSync('git.exe', ['init', stage], { stdio: 'inherit' });
+    git(stage, ['config', '--local', 'core.symlinks', 'false']);
     git(stage, ['remote', 'add', 'origin', spec.repository]);
     git(stage, ['fetch', '--depth', '1', 'origin', spec.revision]);
     git(stage, ['-c', 'core.autocrlf=false', 'checkout', '--detach', spec.revision]);
-    if (name !== 'plugins-parent') git(stage, ['-c', 'core.autocrlf=false', 'submodule', 'update', '--init', '--recursive']);
+    if (name !== 'plugins-parent') {
+      git(stage, ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', 'submodule', 'update', '--init', '--recursive']);
+      list(stage);
+      require('./obs-bridge-setup-common.cjs').assertGitMetadata(stage);
+      git(stage, ['submodule', 'foreach', '--quiet', '--recursive', 'git config --local core.symlinks false']);
+    }
     fs.renameSync(stage, directory);
     fs.writeFileSync(receipt, JSON.stringify({ source: spec, files: list(directory) }, null, 2) + '\n');
   }

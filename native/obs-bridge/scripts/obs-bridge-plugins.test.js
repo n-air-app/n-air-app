@@ -110,6 +110,36 @@ test.each(['plugins-parent', 'ndi-source', 'motion-source'].flatMap(name =>
   expect(fs.readFileSync(receiptPath)).toEqual(before);
 });
 
+test.each(['external gitdir', 'junction'])('acquisition rejects %s before persisting submodule config or receipt', mode => {
+  const directory = path.join(inputs, 'ndi-source');
+  const stage = `${directory}.stage`;
+  fs.rmSync(directory, { recursive: true });
+  fs.unlinkSync(`${directory}.receipt.json`);
+  execFileSync.mockImplementation((_program, args) => {
+    if (args[0] === 'init') {
+      put(path.join(stage, '.git/config'), '[core]\n');
+      return '';
+    }
+    if (args.includes('update')) {
+      if (mode === 'external gitdir') {
+        put(path.join(stage, 'module/.git'), `gitdir: ${path.join(base, 'external.git')}\n`);
+      } else fs.symlinkSync(binary, path.join(stage, 'linked'), 'junction');
+    }
+    return '';
+  });
+  expect(() => plugins.acquire(inputs)).toThrow(/outside owned source|reparse|symlink|linked inventory/i);
+  const commands = execFileSync.mock.calls.map(([, args]) => args);
+  const configIndex = commands.findIndex(args => args.includes('config') && args.includes('core.symlinks'));
+  const checkoutIndex = commands.findIndex(args => args.includes('checkout'));
+  expect(configIndex).toBeGreaterThanOrEqual(0);
+  expect(configIndex).toBeLessThan(checkoutIndex);
+  expect(commands.find(args => args.includes('update'))).toContain('core.symlinks=false');
+  expect(commands.some(args => args.includes('git config --local core.symlinks false'))).toBe(false);
+  expect(fs.existsSync(stage)).toBe(true);
+  expect(fs.existsSync(directory)).toBe(false);
+  expect(fs.existsSync(`${directory}.receipt.json`)).toBe(false);
+});
+
 test('patches only owned derived motion sources and keeps acquisition unchanged', () => {
   const patch = plugins.patchedMotion(inputs);
   expect(patch.bytes.toString()).toContain('obs_sceneitem_visible(item_a)');
