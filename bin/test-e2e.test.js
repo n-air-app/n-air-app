@@ -4,6 +4,39 @@ const { spawnSync } = require('node:child_process');
 const { withDevelopmentStage } = require('../native/obs-bridge/scripts/obs-bridge-package');
 const { parseArguments, main } = require('./test-e2e');
 
+test.each([
+  [undefined, undefined, true],
+  ['synthetic-server', undefined, true],
+  [undefined, 'synthetic-secret', true],
+  ['synthetic-server', 'synthetic-secret', false],
+])('streaming API test registers an explicit skip only when credentials are missing (%#)', (server, key, skipped) => {
+  const fs = require('node:fs');
+  const vm = require('node:vm');
+  const ts = require('typescript');
+  const register = jest.fn();
+  register.skip = jest.fn();
+  const consoleMock = { warn: jest.fn(), log: jest.fn(), error: jest.fn() };
+  const source = fs.readFileSync(require.resolve('../test/api/streaming.ts'), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  });
+  vm.runInNewContext(outputText, {
+    exports: {},
+    process: { env: { NAIR_TEST_STREAM_SERVER: server, NAIR_TEST_STREAM_KEY: key } },
+    console: consoleMock,
+    require: name => name === '../helpers/webdriver'
+      ? { test: register, useWebdriver: jest.fn() }
+      : {},
+  });
+  const streamingCalls = register.mock.calls.filter(([title]) => title === 'Streaming to server via API');
+  expect(streamingCalls).toHaveLength(skipped ? 0 : 1);
+  expect(register.skip.mock.calls).toEqual(skipped
+    ? [['Streaming to server via API', expect.any(Function)]]
+    : []);
+  expect(register).toHaveBeenCalledWith('Recording via API', expect.any(Function));
+  Object.values(consoleMock).forEach(log => expect(log).not.toHaveBeenCalled());
+});
+
 test('no selectors means all E2E/API files', () => {
   expect(parseArguments([])).toEqual({ backend: 'bridge', pattern: undefined, files: [] });
   expect(parseArguments(['bridge'])).toEqual({ backend: 'bridge', pattern: undefined, files: [] });

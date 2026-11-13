@@ -12,7 +12,7 @@ function windowsProcesses() {
   assert.ok(process.env.SystemRoot && path.isAbsolute(process.env.SystemRoot), 'Missing absolute SystemRoot');
   const executable = path.join(process.env.SystemRoot, 'System32', 'cscript.exe');
   const output = execFileSync(executable, [
-    '//Nologo', '//B', '//E:JScript', path.join(__dirname, 'windows-processes-wmi.js'),
+    '//Nologo', '//E:JScript', path.join(__dirname, 'windows-processes-wmi.js'),
   ], { encoding: 'utf8', timeout: 15000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
   const processes = JSON.parse(output);
   assert.ok(Array.isArray(processes), 'WMI must return a process array');
