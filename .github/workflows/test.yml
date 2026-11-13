@@ -265,7 +265,7 @@ jobs:
   e2e_test:
     name: e2e tests
     needs: [changes, setup-app]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     permissions:
       contents: read
       packages: read
@@ -318,7 +318,7 @@ jobs:
     name: build check
     needs: [changes, setup-app]
     if: ${{ needs.changes.outputs.app == 'true' }}
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     permissions:
       contents: read
       packages: read
@@ -367,13 +367,15 @@ jobs:
       - name: Compile production
         run: pnpm run compile:production
 
-      # windows-2022 is not assumed to contain the pinned VS/MSVC toolchain.
-      # Keep setup failures visible until a verified runner is provisioned.
+      # The VS2026 image includes the v143 14.44 component and SDK 26100.
+      # Setup still validates the exact pinned versions; no toolset fallback.
       - name: Prepare verified official OBS bridge (no toolset fallback)
         run: pnpm run native:setup
 
-      - name: Build selected official OBS bridge
-        run: pnpm run native:compile
+      # native:compile creates a development runtime, which packaging rejects.
+      - name: Build selected strict official OBS bridge
+        run: |
+          node -e "const native = require('./native/obs-bridge/scripts/compile-obs-bridge.cjs'); const path = require('node:path'); const { root, presetName, toolchain } = native.prepareExecution(process.cwd()); const cwd = path.join(root, 'native', 'obs-bridge'); native.invokeCommand(toolchain.cmake, ['--preset', presetName, '-DOBS_BRIDGE_DEVELOPMENT=OFF'], cwd, 'Strict native configure'); native.invokeCommand(toolchain.cmake, ['--build', '--preset', presetName], cwd, 'Strict native build');"
 
       - name: Package local
         run: pnpm run package:local -- --publish never

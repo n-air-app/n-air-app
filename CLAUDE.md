@@ -147,8 +147,10 @@ For individual rebuilds/tests, VS Code CMake Tools is also available.
 The official bridge build requires the separately installed
 MSVC v143 14.44.35207 (VS 2022 17.14 family) toolset on a VS 2026 (18.x) host,
 Windows SDK 10.0.26100.0 and VS-bundled CMake >= 4.1.0.
-Setup refuses other hosts and unverified newer toolsets. The current `windows-2022`
-CI jobs do not provision this pinned host/toolchain, so native CI acceptance is blocked.
+Setup refuses other hosts and unverified newer toolsets. Native CI jobs use
+`windows-2025-vs2026`; setup still verifies the exact pinned MSVC/SDK and VS-bundled CMake.
+E2E uses development compilation; packaging configures `OBS_BRIDGE_DEVELOPMENT=OFF`
+with the selected verified toolchain. Actual hosted-runner execution remains unverified.
 Setup-generated inputs and local presets are not committed. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
 
 **Build & Package:**
