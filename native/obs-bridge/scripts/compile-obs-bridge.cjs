@@ -15,7 +15,7 @@ const DEFAULT_ROOT = path.resolve(__dirname, '../../..');
 function createDependencies(overrides = {}) {
   return {
     fs, spawnSync, readSelection: selectionApi.readSelection,
-    prepareDevelopmentRuntime: require('./prepare-obs-development-runtime.cjs').prepareDevelopmentRuntime,
+    prepareDevelopmentRuntime: require('../official/prepare-obs-development-runtime.cjs').prepareDevelopmentRuntime,
     runtime: { version: process.versions.node, arch: process.arch, platform: process.platform },
     nodeExecutable: process.execPath, env: process.env,
     log: message => process.stdout.write(`${message}\n`),
@@ -149,8 +149,11 @@ function getCompileToolchain(root, presetName, deps = createDependencies()) {
       throw new Error('Node setup ownership mismatch; run native:setup.');
     }
   }
-  for (const [field, name] of [['manifestSha256', 'obs-official-inputs.json'], ['commonManifestSha256', 'obs-bridge-setup-inputs.json']]) {
-    const manifest = path.join(root, 'native', 'obs-bridge', 'scripts', name);
+  for (const [field, directory, name] of [
+    ['manifestSha256', 'official', 'obs-official-inputs.json'],
+    ['commonManifestSha256', 'scripts', 'obs-bridge-setup-inputs.json'],
+  ]) {
+    const manifest = path.join(root, 'native', 'obs-bridge', directory, name);
     assertNoReparsePoint(manifest, deps); requireFile(manifest, deps);
     const expected = crypto.createHash('sha256').update(Buffer.from(deps.fs.readFileSync(manifest, 'utf8').replace(/\r\n/g, '\n'))).digest('hex').toUpperCase();
     if (owners.some(owner => owner[field] !== expected)) throw new Error('Node setup manifest mismatch; preserve old trees and run native:setup with fresh inputs/build.');
@@ -204,10 +207,18 @@ function sortedUnique(files) {
 }
 
 function matchingFiles(directory, pattern, deps) {
-  assertNoReparsePoint(directory, deps);
-  return deps.fs.readdirSync(directory, { withFileTypes: true })
-    .filter(entry => pattern.test(entry.name) && (entry.isFile() || entry.isSymbolicLink()))
-    .map(entry => path.join(directory, entry.name));
+  const files = [];
+  function collect(current) {
+    assertNoReparsePoint(current, deps);
+    for (const entry of deps.fs.readdirSync(current, { withFileTypes: true })) {
+      const file = path.join(current, entry.name);
+      assertNoReparsePoint(file, deps);
+      if (entry.isDirectory()) collect(file);
+      else if (pattern.test(entry.name) && (entry.isFile() || entry.isSymbolicLink())) files.push(file);
+    }
+  }
+  collect(directory);
+  return files;
 }
 
 function getConfigureState(root, cmake, presetName, deps = createDependencies()) {
@@ -225,7 +236,9 @@ function getConfigureState(root, cmake, presetName, deps = createDependencies())
   const files = [
     presetFile, path.join(native, 'CMakePresets.json'), toolchainFile, toolchain.inputsFile,
     path.join(native, 'CMakeLists.txt'), path.join(root, 'native', 'windows-addon', 'CMakeLists.txt'),
-    ...matchingFiles(path.join(native, 'official'), /\.(cmake|cjs)$/i, deps),
+    ...matchingFiles(path.join(native, 'official'), /\.cmake$/i, deps),
+    ...matchingFiles(path.join(native, 'plugins'), /\.(cmake|cjs)$/i, deps)
+      .filter(file => !/\.test\./i.test(path.basename(file))),
   ];
   const lines = [presetName, path.resolve(native), path.resolve(binary), 'OBS_BRIDGE_DEVELOPMENT=ON'];
   for (const file of sortedUnique(files)) {

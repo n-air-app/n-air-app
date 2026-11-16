@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 
-import officialPins from '../../native/obs-bridge/scripts/obs-official-inputs.json';
+import officialPins from '../../native/obs-bridge/official/obs-official-inputs.json';
 
 import { BridgeError, BridgeSession } from './bridge-session';
 import { CompatibilityHost } from './compatibility-host';

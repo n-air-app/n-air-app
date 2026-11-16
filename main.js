@@ -39,7 +39,7 @@ const electron = require('electron');
 const { app, BrowserWindow, ipcMain, dialog, webContents, shell, crashReporter } = electron;
 const path = require('node:path');
 const fs = require('node:fs');
-const obsOfficialConfig = require('./native/obs-bridge/scripts/obs-official-config.cjs');
+const obsOfficialConfig = require('./native/obs-bridge/official/obs-official-config.cjs');
 const remote = require('@electron/remote/main');
 const { fetchViaElectronNet } = require('./main-process/fetch');
 

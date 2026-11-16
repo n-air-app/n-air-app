@@ -60,7 +60,7 @@ bridge の private handle/session や異なる backend の factory／enum／オ�
 これは資産内容の SHA256 検証や現在の provenance と同等ではなく、そのまま安全な取得手順として復活させません。
 復元時には archive／各ファイルの hash、ライセンス、配置 inventory、所有権、失敗時の処理を定義します。
 
-現行 RTVC は `native/obs-bridge/scripts/acquire-obs-official-assets.cjs` と固定入力 manifest による独立取得です。
+現行 RTVC は `native/obs-bridge/plugins/rtvc/acquire.cjs` と固定入力 manifest による独立取得です。
 Spout helper は固定 SDK、locale は固定 plugin source 由来です。OSN 再導入を理由に
 公式 bridge の資産を OSN の node_modules から取得したり、OSN を公式 receipt で承認したりしないでください。
 公式 runtime の `runtime/bin/64bit` と OSN の旧 plugin 配置は別 inventory として扱います。

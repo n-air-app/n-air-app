@@ -1,0 +1,12 @@
+include("${CMAKE_CURRENT_LIST_DIR}/../common/plugin-build-common.cmake")
+set(motion_inputs "${CMAKE_CURRENT_LIST_DIR}/inputs.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${motion_inputs}")
+file(READ "${motion_inputs}" motion_definition)
+string(JSON motion_module GET "${motion_definition}" module)
+string(JSON motion_target GET "${motion_definition}" target)
+obs_bridge_plugin_sources(motion "${motion_inputs}" motion_units)
+
+add_library(${motion_target} MODULE ${motion_units})
+target_compile_features(${motion_target} PRIVATE c_std_11)
+obs_bridge_configure_plugin(${motion_target})
+set_target_properties(${motion_target} PROPERTIES OUTPUT_NAME "${motion_module}")

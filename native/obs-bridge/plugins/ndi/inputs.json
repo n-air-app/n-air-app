@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "ndi",
+  "repository": "https://github.com/streamlabs/obs-ndi",
+  "revision": "cb4d3776f81f58a99fc327f56261e2813b2ee902",
+  "gitlink": "plugins/obs-ndi",
+  "module": "obs-ndi",
+  "target": "obs_official_ndi",
+  "units": [
+    "src/plugin-main.cpp",
+    "src/obs-ndi-source.cpp",
+    "src/obs-ndi-output.cpp",
+    "src/obs-ndi-filter.cpp",
+    "src/premultiplied-alpha-filter.cpp"
+  ]
+}

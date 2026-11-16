@@ -6,10 +6,11 @@ const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 const vm = require('node:vm');
 const { validateSpoutInputs, verifyOfficialSpout, verifySpoutSource, spoutSourceInventory,
-  compareInventory } = require('./obs-bridge-official');
+  compareInventory } = require('../../official/obs-bridge-official');
 
-const root = path.resolve(__dirname, '../../..');
+const root = path.resolve(__dirname, '../../../..');
 const official = path.join(root, 'native', 'obs-bridge', 'official');
+const plugins = path.join(root, 'native', 'obs-bridge', 'plugins');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const put = (file, bytes) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); };
@@ -29,10 +30,10 @@ beforeEach(() => {
   runtime = path.join(fixture, 'runtime');
   inputsDirectory = path.join(fixture, 'inputs');
   source = path.join(inputsDirectory, 'spout-source');
-  directory = path.join(fixture, 'native', 'obs-bridge', 'official');
-  manifestPath = path.join(directory, 'spout-inputs.json');
-  script = path.join(directory, 'deploy-official-spout.cjs');
-  inputs = readJson(path.join(official, 'spout-inputs.json'));
+  directory = path.join(fixture, 'native', 'obs-bridge', 'plugins', 'spout');
+  manifestPath = path.join(directory, 'inputs.json');
+  script = path.join(directory, 'deploy.cjs');
+  inputs = readJson(path.join(plugins, 'spout', 'inputs.json'));
   sdk = path.join(source, inputs.sdkSource.path);
   for (const file of inputs.files) {
     const bytes = Buffer.from(`immutable ${file.source}`);
@@ -41,13 +42,13 @@ beforeEach(() => {
     file.sha256 = digest(bytes);
   }
   prepareSource();
-  const common = require('./obs-bridge-setup-common.cjs');
+  const common = require('../../scripts/obs-bridge-setup-common.cjs');
   const recipeFiles = new Set(['setup', 'pthread', 'rtvc', 'spout'].flatMap(kind => common.recipe(kind).files.map(file => file.path)));
   for (const relative of recipeFiles) {
     put(path.join(fixture, relative), fs.readFileSync(path.join(root, relative)));
   }
-  const pins = readJson(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
-  put(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'), JSON.stringify(pins));
+  const pins = readJson(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
+  put(path.join(fixture, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'), JSON.stringify(pins));
   put(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-common.cjs'), fs.readFileSync(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-common.cjs')));
   put(path.join(inputsDirectory, 'setup-owner.json'), JSON.stringify({ owner: 'setup-obs-official.cjs', schemaVersion: 2,
     generatorRecipe: require(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-common.cjs')).recipe('setup') }));
@@ -93,14 +94,16 @@ function prepareSource() {
 }
 
 function deploy(base = inputsDirectory) {
-  return require(script).deploy({ inputsDirectory: base, outputDir: path.join(runtime, 'bin', '64bit') });
+  const dispatcher = path.join(fixture, 'native', 'obs-bridge', 'plugins', 'obs-bridge-plugins.js');
+  return require(dispatcher).deploy({ inputsDirectory: base, outputDir: path.join(runtime, 'bin', '64bit'),
+    providers: [require(script)], includeStock: false });
 }
 const verify = () => verifyOfficialSpout(runtime, obsHash, manifestPath, script, { prepared: true });
 const marker = () => path.join(runtime, 'bin', '64bit', 'spout-provenance.json');
 const firstTarget = () => path.join(runtime, inputs.files[0].destination);
 
 test('committed license texts match the fixed upstream hashes and all asset paths are valid', () => {
-  const pins = validateSpoutInputs(readJson(path.join(official, 'spout-inputs.json')));
+  const pins = validateSpoutInputs(readJson(path.join(plugins, 'spout', 'inputs.json')));
   expect(pins.schema).toBe(3);
   expect(pins).not.toHaveProperty('baselinePackage');
   expect(pins).not.toHaveProperty('baselineArchive');
@@ -111,7 +114,7 @@ test('committed license texts match the fixed upstream hashes and all asset path
   expect(pins.files.filter(file => file.origin === 'source')).toHaveLength(3);
   expect(pins.files.filter(file => file.origin === 'license')).toHaveLength(2);
   for (const file of pins.files.filter(file => file.origin === 'license')) {
-    const bytes = fs.readFileSync(path.join(official, file.source));
+    const bytes = fs.readFileSync(path.join(plugins, 'spout', file.source));
     expect(bytes.length).toBe(file.size);
     expect(digest(bytes)).toBe(file.sha256);
   }
@@ -122,12 +125,12 @@ test('Node complete receipt has plain inventory arrays without a shell wrapper',
   put(path.join(source, 'one.txt'), 'one');
   put(path.join(source, 'two.txt'), 'two');
   const target = path.join(fixture, 'source.receipt.json');
-  const output = execFileSync(process.execPath, [path.join(__dirname, 'obs-bridge-official.js'), 'spout-source-receipt', source]);
+  const output = execFileSync(process.execPath, [path.join(root, 'native', 'obs-bridge', 'official', 'obs-bridge-official.js'), 'spout-source-receipt', source]);
   put(target, output);
   const receipt = readJson(target);
   expect(receipt.files).toEqual(spoutSourceInventory(source));
-  expect(receipt.pluginSource).toEqual(readJson(path.join(official, 'spout-inputs.json')).pluginSource);
-  expect(receipt.sdkSource).toEqual(readJson(path.join(official, 'spout-inputs.json')).sdkSource);
+  expect(receipt.pluginSource).toEqual(readJson(path.join(plugins, 'spout', 'inputs.json')).pluginSource);
+  expect(receipt.sdkSource).toEqual(readJson(path.join(plugins, 'spout', 'inputs.json')).sdkSource);
   expect(() => compareInventory([], { value: [], Count: 0 }, 'Spout source')).toThrow(/must be an array/);
 });
 
@@ -264,7 +267,7 @@ test.each(['external gitdir', 'alternates'])('Spout verifier rejects nested SDK 
     fs.unlinkSync(metadata);
     put(metadata, `gitdir: ${path.join(fixture, 'external.git')}\n`);
   } else put(path.join(source, '.git/modules', inputs.sdkSource.path, 'objects/info/alternates'), path.join(fixture, 'external-objects'));
-  const filename = require.resolve('./obs-bridge-official');
+  const filename = require.resolve('../../official/obs-bridge-official');
   const actualRequire = createRequire(filename);
   const module = { exports: {} };
   const git = jest.fn(() => { throw new Error('Git must not run'); });
@@ -301,13 +304,10 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   git(sdk, 'remote', 'set-url', 'origin', inputs.sdkSource.repository);
   // Load an independent copy to exercise the real compiled-origin verifier
   // against this synthetic, clean pinned Git repository without native builds.
-  for (const name of ['obs-bridge-official.js', 'obs-bridge-rtvc.js']) {
-    put(path.join(fixture, 'native', 'obs-bridge', 'scripts', name), fs.readFileSync(path.join(__dirname, name)));
-  }
-  const recipe = path.join(directory, 'spout-build.cmake');
-  put(recipe, fs.readFileSync(path.join(official, 'spout-build.cmake')));
+  const recipe = path.join(directory, 'build.cmake');
+  put(recipe, fs.readFileSync(path.join(plugins, 'spout', 'build.cmake')));
   put(path.join(inputsDirectory, 'sdk', 'include', 'obs.h'), 'official SDK fixture');
-  const independent = require(path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-official.js'));
+  const independent = require(path.join(fixture, 'native', 'obs-bridge', 'official', 'obs-bridge-official.js'));
   const built = path.join(fixture, 'official-spout', 'win-spout.dll');
   put(built, 'compiled output fixture');
   const compiled = { bytes: fs.statSync(built).size, sha256: digest(fs.readFileSync(built)),
@@ -316,7 +316,7 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   const checkBuild = () => independent.verifySpoutBuild(inputsDirectory, runtime);
   expect(checkBuild).not.toThrow();
   for (const file of [recipe, path.join(inputsDirectory, 'sdk', 'include', 'obs.h'),
-    path.join(runtime, 'bin', '64bit', 'obs.dll'), path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-official.js')]) {
+    path.join(runtime, 'bin', '64bit', 'obs.dll'), path.join(fixture, 'native', 'obs-bridge', 'official', 'obs-bridge-official.js')]) {
     const original = fs.readFileSync(file);
     fs.appendFileSync(file, '\nchanged');
     expect(checkBuild).toThrow(/compiled Spout origin mismatch|recipe mismatch/);
@@ -346,7 +346,7 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
 });
 
 test.each(['missing marker', 'old owner', 'old schema', 'missing recipe', 'stale recipe'])('Spout origin rejects %s without repairing inputs', mode => {
-  put(path.join(directory, 'spout-build.cmake'), fs.readFileSync(path.join(official, 'spout-build.cmake')));
+  put(path.join(directory, 'build.cmake'), fs.readFileSync(path.join(plugins, 'spout', 'build.cmake')));
   put(path.join(inputsDirectory, 'sdk/include/obs.h'), 'SDK');
   const marker = path.join(inputsDirectory, 'setup-owner.json');
   const identity = readJson(marker);
@@ -359,7 +359,7 @@ test.each(['missing marker', 'old owner', 'old schema', 'missing recipe', 'stale
     put(marker, JSON.stringify(identity));
   }
   const before = spoutSourceInventory(inputsDirectory);
-  const api = require(path.join(fixture, 'native/obs-bridge/scripts/obs-bridge-official.js'));
+  const api = require(path.join(fixture, 'native/obs-bridge/official/obs-bridge-official.js'));
   expect(() => api.spoutBuildOrigin(inputsDirectory, runtime)).toThrow(/ENOENT|setup identity mismatch|recipe mismatch/);
   expect(spoutSourceInventory(inputsDirectory)).toEqual(before);
 });
@@ -389,12 +389,12 @@ describe('recordSpoutBuild verified no-op', () => {
 
   beforeEach(() => {
     deploy();
-    put(path.join(directory, 'spout-build.cmake'), fs.readFileSync(path.join(official, 'spout-build.cmake')));
+    put(path.join(directory, 'build.cmake'), fs.readFileSync(path.join(plugins, 'spout', 'build.cmake')));
     put(path.join(inputsDirectory, 'sdk', 'include', 'obs.h'), 'official SDK fixture');
     built = path.join(fixture, 'official-spout', 'win-spout.dll');
     target = path.join(runtime, inputs.compiledPlugin);
     put(built, executable());
-    const filename = path.join(fixture, 'native', 'obs-bridge', 'scripts', 'obs-bridge-official.js');
+    const filename = path.join(fixture, 'native', 'obs-bridge', 'official', 'obs-bridge-official.js');
     const module = { exports: {} };
     // Only the unrelated full OBS/RTVC/plugins boundary is replaced. Keep the
     // real pinned Git/source, origin, installed assets/receipt and PE verifiers.
@@ -485,7 +485,7 @@ describe('recordSpoutBuild verified no-op', () => {
         put(marker(), JSON.stringify(receipt));
       } else if (mode === 'source') put(path.join(source, 'LICENSE'), 'tampered source');
       else if (mode === 'OBS') put(path.join(runtime, 'bin', '64bit', 'obs.dll'), 'tampered OBS');
-      else fs.appendFileSync(path.join(directory, 'spout-build.cmake'), '\nchanged');
+      else fs.appendFileSync(path.join(directory, 'build.cmake'), '\nchanged');
       const expected = { 'installed plugin': /compiled Spout asset mismatch/, 'fixed asset': /Spout asset mismatch/,
         receipt: /Spout provenance mismatch/, origin: /compiled Spout origin mismatch/,
         source: /Spout source pin\/clean mismatch/, OBS: /Spout OBS mismatch/, recipe: /compiled Spout origin mismatch/ };
@@ -521,7 +521,7 @@ describe('recordSpoutBuild verified no-op', () => {
 });
 
 test('official build is source-only, pinned, verified before compilation and deployed before backend', () => {
-  const recipe = fs.readFileSync(path.join(official, 'spout-build.cmake'), 'utf8');
+  const recipe = fs.readFileSync(path.join(plugins, 'spout', 'build.cmake'), 'utf8');
   expect(recipe).toContain('source/win-spout.cpp');
   expect(recipe).toContain('source/win-spout-source.cpp');
   expect(recipe).toContain('add_custom_target(obs_official_spout_inputs)');
@@ -529,7 +529,7 @@ test('official build is source-only, pinned, verified before compilation and dep
   expect(recipe).toContain('add_dependencies(obs_official_spout obs_official_spout_inputs)');
   expect(recipe).toContain('obs_official_libobs');
   expect(recipe).toContain('SpoutLibrary.lib');
-  const deployment = fs.readFileSync(path.join(official, 'plugins-build.cmake'), 'utf8');
+  const deployment = fs.readFileSync(path.join(plugins, 'plugins-build.cmake'), 'utf8');
   expect(deployment).toContain('record-spout');
   expect(deployment).toContain('add_custom_command(OUTPUT');
   expect(deployment).not.toMatch(/add_custom_target\([^\n]+\n\s+COMMAND/);
@@ -537,28 +537,29 @@ test('official build is source-only, pinned, verified before compilation and dep
   const configuration = fs.readFileSync(path.join(official, 'official-runtime.cmake'), 'utf8');
   expect(configuration).toMatch(/string\(JSON official_msvc_version GET "\$\{official_pins\}" toolchain msvcVersion\)/);
   expect(configuration).toMatch(/string\(REPLACE "\." "\[\.\]" official_msvc_pattern "\$\{official_msvc_version\}"\)/);
-  expect(require('./obs-official-inputs.json').toolchain.msvcVersion).toBe('14.44.35207');
+  expect(require('../../official/obs-official-inputs.json').toolchain.msvcVersion).toBe('14.44.35207');
   expect(fs.readFileSync(path.join(official, '..', 'CMakeLists.txt'), 'utf8')).toContain('add_dependencies(obs_backend obs_official_spout_runtime)');
 });
 
 test('incremental graph verifies changed inputs and deploys changed modules once in order', () => {
   const configuration = fs.readFileSync(path.join(official, 'official-runtime.cmake'), 'utf8');
-  const spout = fs.readFileSync(path.join(official, 'spout-build.cmake'), 'utf8');
-  const plugins = fs.readFileSync(path.join(official, 'plugins-build.cmake'), 'utf8');
+  const spout = fs.readFileSync(path.join(plugins, 'spout', 'build.cmake'), 'utf8');
+  const stockPlugins = fs.readFileSync(path.join(plugins, 'plugins-build.cmake'), 'utf8');
   expect(configuration).toContain('CONFIGURE_DEPENDS LIST_DIRECTORIES true');
   expect(configuration.match(/verify-prepared/g)).toHaveLength(2);
   expect(configuration).toContain('add_custom_command(OUTPUT');
   expect(spout).not.toContain('execute_process');
-  expect(plugins).not.toContain('execute_process');
-  for (const target of ['spout', 'ndi', 'motion']) {
-    expect(plugins).toContain(`$<TARGET_FILE:obs_official_${target}>`);
-  }
-  expect(plugins.indexOf('record-spout')).toBeLessThan(plugins.indexOf('" record '));
-  const recordIndex = plugins.indexOf('" record ');
-  const touchIndex = plugins.indexOf('-E touch', recordIndex);
+  expect(stockPlugins).not.toContain('execute_process');
+  /* eslint-disable no-template-curly-in-string -- literal CMake variables */
+  expect(stockPlugins).toContain('$<TARGET_FILE:${${plugin}_deploy_target}>');
+  expect(stockPlugins).toContain('string(JSON ${plugin}_deploy_target GET "${plugin_inputs}" target)');
+  /* eslint-enable no-template-curly-in-string */
+  expect(stockPlugins.indexOf('record-spout')).toBeLessThan(stockPlugins.indexOf('" record '));
+  const recordIndex = stockPlugins.indexOf('" record ');
+  const touchIndex = stockPlugins.indexOf('-E touch', recordIndex);
   expect(touchIndex).toBeGreaterThan(recordIndex);
-  expect(plugins).toContain('official_runtime_dependencies');
-  expect(plugins).toContain('official_inputs_stamp');
+  expect(stockPlugins).toContain('official_runtime_dependencies');
+  expect(stockPlugins).toContain('official_inputs_stamp');
 });
 
 test('rejects OBS, deploy script and input changes after deployment', () => {
@@ -568,7 +569,7 @@ test('rejects OBS, deploy script and input changes after deployment', () => {
   put(path.join(runtime, 'bin', '64bit', 'obs.dll'), 'fixed official OBS');
   fs.appendFileSync(script, '\n# changed');
   expect(verify).toThrow(/recipe mismatch/);
-  put(script, fs.readFileSync(path.join(official, 'deploy-official-spout.cjs')));
+  put(script, fs.readFileSync(path.join(plugins, 'spout', 'deploy.cjs')));
   fs.appendFileSync(manifestPath, '\n');
   expect(verify).toThrow(/provenance/);
 });
@@ -647,21 +648,20 @@ test.each(['fresh', 'stage-failure', 'swap-failure', 'old-receipt', 'changed-cur
   if (mode === 'existing-stage') put(path.join(stage, 'keep.txt'), 'preserve');
   if (mode === 'existing-previous') put(path.join(installed + '.node-previous', 'keep.txt'), 'preserve');
   const before = spoutSourceInventory(binary);
-  const filename = path.join(root, 'native/obs-bridge/scripts/setup-obs-official.cjs');
+  const filename = path.join(root, 'native/obs-bridge/official/setup-obs-official.cjs');
   const actualRequire = createRequire(filename);
-  const common = actualRequire('./obs-bridge-setup-common.cjs');
+  const common = actualRequire('../scripts/obs-bridge-setup-common.cjs');
   const verify = jest.fn((base, tree, options) => {
     if (tree === installed && ['old-receipt', 'changed-current'].includes(mode)) throw new Error('old or changed receipt');
     if (options.prepare) put(path.join(tree, 'base.txt'), 'prepared');
     else if (tree === stage && mode === 'stage-failure') throw new Error('stage verification failed');
   });
   const deploy = jest.fn(({ outputDir }) => put(path.join(outputDir, 'overlay.txt'), 'verified'));
-  const prepare = jest.fn((base, tree) => put(path.join(tree, 'plugins.txt'), 'verified'));
   const module = { exports: {} };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     module, __filename: filename, __dirname: path.dirname(filename), console,
     require: name => {
-      if (name === './obs-bridge-setup-common.cjs') return { ...common, move: (from, to) => {
+      if (name === '../scripts/obs-bridge-setup-common.cjs') return { ...common, move: (from, to) => {
         if (mode === 'swap-failure' && from === stage) throw new Error('simulated swap failure');
         common.move(from, to);
       } };
@@ -673,8 +673,7 @@ test.each(['fresh', 'stage-failure', 'swap-failure', 'old-receipt', 'changed-cur
           verify(base, tree, { prepared: true });
         },
       };
-      if (name === './obs-bridge-plugins') return { prepare };
-      if (name.endsWith('/deploy-official-rtvc.cjs') || name.endsWith('/deploy-official-spout.cjs')) return { deploy };
+      if (name === '../plugins/obs-bridge-plugins') return { deploy };
       return actualRequire(name);
     },
   }, { filename });
@@ -684,7 +683,6 @@ test.each(['fresh', 'stage-failure', 'swap-failure', 'old-receipt', 'changed-cur
     if (mode === 'complete') {
       expect(spoutSourceInventory(binary)).toEqual(before);
       expect(deploy).not.toHaveBeenCalled();
-      expect(prepare).not.toHaveBeenCalled();
     } else {
       expect(fs.readFileSync(path.join(installed, 'base.txt'), 'utf8')).toBe('prepared');
       if (mode === 'existing-previous') {

@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const common = require('./obs-bridge-setup-common.cjs');
-const config = require('./obs-official-config.cjs');
+const config = require('../official/obs-official-config.cjs');
 
 const targets = [
   config.defaultInputsDirectory,

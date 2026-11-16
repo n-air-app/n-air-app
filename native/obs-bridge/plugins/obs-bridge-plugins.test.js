@@ -3,10 +3,12 @@ const os = require('node:os');
 const path = require('node:path');
 jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
 const { execFileSync } = require('node:child_process');
-const official = require('./obs-bridge-official');
+const official = require('../official/obs-bridge-official');
 const plugins = require('./obs-bridge-plugins');
-const pins = require('../official/plugins-inputs.json');
-const ndiPatch = require('../official/ndi-safety.patch.json');
+const pins = plugins.pins();
+const ndiPatch = require('./ndi/safety.patch.json');
+const ndiProvider = require('./ndi/plugin.cjs');
+const motionProvider = require('./motion/plugin.cjs');
 const crypto = require('node:crypto');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 let base;
@@ -48,7 +50,7 @@ beforeEach(() => {
   inputs = path.join(base, 'inputs');
   binary = path.join(base, 'build');
   runtime = path.join(binary, 'official-runtime');
-  const patch = require('../official/motion-stock.patch.json');
+  const patch = require('./motion/stock.patch.json');
   for (const [name, spec] of [['plugins-parent', pins.baselineParent], ...pins.plugins.map(plugin => [`${plugin.name}-source`, plugin])]) {
     const directory = path.join(inputs, name);
     put(path.join(directory, 'LICENSE'), 'notice');
@@ -85,7 +87,7 @@ beforeEach(() => {
   plugins.writePthreadReceipt(inputs);
   put(path.join(runtime, 'bin/64bit/obs.dll'), 'official');
   put(path.join(runtime, 'bin/64bit/w32-pthreads.dll'), 'pthread');
-  put(path.join(binary, 'obs-official-build-owner.txt'), digest(fs.readFileSync(path.join(__dirname, './obs-official-inputs.json'))));
+  put(path.join(binary, 'obs-official-build-owner.txt'), digest(fs.readFileSync(path.join(__dirname, '../official/obs-official-inputs.json'))));
   plugins.derive(inputs, binary);
 });
 afterEach(() => {
@@ -108,6 +110,25 @@ test.each(['plugins-parent', 'ndi-source', 'motion-source'].flatMap(name =>
   expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/outside owned source|Shared Git metadata/);
   expect(execFileSync.mock.calls.filter(([, args]) => args[1] === directory)).toEqual([]);
   expect(fs.readFileSync(receiptPath)).toEqual(before);
+});
+
+test.each(['ndi', 'motion'])('accepts %s source receipts without build-only manifest fields', name => {
+  const receiptPath = path.join(inputs, `${name}-source.receipt.json`);
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  delete receipt.source.schema;
+  delete receipt.source.target;
+  put(receiptPath, JSON.stringify(receipt));
+
+  expect(() => plugins.derive(inputs, binary, false)).not.toThrow();
+});
+
+test('rejects plugin source receipts with a different source revision', () => {
+  const receiptPath = path.join(inputs, 'ndi-source.receipt.json');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  receipt.source.revision = '0'.repeat(40);
+  put(receiptPath, JSON.stringify(receipt));
+
+  expect(() => plugins.derive(inputs, binary, false)).toThrow(/Plugin source receipt mismatch: ndi/);
 });
 
 test.each(['external gitdir', 'junction'])('acquisition rejects %s before persisting submodule config or receipt', mode => {
@@ -141,25 +162,26 @@ test.each(['external gitdir', 'junction'])('acquisition rejects %s before persis
 });
 
 test('patches only owned derived motion sources and keeps acquisition unchanged', () => {
-  const patch = plugins.patchedMotion(inputs);
+  const patch = motionProvider.patches(inputs)[0];
   expect(patch.bytes.toString()).toContain('obs_sceneitem_visible(item_a)');
   expect(fs.readFileSync(path.join(inputs, 'motion-source', patch.file), 'utf8')).toContain('item_a->user_visible');
-  put(path.join(binary, 'official-plugin-sources/motion/extra'), 'unexpected');
-  expect(() => plugins.derive(inputs, binary)).toThrow(/inventory/);
+  put(path.join(binary, 'official-plugin-sources/motion/source/extra'), 'unexpected');
+  expect(() => plugins.derive(inputs, binary)).toThrow(/derived motion.*mismatch/);
 });
 
 test('derives deterministic NDI safety fixes without altering acquired source or receipts', () => {
   const before = official.spoutSourceInventory(path.join(inputs, 'ndi-source'));
   const receipt = fs.readFileSync(path.join(inputs, 'ndi-source.receipt.json'));
-  const owner = plugins.derive(inputs, binary, false);
-  expect(owner.schema).toBe(2);
-  expect(owner.ndiPatchSha256).toBe(digest(fs.readFileSync(path.join(__dirname, '../official/ndi-safety.patch.json'))));
-  for (const patch of plugins.patchedNdi(inputs)) {
-    const derived = fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi', patch.file));
+  const owners = plugins.derive(inputs, binary, false);
+  const owner = owners.find(entry => entry.plugin === 'ndi');
+  expect(owner.schema).toBe(1);
+  expect(owner.patchSha256).toBe(digest(fs.readFileSync(path.join(__dirname, 'ndi/safety.patch.json'))));
+  for (const patch of ndiProvider.patches(inputs)) {
+    const derived = fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source', patch.file));
     expect(derived).toEqual(patch.bytes);
-    expect(owner.ndiFiles.find(entry => entry.path === patch.file).sha256).toBe(digest(derived));
+    expect(owner.files.find(entry => entry.path === patch.file).sha256).toBe(digest(derived));
   }
-  const source = fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/src/obs-ndi-source.cpp'), 'utf8');
+  const source = fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source/src/obs-ndi-source.cpp'), 'utf8');
   expect(source).toContain('new (std::nothrow) ndi_source_t{}');
   expect(source).toContain('delete s;');
   expect(source).toContain('std::atomic<bool> running{false}');
@@ -169,18 +191,18 @@ test('derives deterministic NDI safety fixes without altering acquired source or
   expect(source).toContain('config.tally = s->config.tally;');
   expect(source.match(/std::lock_guard<std::mutex> lock\(s->config_mutex\);/g)).toHaveLength(6);
   expect(source).not.toMatch(/bzalloc|bfree|semi-atomic|bool running;|if \(!s->running\)/);
-  expect(fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/src/obs-ndi-output.cpp'), 'utf8')).toContain('delete[] o->conv_buffer;');
-  expect(fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/lib/ndi/header.h'), 'utf8')).toBe('unchanged NDI header');
+  expect(fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source/src/obs-ndi-output.cpp'), 'utf8')).toContain('delete[] o->conv_buffer;');
+  expect(fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source/lib/ndi/header.h'), 'utf8')).toBe('unchanged NDI header');
   expect(official.spoutSourceInventory(path.join(inputs, 'ndi-source'))).toEqual(before);
   expect(fs.readFileSync(path.join(inputs, 'ndi-source.receipt.json'))).toEqual(receipt);
-  expect(plugins.derive(inputs, binary)).toEqual(owner);
+  expect(plugins.derive(inputs, binary, false)).toEqual(owners);
 });
 
 test.each(ndiPatch.files.flatMap(patch => patch.replacements.map((replacement, index) => [patch.file, index, replacement])))(
   'rejects missing, repeated or already patched NDI preimage %s #%i', (file, _index, replacement) => {
     const source = path.join(inputs, 'ndi-source', file);
     const original = fs.readFileSync(source, 'utf8');
-    const check = () => plugins.patchedNdi(inputs);
+    const check = () => ndiProvider.patches(inputs);
     for (const value of ['', replacement.before + replacement.before, replacement.after]) {
       put(source, original.replace(replacement.before, value));
       expect(check).toThrow(/NDI patch preimage mismatch/);
@@ -189,53 +211,61 @@ test.each(ndiPatch.files.flatMap(patch => patch.replacements.map((replacement, i
 
 test.each(['src/obs-ndi-source.cpp', 'src/obs-ndi-output.cpp', 'lib/ndi/header.h', 'extra'])(
   'rejects modified or extra owned NDI file %s', file => {
-    put(path.join(binary, 'official-plugin-sources/ndi', file), 'tampered');
-    expect(() => plugins.derive(inputs, binary)).toThrow(/derived NDI.*mismatch/);
+    put(path.join(binary, 'official-plugin-sources/ndi/source', file), 'tampered');
+    expect(() => plugins.derive(inputs, binary)).toThrow(/derived ndi.*mismatch/);
   });
 
-test('rejects old motion-only owner without rewriting it or the derived tree', () => {
-  const directory = path.join(binary, 'official-plugin-sources');
+test('rejects stale provider owner without rewriting it or the derived tree', () => {
+  const directory = path.join(binary, 'official-plugin-sources', 'ndi');
   const marker = path.join(directory, 'owner.json');
   const owner = JSON.parse(fs.readFileSync(marker));
-  owner.schema = 1;
-  delete owner.ndiFiles;
-  delete owner.ndiPatchSha256;
+  owner.schema = 0;
   put(marker, JSON.stringify(owner));
-  fs.rmSync(path.join(directory, 'ndi'), { recursive: true });
-  const before = official.spoutSourceInventory(directory);
+  const before = official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'));
   expect(() => plugins.derive(inputs, binary)).toThrow(/owner mismatch/);
   expect(() => plugins.origin(inputs, runtime)).toThrow(/owner mismatch/);
-  expect(official.spoutSourceInventory(directory)).toEqual(before);
+  expect(official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'))).toEqual(before);
 });
 
 test('requires NDI patch provenance and compiles only the owned derived NDI tree', () => {
+  expect(plugins.compiledPlugins().map(({ name, module, destination }) => ({ name, module, destination }))).toEqual([
+    { name: 'ndi', module: 'obs-ndi', destination: 'obs-plugins/64bit/obs-ndi.dll' },
+    { name: 'motion', module: 'motion-transition', destination: 'obs-plugins/64bit/motion-transition.dll' },
+  ]);
   plugins.prepare(inputs, runtime);
   const marker = path.join(runtime, 'bin/64bit/plugins-provenance.json');
   const receipt = JSON.parse(fs.readFileSync(marker));
-  expect(receipt.origin.ndiPatchSha256).toBe(plugins.derive(inputs, binary, false).ndiPatchSha256);
-  delete receipt.origin.ndiPatchSha256;
+  expect(receipt.origin.patches).toContainEqual({
+    name: 'ndi', sha256: digest(fs.readFileSync(path.join(__dirname, 'ndi/safety.patch.json'))),
+  });
+  receipt.origin.patches = receipt.origin.patches.filter(patch => patch.name !== 'ndi');
   put(marker, JSON.stringify(receipt));
   const before = fs.readFileSync(marker);
   expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/provenance mismatch/);
   expect(fs.readFileSync(marker)).toEqual(before);
-  const recipe = fs.readFileSync(path.join(__dirname, '../official/plugins-build.cmake'), 'utf8');
+  const recipe = fs.readFileSync(path.join(__dirname, 'ndi/build.cmake'), 'utf8');
   /* eslint-disable no-template-curly-in-string -- literal CMake variables */
-  expect(recipe).toContain('set(ndi_source "${CMAKE_BINARY_DIR}/official-plugin-sources/ndi")');
-  expect(recipe).not.toContain('${OBS_OFFICIAL_INPUTS_DIR}/ndi-source');
-  expect(recipe).toContain('add_dependencies(obs_official_${plugin} obs_official_plugin_inputs)');
-  expect(recipe).toContain('string(JSON ${plugin}_module GET "${plugin_pins}" plugins ${index} module)');
-  expect(recipe).toContain('string(JSON unit GET "${plugin_pins}" plugins ${index} units ${unit_index})');
-  expect(recipe).toContain('add_library(obs_official_ndi MODULE ${ndi_units})');
-  expect(recipe).toContain('add_library(obs_official_motion MODULE ${motion_units})');
+  expect(recipe).toContain('add_library(${ndi_target} MODULE ${ndi_units})');
+  expect(recipe).toContain('target_compile_options(${ndi_target} PRIVATE /EHsc /FIwindows.h /FIshellapi.h)');
+  expect(fs.readFileSync(path.join(__dirname, 'motion/build.cmake'), 'utf8'))
+    .toContain('add_library(${motion_target} MODULE ${motion_units})');
+  expect(fs.readFileSync(path.join(__dirname, 'common/plugin-build-common.cmake'), 'utf8'))
+    .toContain('official-plugin-sources/${plugin}/source/${unit}');
+  expect(recipe).toContain('official-plugin-sources/ndi/source');
+  expect(fs.readFileSync(path.join(__dirname, 'plugins-build.cmake'), 'utf8'))
+    .toContain('set(inputs_file "${plugin_directory}/inputs.json")');
+  expect(fs.readFileSync(path.join(__dirname, 'plugins-build.cmake'), 'utf8'))
+    .toContain('include("${build_definition}")');
   /* eslint-enable no-template-curly-in-string */
 });
 
 test('forces Windows types before ShellExecute declarations only for NDI', () => {
-  const recipe = fs.readFileSync(path.join(__dirname, '../official/plugins-build.cmake'), 'utf8');
-  expect(recipe).toContain('target_compile_options(obs_official_ndi PRIVATE /EHsc /FIwindows.h /FIshellapi.h)');
-  expect(recipe.match(/\/FI[^\s)]+/g)).toEqual(['/FIwindows.h', '/FIshellapi.h']);
+  const recipe = fs.readFileSync(path.join(__dirname, 'ndi/build.cmake'), 'utf8');
   /* eslint-disable no-template-curly-in-string -- literal CMake variables */
-  expect(recipe).toContain('target_compile_definitions(obs_official_${plugin} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)');
+  expect(recipe).toContain('target_compile_options(${ndi_target} PRIVATE /EHsc /FIwindows.h /FIshellapi.h)');
+  expect(recipe.match(/\/FI[^\s)]+/g)).toEqual(['/FIwindows.h', '/FIshellapi.h']);
+  expect(fs.readFileSync(path.join(__dirname, 'common/plugin-build-common.cmake'), 'utf8'))
+    .toContain('target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)');
   /* eslint-enable no-template-curly-in-string */
 });
 
@@ -243,7 +273,11 @@ test('rejects stale recipe provenance without repairing the prepared runtime or 
   plugins.prepare(inputs, runtime);
   const marker = path.join(runtime, 'bin/64bit/plugins-provenance.json');
   const receipt = JSON.parse(fs.readFileSync(marker));
-  expect(receipt.origin.recipeSha256).toBe(digest(fs.readFileSync(path.join(__dirname, '../official/plugins-build.cmake'))));
+  const buildFiles = ['plugins-build.cmake', 'common/plugin-build-common.cmake', 'ndi/build.cmake', 'motion/build.cmake'];
+  const recipe = buildFiles.map(file => ({
+    path: file, sha256: digest(fs.readFileSync(path.join(__dirname, file))),
+  }));
+  expect(receipt.origin.recipeSha256).toBe(digest(Buffer.from(JSON.stringify(recipe))));
   receipt.origin.recipeSha256 = digest(Buffer.from('previous recipe without ShellExecute headers'));
   put(marker, JSON.stringify(receipt));
   const runtimeBefore = official.spoutSourceInventory(runtime);
@@ -297,7 +331,7 @@ test('Node pthread receipts bind their generator and reject changes without rewr
   fs.unlinkSync(marker);
   plugins.writePthreadReceipt(inputs);
   const receipt = JSON.parse(fs.readFileSync(marker));
-  const common = require('./obs-bridge-setup-common.cjs');
+  const common = require('../scripts/obs-bridge-setup-common.cjs');
   expect(receipt.generation).toBe('node-v1');
   expect(receipt.generatorRecipe).toEqual(common.recipe('pthread'));
   expect(receipt.generatorSha256).toBe(receipt.generatorRecipe.files[0].sha256);
@@ -352,7 +386,7 @@ test.each([false, true])('actual record CLI uses plugin-only verification (stale
   put(preload, `
 const pins = ${JSON.stringify(pins)};
 require('node:child_process').execFileSync = ${execFileSync.getMockImplementation().toString()};
-const official = require(${JSON.stringify(require.resolve('./obs-bridge-official'))});
+const official = require(${JSON.stringify(require.resolve('../official/obs-bridge-official'))});
 let calls = 0;
 official.verifyOfficialRuntime = () => {
   calls++;
@@ -535,5 +569,167 @@ test('does not advance the receipt or create a stage tree when a DLL copy fails'
   expect(fs.existsSync(`${runtime}.plugins-deploy.previous`)).toBe(false);
   expect(fs.readFileSync(path.join(runtime, `obs-plugins/64bit/${pins.plugins[0].module}.dll`))).toEqual(bytes);
   expect(fs.existsSync(path.join(runtime, `obs-plugins/64bit/${pins.plugins[1].module}.dll`))).toBe(false);
+});
+
+describe('plugin deployment aggregation', () => {
+  let deploymentDirectory;
+  let deploymentRuntime;
+
+  beforeEach(() => {
+    deploymentDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-plugin-deploy-'));
+    deploymentRuntime = path.join(deploymentDirectory, 'runtime');
+    fs.mkdirSync(deploymentRuntime);
+  });
+
+  afterEach(() => fs.rmSync(deploymentDirectory, { recursive: true, force: true }));
+
+  test('validates every provider plan before copying and records after the copy', () => {
+    const source = path.join(deploymentDirectory, 'plugin.dll');
+    const destination = path.join(deploymentRuntime, 'obs-plugins', '64bit', 'plugin.dll');
+    const bytes = Buffer.from('built plugin');
+    put(source, bytes);
+    const record = jest.fn(() => expect(fs.readFileSync(destination)).toEqual(bytes));
+
+    plugins.applyPlans(deploymentRuntime, [{
+      plan: [{ pin: { size: bytes.length, sha256: digest(bytes) }, source, destination }],
+      reserved: [],
+      record,
+    }]);
+
+    expect(fs.readFileSync(destination)).toEqual(bytes);
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects cross-provider destination collisions before copying or recording', () => {
+    const sourceA = path.join(deploymentDirectory, 'a.dll');
+    const sourceB = path.join(deploymentDirectory, 'b.dll');
+    const destination = path.join(deploymentRuntime, 'obs-plugins', '64bit', 'plugin.dll');
+    const bytesA = Buffer.from('plugin a');
+    const bytesB = Buffer.from('plugin b');
+    put(sourceA, bytesA);
+    put(sourceB, bytesB);
+    const recordA = jest.fn();
+    const recordB = jest.fn();
+    const deployment = (source, bytes, record) => ({
+      plan: [{ pin: { size: bytes.length, sha256: digest(bytes) }, source, destination }],
+      reserved: [],
+      record,
+    });
+
+    expect(() => plugins.applyPlans(deploymentRuntime, [
+      deployment(sourceA, bytesA, recordA),
+      deployment(sourceB, bytesB, recordB),
+    ])).toThrow(/Duplicate deploy destination/);
+
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(recordA).not.toHaveBeenCalled();
+    expect(recordB).not.toHaveBeenCalled();
+  });
+
+  test('protects paths reserved by a provider without integration-level names', () => {
+    const source = path.join(deploymentDirectory, 'provider.dll');
+    const destination = path.join(deploymentRuntime, 'bin', '64bit', 'provider-provenance.json');
+    const bytes = Buffer.from('provider asset');
+    put(source, bytes);
+    const record = jest.fn();
+
+    expect(() => plugins.applyPlans(deploymentRuntime, [
+      { plan: [], reserved: ['bin/64bit/provider-provenance.json'], record: jest.fn() },
+      { plan: [{ pin: { size: bytes.length, sha256: digest(bytes) }, source, destination }], reserved: [], record },
+    ])).toThrow(/Duplicate deploy destination/);
+
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  test('source providers reserve their compiled DLLs without source-specific integration logic', () => {
+    const providers = plugins.readRegistry().plugins.filter(plugin => plugin.provider)
+      .map(plugin => require(path.join(__dirname, plugin.provider)))
+      .filter(provider => typeof provider.inputs === 'function');
+
+    for (const provider of providers) {
+      const deployment = provider.prepare({ inputsDirectory: deploymentDirectory }, {
+        runtime: deploymentRuntime,
+        includeStock: false,
+      });
+
+      expect(deployment.plan).toEqual([]);
+      expect(deployment.reserved).toEqual([
+        `obs-plugins/64bit/${provider.inputs().module}.dll`,
+      ]);
+    }
+  });
+});
+
+describe('plugin deployment registry', () => {
+  const pinnedPlugin = () => ({
+    schema: 1,
+    plugins: [{
+      name: 'external-plugin',
+      files: [{
+        file: 'external-plugin.dll',
+        url: 'https://example.com/releases/external-plugin.dll',
+        bytes: 42,
+        sha256: 'a'.repeat(64),
+        destination: 'obs-plugins/64bit/external-plugin.dll',
+      }],
+    }],
+  });
+
+  test('keeps NDI and Motion provider-owned without duplicating build details', () => {
+    const registered = plugins.readRegistry().plugins.filter(entry => ['ndi', 'motion'].includes(entry.name));
+    expect(registered.map(({ name, provider }) => ({ name, provider }))).toEqual([
+      { name: 'ndi', provider: 'ndi/plugin.cjs' },
+      { name: 'motion', provider: 'motion/plugin.cjs' },
+    ]);
+    for (const entry of registered) {
+      expect(entry).not.toHaveProperty('inputs');
+      expect(entry).not.toHaveProperty('implementation');
+      expect(entry).not.toHaveProperty('buildDefinition');
+      expect(entry).not.toHaveProperty('compiled');
+    }
+  });
+
+  test('every allowlisted provider implements the shared prepare contract', () => {
+    for (const { provider } of plugins.readRegistry().plugins.filter(entry => entry.provider)) {
+      expect(typeof require(path.join(__dirname, provider)).prepare).toBe('function');
+    }
+  });
+
+  test('rejects build details duplicated in the integration registry', () => {
+    const registry = plugins.readRegistry();
+    registry.plugins.find(entry => entry.name === 'ndi').compiled = {
+      target: 'obs_official_ndi',
+      module: 'obs-ndi',
+      destination: 'obs-plugins/64bit/obs-ndi.dll',
+    };
+    expect(() => plugins.validateRegistry(registry)).toThrow(/owned by its provider/);
+  });
+
+  test('rejects provider paths outside their plugin directory', () => {
+    const registry = plugins.readRegistry();
+    registry.plugins.find(entry => entry.name === 'ndi').provider = 'motion/plugin.cjs';
+    expect(() => plugins.validateRegistry(registry)).toThrow(/plugin provider/);
+  });
+
+  test('exposes pinned URL assets for setup acquisition', () => {
+    expect(plugins.downloadSpecs(plugins.validateRegistry(pinnedPlugin()))).toEqual([{
+      file: 'external-plugin.dll',
+      url: 'https://example.com/releases/external-plugin.dll',
+      bytes: 42,
+      sha256: 'a'.repeat(64),
+    }]);
+  });
+
+  test.each([
+    ['non-HTTPS URL', file => { file.url = 'http://example.com/plugin.dll'; }],
+    ['mutable URL', file => { file.url += '?token=secret'; }],
+    ['unsafe destination', file => { file.destination = 'bin/64bit/plugin.dll'; }],
+    ['invalid hash', file => { file.sha256 = 'invalid'; }],
+  ])('rejects %s', (_description, change) => {
+    const registry = pinnedPlugin();
+    change(registry.plugins[0].files[0]);
+    expect(() => plugins.validateRegistry(registry)).toThrow();
+  });
 });
 

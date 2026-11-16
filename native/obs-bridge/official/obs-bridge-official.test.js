@@ -28,11 +28,11 @@ test.each(['valid', 'changed', 'missing', 'extra', 'deploy failure', 'input fail
       verifySpoutBuild = () => {};
     `, {
       require: name => {
-        if (name === './obs-bridge-plugins') return plugins;
-        if (name === './obs-bridge-rtvc') return { verifyUpstreamRtvc: () => {} };
+        if (name === '../plugins/obs-bridge-plugins') return plugins;
+        if (name === '../plugins/rtvc/verify.cjs') return { verifyUpstreamRtvc: () => {} };
         if (name === 'node:fs') return {
           ...fs,
-          readFileSync: (file, ...args) => String(file).endsWith('rtvc-inputs.json')
+          readFileSync: (file, ...args) => String(file).replace(/\\/g, '/').endsWith('/plugins/rtvc/inputs.json')
             ? '{"files":[]}' : fs.readFileSync(file, ...args),
         };
         return actualRequire(name);
@@ -71,10 +71,10 @@ test.each(['external gitdir', 'alternates'])('SDK verification rejects %s before
   const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const manifest = '{}';
   const commonManifest = JSON.stringify({ json: { bytes: 6, sha256: hash('header') } });
-  put(path.join(directory, 'native/obs-bridge/scripts/obs-official-inputs.json'), manifest);
+  put(path.join(directory, 'native/obs-bridge/official/obs-official-inputs.json'), manifest);
   put(path.join(directory, 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json'), commonManifest);
   put(path.join(inputs, 'setup-owner.json'), JSON.stringify({ owner: 'setup-obs-official.cjs', schemaVersion: 2,
-    generatorRecipe: require('./obs-bridge-setup-common.cjs').recipe('setup'),
+    generatorRecipe: require('../scripts/obs-bridge-setup-common.cjs').recipe('setup'),
     manifestSha256: hash(manifest), commonManifestSha256: hash(commonManifest) }));
   for (const name of ['official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
     fs.mkdirSync(path.join(inputs, name), { recursive: true });
@@ -86,7 +86,7 @@ test.each(['external gitdir', 'alternates'])('SDK verification rejects %s before
   const git = jest.fn(() => { throw new Error('Git must not run'); });
   require('node:vm').runInNewContext(fs.readFileSync(filename, 'utf8') + '\nmodule.exports.verifyInputsForTest = verifyInputs;', {
     require: name => name === 'node:child_process' ? { execFileSync: git } : actualRequire(name),
-    module, Buffer, __filename: filename, __dirname: path.join(directory, 'native', 'obs-bridge', 'scripts'),
+    module, Buffer, __filename: filename, __dirname: path.join(directory, 'native', 'obs-bridge', 'official'),
   });
   for (const name of ['official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
     put(path.join(inputs, `${name}.receipt.json`), JSON.stringify(module.exports.spoutSourceInventory(path.join(inputs, name))));
@@ -204,7 +204,7 @@ test('official identity accepts exact canonical LF hashes for CRLF checkouts, re
 });
 
 test('official Node owner/build hash checks match common.manifestHash without running setup', () => {
-  const common = require('./obs-bridge-setup-common.cjs');
+  const common = require('../scripts/obs-bridge-setup-common.cjs');
   withManifestCases(cases => {
     expect(cases.map(entry => matchesManifestHash(entry.file, entry.hash)))
       .toEqual(cases.map(entry => typeof entry.hash === 'string'
@@ -227,7 +227,7 @@ test.each(['verify-before-spout', 'verify-legacy-spout', 'verify-before-plugins'
 test.each(['PS owner', 'old schema', 'missing recipe', 'stale recipe'])('rejects %s setup identity without rewriting it', mode => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-setup-identity-'));
   const marker = path.join(directory, 'setup-owner.json');
-  const common = require('./obs-bridge-setup-common.cjs');
+  const common = require('../scripts/obs-bridge-setup-common.cjs');
   const identity = { owner: 'setup-obs-official.cjs', schemaVersion: 2, generatorRecipe: common.recipe('setup') };
   if (mode === 'PS owner') identity.owner = 'setup-obs-official.ps1';
   if (mode === 'old schema') identity.schemaVersion = 1;

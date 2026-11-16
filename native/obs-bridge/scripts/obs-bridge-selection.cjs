@@ -2,7 +2,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const config = require('./obs-official-config.cjs');
+const config = require('../official/obs-official-config.cjs');
 
 function selectionPath(root) {
   return path.join(path.resolve(root), '.local', 'obs-bridge-selection.json');

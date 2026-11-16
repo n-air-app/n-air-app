@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const common = require('./obs-bridge-setup-common.cjs');
+const common = require('../scripts/obs-bridge-setup-common.cjs');
 const config = require('./obs-official-config.cjs');
 
 // A mutable development copy is not proof of historical runtime provenance.

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { verifyUpstreamRtvc, validateRtvcInputs, verifyRtvcInput } = require('./obs-bridge-rtvc');
+const { verifyUpstreamRtvc, validateRtvcInputs, verifyRtvcInput } = require('./verify.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 let directory;
 let runtime;
@@ -19,7 +19,7 @@ beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-rtvc-'));
   runtime = path.join(directory, 'bin', '64bit');
   fs.mkdirSync(runtime, { recursive: true });
-  script = path.join(__dirname, '../official/deploy-official-rtvc.cjs');
+  script = path.join(__dirname, 'deploy.cjs');
   inputsPath = path.join(directory, 'inputs.json');
   acquired = path.join(directory, 'inputs', 'rtvc-assets');
   inputs = { schema: 2, releaseReady: false, inputIdentity: { provider: 'n-air-app', downloads: [] },
@@ -37,7 +37,7 @@ beforeEach(() => {
     fs.writeFileSync(file, bytes);
   }
   fs.writeFileSync(inputsPath, JSON.stringify(inputs));
-  receipt = { ...inputs, generation: 'node-v1', generatorRecipe: require('./obs-bridge-setup-common.cjs').recipe('rtvc'),
+  receipt = { ...inputs, generation: 'node-v1', generatorRecipe: require('../../scripts/obs-bridge-setup-common.cjs').recipe('rtvc'),
     inputsSha256: hash(fs.readFileSync(inputsPath)), deployScriptSha256: hash(fs.readFileSync(script)), builtObsSha256: 'obs' };
   inputReceipt = { schema: 1, inputIdentity: inputs.inputIdentity, inputsSha256: hash(fs.readFileSync(inputsPath)),
     releaseReady: false, files: inputs.files };
@@ -63,7 +63,7 @@ test.each([undefined, 'node-verifier-v1', 'unknown', 'node-v1'])('verifier prese
   else expect(check).toThrow(/unknown deploy generation/);
   expect(fs.readFileSync(marker)).toEqual(before);
   receipt.generation = 'node-v1';
-  receipt.generatorRecipe = require('./obs-bridge-setup-common.cjs').recipe('rtvc');
+  receipt.generatorRecipe = require('../../scripts/obs-bridge-setup-common.cjs').recipe('rtvc');
   receipt.deployScriptSha256 = hash('old PS recipe');
   put(marker, JSON.stringify(receipt));
   const changed = fs.readFileSync(marker);
@@ -72,7 +72,7 @@ test.each([undefined, 'node-verifier-v1', 'unknown', 'node-v1'])('verifier prese
 });
 
 test('Node deployment binds the actual generator recipe, not the historical PS hash', () => {
-  const common = require('./obs-bridge-setup-common.cjs');
+  const common = require('../../scripts/obs-bridge-setup-common.cjs');
   receipt.generation = 'node-v1';
   receipt.generatorRecipe = common.recipe('rtvc');
   receipt.deployScriptSha256 = receipt.generatorRecipe.files[0].sha256;
@@ -85,7 +85,7 @@ test('Node deployment binds the actual generator recipe, not the historical PS h
 });
 
 test.each(['unknown', undefined])('rejects unrecognized/unmarked Node deployment recipes (%s)', generation => {
-  receipt.generatorRecipe = require('./obs-bridge-setup-common.cjs').recipe('rtvc');
+  receipt.generatorRecipe = require('../../scripts/obs-bridge-setup-common.cjs').recipe('rtvc');
   if (generation) receipt.generation = generation;
   else delete receipt.generation;
   expect(verify).toThrow(/unknown deploy generation/);
@@ -95,7 +95,7 @@ test.each(['missing', 'stale'])('rejects %s RTVC recipe without rewriting the re
   if (mode === 'missing') delete receipt.generatorRecipe;
   else receipt.generatorRecipe.files[1].sha256 = '0'.repeat(64);
   put(path.join(runtime, 'rtvc-provenance.json'), JSON.stringify(receipt));
-  const inventory = require('./obs-bridge-official').spoutSourceInventory;
+  const inventory = require('../../official/obs-bridge-official').spoutSourceInventory;
   const before = inventory(directory);
   expect(() => verifyUpstreamRtvc(directory, runtime, 'obs', inputsPath, script)).toThrow(/recipe mismatch/);
   expect(inventory(directory)).toEqual(before);
@@ -123,7 +123,7 @@ function verifyInput() {
 }
 
 test('committed RTVC pins describe independent N Air downloads, never an installed OSN package', () => {
-  const pins = require('../patches/rtvc-inputs.json');
+  const pins = require('./inputs.json');
   expect(validateRtvcInputs(pins)).toBe(pins);
   expect(pins.schema).toBe(2);
   expect(pins).not.toHaveProperty('baselinePackage');
@@ -203,7 +203,7 @@ test.each(['../escape.dll', 'obs-plugins\\64bit\\..\\escape.dll', 'other/file.dl
 test('verify-input CLI exercises real receipt and inventory validation', () => {
   verifyInput();
   const command = () => execFileSync(process.execPath,
-    [path.join(__dirname, 'obs-bridge-rtvc.js'), 'verify-input', acquired, inputsPath], { stdio: 'pipe' });
+    [path.join(__dirname, 'verify.cjs'), 'verify-input', acquired, inputsPath], { stdio: 'pipe' });
   expect(command).not.toThrow();
   put(path.join(acquired, 'unexpected.dll'), 'extra');
   expect(command).toThrow();
@@ -212,7 +212,7 @@ test('verify-input CLI exercises real receipt and inventory validation', () => {
 
 describe('offline Node acquisition and RTVC deploy', () => {
   test('asset receipt CLI rejects invalid commands/pins and never overwrites a receipt', () => {
-    const { main } = require('./obs-bridge-asset-receipt');
+    const { main } = require('../common/asset-receipt');
     const target = path.join(directory, 'input receipt.json');
     const receiptInputs = inputsPath;
     const receiptScript = script;
@@ -238,7 +238,7 @@ describe('offline Node acquisition and RTVC deploy', () => {
   let fixtureInputs;
   let fixtureRuntime;
   let fixturePins;
-  const acquire = () => require('./acquire-obs-official-assets.cjs').acquire({
+  const acquire = () => require('./acquire.cjs').acquire({
     root: fixtureRoot, inputsDirectory: fixtureInputs, offline: true,
   });
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -247,10 +247,10 @@ describe('offline Node acquisition and RTVC deploy', () => {
     fixtureRoot = path.join(directory, 'Node assets 日本語');
     fixtureInputs = path.join(fixtureRoot, 'inputs');
     fixtureRuntime = path.join(fixtureRoot, 'runtime');
-    fixturePins = path.join(fixtureRoot, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json');
-    const root = path.resolve(__dirname, '../../..');
-    const common = require('./obs-bridge-setup-common.cjs');
-    const files = new Set(['native/obs-bridge/scripts/obs-official-inputs.json', ...['setup', 'pthread', 'rtvc', 'spout']
+    fixturePins = path.join(fixtureRoot, 'native', 'obs-bridge', 'plugins', 'rtvc', 'inputs.json');
+    const root = path.resolve(__dirname, '../../../..');
+    const common = require('../../scripts/obs-bridge-setup-common.cjs');
+    const files = new Set(['native/obs-bridge/official/obs-official-inputs.json', ...['setup', 'pthread', 'rtvc', 'spout']
       .flatMap(kind => common.recipe(kind).files.map(file => file.path))]);
     for (const relative of files) {
       put(path.join(fixtureRoot, relative), fs.readFileSync(path.join(root, relative)));
@@ -281,7 +281,7 @@ describe('offline Node acquisition and RTVC deploy', () => {
       put(path.join(cache, inputs.inputIdentity.downloads[index].file), Buffer.from(inputs.files[index].destination));
     }
     put(fixturePins, JSON.stringify(inputs));
-    const pins = read(path.join(fixtureRoot, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
+    const pins = read(path.join(fixtureRoot, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
     const output = path.join(fixtureRuntime, 'bin', '64bit');
     put(path.join(output, 'obs.dll'), 'fixed OBS');
     put(path.join(output, 'obs-ffmpeg-mux.exe'), 'fixed mux');
@@ -300,9 +300,11 @@ describe('offline Node acquisition and RTVC deploy', () => {
     expect(verifyRtvcInput(assets, fixturePins)).toEqual(inputs);
     acquire();
     expect(fs.readFileSync(marker)).toEqual(original);
-    const deployScript = path.join(fixtureRoot, 'native', 'obs-bridge', 'official', 'deploy-official-rtvc.cjs');
+    const deployScript = path.join(fixtureRoot, 'native', 'obs-bridge', 'plugins', 'rtvc', 'deploy.cjs');
     const output = path.join(fixtureRuntime, 'bin', '64bit');
-    const deploy = () => require(deployScript).deploy({ inputsDirectory: fixtureInputs, outputDir: output });
+    const dispatcher = path.join(fixtureRoot, 'native', 'obs-bridge', 'plugins', 'obs-bridge-plugins.js');
+    const deploy = () => require(dispatcher).deploy({ inputsDirectory: fixtureInputs, outputDir: output,
+      providers: [require(deployScript)], includeStock: false });
     deploy();
     expect(() => verifyUpstreamRtvc(fixtureRuntime, output, hash('fixed OBS'), fixturePins, deployScript)).not.toThrow();
     const receiptPath = path.join(output, 'rtvc-provenance.json');

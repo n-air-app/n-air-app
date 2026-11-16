@@ -9,8 +9,8 @@ const zlib = require('node:zlib');
 const { test } = require('node:test');
 const common = require('./obs-bridge-setup-common.cjs');
 const setup = require('./setup-obs-bridge.cjs');
-const official = require('./setup-obs-official.cjs');
-const deploy = require('../official/deploy-official-rtvc.cjs');
+const official = require('../official/setup-obs-official.cjs');
+const deploy = require('../plugins/common/plugin-deploy-common.cjs');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-setup 日本語 '));
@@ -194,10 +194,28 @@ test('Node recipes bind actual generators/shared modules and reject altered auth
     assert.equal(recipe.files.some(file => file.path === 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs'), true);
     recipe.files[0].sha256 = '0'.repeat(64); assert.throws(() => common.assertRecipe(recipe, kind), /recipe mismatch/);
   }
-  assert.equal(common.recipe('spout').files.some(file => file.path.endsWith('deploy-official-rtvc.cjs')), true);
-  assert.equal(common.recipe('pthread').files.some(file => file.path === 'native/obs-bridge/scripts/obs-bridge-plugins.js'), true);
+  assert.equal(common.recipe('setup').files.some(file => file.path === 'native/obs-bridge/plugins/rtvc/deploy.cjs'), true);
+  assert.equal(common.recipe('setup').files.some(file => file.path === 'native/obs-bridge/plugins/obs-bridge-plugins.js'), true);
+  for (const file of [
+    'native/obs-bridge/plugins/common/stock-parent-inputs.json',
+    'native/obs-bridge/plugins/common/plugin-source-common.cjs',
+    'native/obs-bridge/plugins/ndi/inputs.json',
+    'native/obs-bridge/plugins/ndi/plugin.cjs',
+    'native/obs-bridge/plugins/ndi/build.cmake',
+    'native/obs-bridge/plugins/motion/inputs.json',
+    'native/obs-bridge/plugins/motion/plugin.cjs',
+    'native/obs-bridge/plugins/motion/build.cmake',
+  ]) {
+    assert.equal(common.recipe('setup').files.some(item => item.path === file), true);
+  }
+  for (const kind of ['setup', 'rtvc', 'spout']) {
+    assert.equal(common.recipe(kind).files.some(file => file.path === 'native/obs-bridge/plugins/deploy-registry.json'), true);
+  }
+  assert.equal(common.recipe('rtvc').generator, 'native/obs-bridge/plugins/rtvc/deploy.cjs');
+  assert.equal(common.recipe('spout').generator, 'native/obs-bridge/plugins/spout/deploy.cjs');
+  assert.equal(common.recipe('pthread').files.some(file => file.path === 'native/obs-bridge/plugins/obs-bridge-plugins.js'), true);
   for (const kind of ['setup', 'pthread']) {
-    assert.equal(common.recipe(kind).files.some(file => file.path === 'native/obs-bridge/scripts/obs-official-config.cjs'), true);
+    assert.equal(common.recipe(kind).files.some(file => file.path === 'native/obs-bridge/official/obs-official-config.cjs'), true);
     assert.equal(common.recipe(kind).files.some(file => file.path === 'native/obs-bridge/scripts/node-runtime-policy.cjs'), true);
   }
   assert.throws(() => common.recipe('powershell'), /Unknown/);

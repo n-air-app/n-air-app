@@ -5,7 +5,7 @@ endif()
 if(NOT CMAKE_GENERATOR STREQUAL "Ninja" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Official OBS requires the independent setup-generated Ninja x64 preset")
 endif()
-set(official_pins_file "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-official-inputs.json")
+set(official_pins_file "${CMAKE_CURRENT_LIST_DIR}/../official/obs-official-inputs.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${official_pins_file}")
 file(READ "${official_pins_file}" official_pins)
 string(JSON official_msvc_version GET "${official_pins}" toolchain msvcVersion)
@@ -40,7 +40,7 @@ if(OBS_BRIDGE_DEVELOPMENT)
   endforeach()
   add_custom_target(obs_official_inputs)
 else()
-execute_process(COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-official.js"
+execute_process(COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../official/obs-bridge-official.js"
   verify-prepared "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
   RESULT_VARIABLE official_result OUTPUT_VARIABLE official_output ERROR_VARIABLE official_error)
 if(NOT official_result EQUAL 0)
@@ -53,21 +53,30 @@ file(GLOB_RECURSE official_input_dependencies CONFIGURE_DEPENDS LIST_DIRECTORIES
   "${OBS_OFFICIAL_INPUTS_DIR}/*"
   "${CMAKE_BINARY_DIR}/official-plugin-sources/*")
 file(GLOB official_recipe_dependencies CONFIGURE_DEPENDS
-  "${CMAKE_CURRENT_LIST_DIR}/*"
+  "${CMAKE_CURRENT_LIST_DIR}/*.cmake"
+  "${CMAKE_CURRENT_LIST_DIR}/obs-bridge-official.js"
+  "${CMAKE_CURRENT_LIST_DIR}/*-inputs.json"
   "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-*.js"
-  "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-*-inputs.json")
+  "${CMAKE_CURRENT_LIST_DIR}/../scripts/*-inputs.json")
+file(GLOB_RECURSE official_plugin_recipe_dependencies CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.json"
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.js"
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.cmake")
+list(FILTER official_plugin_recipe_dependencies EXCLUDE REGEX "\\.test\\.")
 list(APPEND official_input_dependencies ${official_recipe_dependencies}
+  ${official_plugin_recipe_dependencies}
   "${CMAKE_CURRENT_LIST_DIR}/../scripts/setup-obs-bridge.cjs"
-  "${CMAKE_CURRENT_LIST_DIR}/../scripts/setup-obs-official.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../official/setup-obs-official.cjs"
   "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-setup-common.cjs"
-  "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-official-config.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../official/obs-official-config.cjs"
   "${CMAKE_CURRENT_LIST_DIR}/../scripts/node-runtime-policy.cjs"
-  "${CMAKE_CURRENT_LIST_DIR}/../scripts/acquire-obs-official-assets.cjs")
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/rtvc/acquire.cjs")
 set(official_inputs_stamp "${CMAKE_BINARY_DIR}/official-inputs-verified.stamp")
 # The successful configure already performed exactly this verification.
 file(TOUCH "${official_inputs_stamp}")
 add_custom_command(OUTPUT "${official_inputs_stamp}"
-  COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-official.js"
+  COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../official/obs-bridge-official.js"
     verify-prepared "${OBS_OFFICIAL_INPUTS_DIR}" "${official_root}"
   COMMAND "${CMAKE_COMMAND}" -E touch "${official_inputs_stamp}"
   DEPENDS ${official_input_dependencies}
@@ -94,5 +103,5 @@ foreach(component Core Gui Widgets)
     INTERFACE_INCLUDE_DIRECTORIES "${OBS_OFFICIAL_QT_DIR}/include;${OBS_OFFICIAL_QT_DIR}/include/Qt${component}"
     INTERFACE_COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus;/permissive->")
 endforeach()
-include("${CMAKE_CURRENT_LIST_DIR}/spout-build.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/plugins-build.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../plugins/spout/build.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../plugins/plugins-build.cmake")

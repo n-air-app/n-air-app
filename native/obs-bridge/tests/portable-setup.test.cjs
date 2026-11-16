@@ -8,7 +8,7 @@ const childProcess = require('node:child_process');
 const { test } = require('node:test');
 const manifest = require('../scripts/obs-bridge-setup-inputs.json');
 const common = require('../scripts/obs-bridge-setup-common.cjs');
-const official = require('../scripts/setup-obs-official.cjs');
+const official = require('../official/setup-obs-official.cjs');
 const selectionApi = require('../scripts/obs-bridge-selection.cjs');
 const windows = { skip: process.platform !== 'win32' };
 function fixture(run) {
@@ -454,7 +454,7 @@ test('tar traversal, links, duplicates and file/parent overlaps fail before extr
 }));
 
 test('pinned toolchain, safe CMake paths and numeric minimum versions remain enforced', () => {
-  const pins = require('../scripts/obs-official-inputs.json');
+  const pins = require('../official/obs-official-inputs.json');
   assert.deepEqual(pins.toolchain, { visualStudioMajor: 18, msvcVersion: '14.44.35207',
     windowsSdkVersion: '10.0.26100.0', minimumCmakeVersion: '4.1.0' });
   assert.equal(pins.releaseReady, false);
@@ -465,7 +465,7 @@ test('pinned toolchain, safe CMake paths and numeric minimum versions remain enf
 });
 
 test('interrupted source transactions preserve checkout, stage and receipt before git/acquisition', () => fixture(directory => {
-  const pins = require('../scripts/obs-official-inputs.json');
+  const pins = require('../official/obs-official-inputs.json');
   const source = path.join(directory, 'obs-source');
   const stage = `${source}.stage`;
   fs.mkdirSync(stage);
@@ -483,9 +483,9 @@ test('interrupted source transactions preserve checkout, stage and receipt befor
 }));
 
 test('OBS and Spout reject unsafe acquired metadata before persisting submodule config or receipts', () => fixture(directory => {
-  const pins = require('../scripts/obs-official-inputs.json');
-  const spoutPins = fs.readFileSync(path.resolve(__dirname, '../official/spout-inputs.json'));
-  const spoutManifest = path.join(directory, 'native/obs-bridge/official/spout-inputs.json');
+  const pins = require('../official/obs-official-inputs.json');
+  const spoutPins = fs.readFileSync(path.resolve(__dirname, '../plugins/spout/inputs.json'));
+  const spoutManifest = path.join(directory, 'native/obs-bridge/plugins/spout/inputs.json');
   fs.mkdirSync(path.dirname(spoutManifest), { recursive: true });
   fs.writeFileSync(spoutManifest, spoutPins);
   for (const [name, acquire] of [['obs-source', official.sourceTree], ['spout-source', official.spoutSource]]) {
@@ -592,38 +592,50 @@ test('fresh OBS acquisition keeps mode 120000 plain and recursive Git clean desp
 
 test('fresh plugin init persists plain Git links and recursive submodule configuration', windows, () => fixture(directory => {
   const { git, parent, middle } = gitAcquisitionFixture(directory);
-  const pinsPath = path.resolve(__dirname, '../official/plugins-inputs.json');
-  const pins = require(pinsPath);
-  const manifest = { ...pins, baselineParent: { ...pins.baselineParent, repository: parent.repository, revision: parent.commit },
-    plugins: pins.plugins.map((plugin, index) => ({ ...plugin, repository: middle.repository, revision: middle.commit,
-      gitlink: index === 0 ? 'module' : 'other' })) };
+  const parentPinsPath = path.resolve(__dirname, '../plugins/common/stock-parent-inputs.json');
+  const ndiPinsPath = path.resolve(__dirname, '../plugins/ndi/inputs.json');
+  const motionPinsPath = path.resolve(__dirname, '../plugins/motion/inputs.json');
+  const parentPins = require(parentPinsPath);
+  const ndiPins = require(ndiPinsPath);
+  const motionPins = require(motionPinsPath);
+  const manifests = new Map([
+    [parentPinsPath, { ...parentPins, baselineParent: { ...parentPins.baselineParent,
+      repository: parent.repository, revision: parent.commit } }],
+    [ndiPinsPath, { ...ndiPins, repository: middle.repository, revision: middle.commit, gitlink: 'module' }],
+    [motionPinsPath, { ...motionPins, repository: middle.repository, revision: middle.commit, gitlink: 'other' }],
+  ]);
   const inputs = path.join(directory, 'inputs');
   fs.mkdirSync(inputs);
-  // Fresh module captures the isolated real Git runner, not any network mock.
-  const modulePath = require.resolve('../scripts/obs-bridge-plugins');
-  const cached = require.cache[modulePath];
+  const modulePath = require.resolve('../plugins/obs-bridge-plugins');
+  const modulePaths = [modulePath, require.resolve('../plugins/common/plugin-source-common.cjs'),
+    require.resolve('../plugins/ndi/plugin.cjs'), require.resolve('../plugins/motion/plugin.cjs')];
+  const cached = new Map(modulePaths.map(file => [file, require.cache[file]]));
   patch(fs, 'readFileSync', read => function (file, ...args) {
-    return file === pinsPath ? JSON.stringify(manifest) : read.call(fs, file, ...args);
+    return manifests.has(file) ? JSON.stringify(manifests.get(file)) : read.call(fs, file, ...args);
   }, () => patch(childProcess, 'execFileSync', exec => (program, args, options) => {
     if (program !== 'git.exe') return exec(program, args, options);
     return args[0] === '-C' ? git(args[1], args.slice(2)) : git(directory, args);
   }, () => {
-    delete require.cache[modulePath];
+    for (const file of modulePaths) delete require.cache[file];
     try {
       const api = require(modulePath);
       api.acquire(inputs);
-      for (const name of ['plugins-parent', 'ndi-source', 'motion-source']) {
+      for (const name of api.sourceNames()) {
         assertPlainGitLinks(git, path.join(inputs, name), name === 'plugins-parent' ? [] : ['nested']);
       }
       const before = common.inventory(inputs);
       api.acquire(inputs);
       assert.deepEqual(common.inventory(inputs), before);
-    } finally { require.cache[modulePath] = cached; }
+    } finally {
+      for (const [file, module] of cached) {
+        if (module) require.cache[file] = module;
+      }
+    }
   }));
 }));
 
 test('verified runtime helper diagnostics do not contaminate the returned path', () => fixture(directory => {
-  const verifier = require('../scripts/obs-bridge-official');
+  const verifier = require('../official/obs-bridge-official');
   const runtime = path.join(directory, 'official-runtime');
   const bin = path.join(runtime, 'bin', '64bit');
   fs.mkdirSync(bin, { recursive: true });
@@ -643,7 +655,7 @@ test('verified runtime helper diagnostics do not contaminate the returned path',
 }));
 
 test('old runtime verification failure preserves every byte and creates no migration stage or backup', () => fixture(directory => {
-  const verifier = require('../scripts/obs-bridge-official');
+  const verifier = require('../official/obs-bridge-official');
   const runtime = path.join(directory, 'official-runtime');
   fs.mkdirSync(runtime);
   fs.writeFileSync(path.join(runtime, 'historical-evidence'), 'immutable old runtime');
@@ -661,10 +673,8 @@ test('old runtime verification failure preserves every byte and creates no migra
 }));
 
 test('new runtime stages once and promotes only after current prepared verification', () => fixture(directory => {
-  const verifier = require('../scripts/obs-bridge-official');
-  const plugins = require('../scripts/obs-bridge-plugins');
-  const rtvc = require('../official/deploy-official-rtvc.cjs');
-  const spout = require('../official/deploy-official-spout.cjs');
+  const verifier = require('../official/obs-bridge-official');
+  const pluginDeploy = require('../plugins/obs-bridge-plugins');
   const runtime = path.join(directory, 'official-runtime');
   const stage = `${runtime}.stage`;
   const calls = [];
@@ -674,20 +684,16 @@ test('new runtime stages once and promotes only after current prepared verificat
     fs.writeFileSync(path.join(actual, 'fixture'), 'new runtime');
     deploy();
     assert.equal(fs.readFileSync(path.join(actual, 'fixture'), 'utf8'), 'new runtime');
-  }, () => patch(rtvc, 'deploy', () => request => {
+  }, () => patch(pluginDeploy, 'deploy', () => request => {
     assert.deepEqual(request, { inputsDirectory: directory, outputDir: path.join(stage, 'bin', '64bit') });
-  }, () => patch(spout, 'deploy', () => request => {
-    assert.deepEqual(request, { inputsDirectory: directory, outputDir: path.join(stage, 'bin', '64bit') });
-  }, () => patch(plugins, 'prepare', () => (inputs, actual) => {
-    assert.equal(inputs, directory); assert.equal(actual, stage);
-  }, () => assert.equal(official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), runtime)))));
+  }, () => assert.equal(official.runtimeStage({ inputsDirectory: directory, binaryDirectory: directory }), runtime)));
   assert.deepEqual(calls, [stage]);
   assert.ok(!fs.existsSync(stage));
   assert.deepEqual(fs.readdirSync(directory), ['official-runtime']);
 }));
 
 test('failed new runtime preparation preserves stage evidence without promoting or retrying', () => fixture(directory => {
-  const verifier = require('../scripts/obs-bridge-official');
+  const verifier = require('../official/obs-bridge-official');
   const runtime = path.join(directory, 'official-runtime');
   const stage = `${runtime}.stage`;
   patch(verifier, 'prepareOfficialRuntime', () => (inputs, actual) => {

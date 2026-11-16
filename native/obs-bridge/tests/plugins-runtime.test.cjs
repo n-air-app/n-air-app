@@ -24,8 +24,8 @@ test('official plugin runtime binds current Node provenance without rewriting', 
   assert.equal(receipt.releaseReady, false);
   assert.equal(receipt.origin.generation, 'node-v1');
   assert.deepEqual(receipt.origin.generatorRecipe, recipe('pthread'));
-  assert.equal(receipt.origin.verifierSha256, digest(path.join(__dirname, '../scripts/obs-bridge-plugins.js')));
-  assert.equal(receipt.origin.officialVerifierSha256, digest(path.join(__dirname, '../scripts/obs-bridge-official.js')));
+  assert.equal(receipt.origin.verifierSha256, digest(path.join(__dirname, '../plugins/obs-bridge-plugins.js')));
+  assert.equal(receipt.origin.officialVerifierSha256, digest(path.join(__dirname, '../official/obs-bridge-official.js')));
   for (const entry of [...receipt.files, ...receipt.compiled]) {
     const file = path.join(runtime, '../..', entry.path);
     assert.equal(fs.statSync(file).size, entry.bytes);

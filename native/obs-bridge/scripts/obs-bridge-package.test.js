@@ -3,15 +3,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 
-jest.mock('./obs-bridge-official', () => ({
-  ...jest.requireActual('./obs-bridge-official'),
+jest.mock('../official/obs-bridge-official', () => ({
+  ...jest.requireActual('../official/obs-bridge-official'),
   verifyOfficialRuntime: jest.fn(),
 }));
-const { verifyOfficialRuntime } = require('./obs-bridge-official');
+const { verifyOfficialRuntime } = require('../official/obs-bridge-official');
 const { prepareBridgePackage, copyBridgePackage, verifyPackagedBridge, configurePackagedBridgeEnvironment, withDevelopmentStage, assertPublicationReady } = require('./obs-bridge-package');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const root = path.resolve(__dirname, '../../..');
-const inputs = require('./obs-official-inputs.json');
+const inputs = require('../official/obs-official-inputs.json');
 const setupCommon = require('./obs-bridge-setup-common.cjs');
 let fixture;
 let build;
@@ -32,7 +32,7 @@ function metadata(plan) {
 
 function ownInputs(directory) {
   const identity = { owner: 'setup-obs-official.cjs', schemaVersion: 2,
-    manifestSha256: setupCommon.manifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json')),
+    manifestSha256: setupCommon.manifestHash(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json')),
     commonManifestSha256: setupCommon.manifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-inputs.json')),
     generatorRecipe: setupCommon.recipe('setup') };
   put(path.join(directory, 'setup-owner.json'), JSON.stringify(identity));
@@ -95,7 +95,7 @@ beforeEach(() => {
   put(path.join(developmentRuntime, 'official-runtime-provenance.json'), JSON.stringify({
     supplier: 'official', version: '30.2.3', sdkSourceCommit: inputs.source.commit,
   }));
-  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'))));
+  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'))));
   ownInputs(path.dirname(source));
   verifyOfficialRuntime.mockReset();
   verifyOfficialRuntime.mockImplementation((inputsDirectory, runtimeRoot) => {
@@ -334,8 +334,8 @@ test('packaging includes the runtime module and excludes package-only verificati
   const packagedRoot = path.join(fixture, 'packaged-app');
   const runtimeFiles = [
     'native/obs-bridge/runtime/bridge-runtime.cjs',
-    'native/obs-bridge/scripts/obs-official-config.cjs',
-    'native/obs-bridge/scripts/obs-official-inputs.json',
+    'native/obs-bridge/official/obs-official-config.cjs',
+    'native/obs-bridge/official/obs-official-inputs.json',
   ];
   for (const file of runtimeFiles) {
     expect(config.files).toContain(file);
@@ -343,9 +343,9 @@ test('packaging includes the runtime module and excludes package-only verificati
   }
   const buildOnlyFiles = [
     'native/obs-bridge/scripts/obs-bridge-package.js',
-    'native/obs-bridge/scripts/obs-bridge-rtvc.js',
-    'native/obs-bridge/scripts/obs-bridge-official.js',
-    'native/obs-bridge/scripts/obs-bridge-plugins.js',
+    'native/obs-bridge/plugins/rtvc/verify.cjs',
+    'native/obs-bridge/official/obs-bridge-official.js',
+    'native/obs-bridge/plugins/obs-bridge-plugins.js',
   ];
   for (const file of buildOnlyFiles) expect(config.files).not.toContain(file);
   const packaged = require(path.join(packagedRoot, 'native', 'obs-bridge', 'runtime', 'bridge-runtime.cjs'));
@@ -416,16 +416,25 @@ test('deployment omits OBS frontend UI and symbols only after full verification 
   expect(() => verifyPackagedBridge(directory, plan.manifestSha256)).toThrow(/unexpected or missing/);
 });
 
-test('official package plan retains exact plugin pins and both owned patches as build notices', () => {
+test('official package plan retains plugin registry, input pins and owned patches as build notices', () => {
   const plan = prepare();
-  for (const file of ['spout-inputs.json', 'plugins-inputs.json', 'motion-stock.patch.json', 'ndi-safety.patch.json']) {
+  for (const file of [
+    'plugins/common/stock-parent-inputs.json',
+    'plugins/deploy-registry.json',
+    'plugins/ndi/inputs.json',
+    'plugins/motion/inputs.json',
+    'plugins/motion/stock.patch.json',
+    'plugins/ndi/safety.patch.json',
+    'plugins/rtvc/inputs.json',
+    'plugins/spout/inputs.json',
+  ]) {
     const asset = plan.assets.find(asset => asset.path === path.join('licenses', 'build-inputs', file));
-    const original = path.join(root, 'native', 'obs-bridge', 'official', file);
+    const original = path.join(root, 'native', 'obs-bridge', file);
     expect(asset.from).toBe(original);
     expect(asset.sha256).toBe(hash(fs.readFileSync(original)));
     expect(plan.manifest.files).toContainEqual({ path: asset.path, sha256: asset.sha256 });
   }
-  for (const file of ['obs-upstream-preview-inputs.json', 'rtvc-inputs.json']) {
+  for (const file of ['obs-upstream-preview-inputs.json']) {
     expect(plan.assets.some(asset => asset.path === path.join('licenses', 'build-inputs', file))).toBe(true);
   }
 });
@@ -531,7 +540,7 @@ test('rejects stale official owner and propagates full runtime verification fail
   put(path.join(build, 'obs-official-build-owner.txt'), 'wrong');
   expect(prepare).toThrow(/ownership mismatch/);
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
-  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'))));
+  put(path.join(build, 'obs-official-build-owner.txt'), hash(fs.readFileSync(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'))));
   verifyOfficialRuntime.mockImplementation(() => { throw new Error('Official OBS: input inventory mismatch'); });
   expect(prepare).toThrow(/input inventory mismatch/);
 });

@@ -9,16 +9,21 @@
 
 | 対象                                                           | 正本                                                                                                                                       | 更新する情報                                                                                                                |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| OBS・OBS SDK・prebuilt dependencies・Qt SDK・Windows toolchain | [obs-official-inputs.json](obs-bridge/scripts/obs-official-inputs.json)                                                                    | source tag/commit、runtime archive、SDK archive、inventory hash、除外 module、FFmpeg DLL 名、VS/MSVC/Windows SDK/CMake 条件 |
+| OBS・OBS SDK・prebuilt dependencies・Qt SDK・Windows toolchain | [obs-official-inputs.json](obs-bridge/official/obs-official-inputs.json)                                                                    | source tag/commit、runtime archive、SDK archive、inventory hash、除外 module、FFmpeg DLL 名、VS/MSVC/Windows SDK/CMake 条件 |
 | ビルド用 Node SDK・対応する実行 Node・nlohmann/json            | [obs-bridge-setup-inputs.json](obs-bridge/scripts/obs-bridge-setup-inputs.json)                                                            | Node の対応範囲・SDK version、JSON header の URL/サイズ/hash                                                                |
-| NDI plugin・motion-transition                                  | [plugins-inputs.json](obs-bridge/official/plugins-inputs.json)                                                                             | 親 repository、各 source commit、module 名、コンパイル単位                                                                  |
-| Spout plugin・Spout SDK・helper・locale・license               | [spout-inputs.json](obs-bridge/official/spout-inputs.json)                                                                                 | source commit、SDK path、配置先、各資産のサイズ/hash                                                                        |
-| RTVC plugin/runtime・oneMKL                                    | [rtvc-inputs.json](obs-bridge/patches/rtvc-inputs.json)                                                                                    | 各 version、取得元、archive と配置ファイルの pin                                                                            |
-| プレビュー資産・license                                        | [obs-upstream-preview-inputs.json](obs-bridge/scripts/obs-upstream-preview-inputs.json)                                                    | source revision、取得元、サイズ/hash                                                                                        |
-| アプリ所有の NDI/motion 修正                                   | [ndi-safety.patch.json](obs-bridge/official/ndi-safety.patch.json)、[motion-stock.patch.json](obs-bridge/official/motion-stock.patch.json) | 適用前の source と修正 recipe                                                                                               |
+| NDI plugin                                                     | [inputs.json](obs-bridge/plugins/ndi/inputs.json)                                                                                          | source repository/revision、gitlink、module 名、コンパイル単位                                                              |
+| motion-transition plugin                                       | [inputs.json](obs-bridge/plugins/motion/inputs.json)                                                                                       | source repository/revision、gitlink、module 名、コンパイル単位                                                              |
+| NDI・motion の共有親 revision                                   | [stock-parent-inputs.json](obs-bridge/plugins/common/stock-parent-inputs.json)                                                            | baseline parent repository/revision                                                                                         |
+| NDI・motion の build target/module                              | 各 [inputs.json](obs-bridge/plugins/ndi/inputs.json)、[motion inputs.json](obs-bridge/plugins/motion/inputs.json)                           | 各 plugin の manifest が target/module を所有。`build.cmake` は同じ plugin directory 内で build を定義                      |
+| プラグイン provider の統合                                      | [deploy-registry.json](obs-bridge/plugins/deploy-registry.json)                                                                            | plugin 名と provider module の参照                                                                                            |
+| Spout plugin・Spout SDK・helper・locale・license               | [inputs.json](obs-bridge/plugins/spout/inputs.json)                                                                                        | source commit、SDK path、配置先、各資産のサイズ/hash                                                                        |
+| RTVC plugin/runtime・oneMKL                                    | [inputs.json](obs-bridge/plugins/rtvc/inputs.json)                                                                                         | 各 version、取得元、archive と配置ファイルの pin                                                                            |
+| provider・URL 配布 DLL                                          | [deploy-registry.json](obs-bridge/plugins/deploy-registry.json)                                                                            | provider、HTTPS URL、byte 数、SHA256、OBS plugin 配置先                                                                     |
+| プレビュー資産・license                                        | [obs-upstream-preview-inputs.json](obs-bridge/official/obs-upstream-preview-inputs.json)                                                    | source revision、取得元、サイズ/hash                                                                                        |
+| アプリ所有の NDI/motion 修正                                   | [safety.patch.json](obs-bridge/plugins/ndi/safety.patch.json)、[stock.patch.json](obs-bridge/plugins/motion/stock.patch.json)              | 適用前の source と修正 recipe                                                                                               |
 
 OBS の既定入力・ビルド先名、バージョン判定、toolchain 表示は
-`obs-bridge/scripts/obs-official-config.cjs` が OBS manifest から導出します。
+`obs-bridge/official/obs-official-config.cjs` が OBS manifest から導出します。
 renderer と CMake も同じ manifest を参照します。履歴保存用の旧パスは更新対象ではありません。
 起動・native compile の Node 対応判定と setup の案内文は
 `obs-bridge/scripts/node-runtime-policy.cjs` が共通 manifest から導出します。
@@ -31,8 +36,9 @@ renderer と CMake も同じ manifest を参照します。履歴保存用の旧
 - Electron・ChromeDriver は `../package.json` で管理し、同じ version に揃えます。
 - Qt manifest の日付版は SDK archive の識別子であり、Qt の ABI major ではありません。
 - DLL 名・Qt6 link 契約・N-API の version は ABI 条件です。ライブラリの version から推測せず、
-  OBS 更新時は `obs-bridge/official/*.cmake`、`obs-bridge/CMakeLists.txt`、
-  `obs-bridge/scripts/obs-bridge-official.js`、`../app/obs/runtime-owner.ts` の資産・ABI 契約を確認します。
+  OBS 更新時は `obs-bridge/official/`、`obs-bridge/plugins/**/*.cmake`、
+  `obs-bridge/CMakeLists.txt`、
+  `obs-bridge/official/obs-bridge-official.js`、`../app/obs/runtime-owner.ts` の資産・ABI 契約を確認します。
 - 外部 NDI Runtime は取得・同梱しません。`obs-bridge/scripts/obs-bridge-package.js` にある
   インストール先探索と環境変数 override は、NDI plugin の source pin とは別の互換性方針です。
 

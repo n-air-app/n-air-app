@@ -2,7 +2,7 @@
 
 jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
 const { execFileSync } = require('node:child_process');
-const { windowsProcesses } = require('../tests/windows-processes.cjs');
+const { windowsProcesses } = require('./windows-processes.cjs');
 
 test('Windows process observation does not suppress WScript JSON output with batch mode', () => {
   const entries = [{ ProcessId: 123, ParentProcessId: 45, Name: 'synthetic-backend.exe' }];

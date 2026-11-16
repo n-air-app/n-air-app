@@ -276,15 +276,28 @@ function extract(archive, destination, { flatDll = false, inventorySha256 } = {}
 }
 function manifestHash(file) { return hash(Buffer.from(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'))).toUpperCase(); }
 const recipes = {
-  setup: ['native/obs-bridge/scripts/setup-obs-bridge.cjs', 'native/obs-bridge/scripts/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/scripts/acquire-obs-official-assets.cjs',
-    'native/obs-bridge/scripts/obs-bridge-asset-receipt.js', 'native/obs-bridge/scripts/obs-bridge-rtvc.js', 'native/obs-bridge/scripts/obs-bridge-official.js', 'native/obs-bridge/scripts/obs-bridge-plugins.js',
-    'native/obs-bridge/official/deploy-official-rtvc.cjs', 'native/obs-bridge/official/deploy-official-spout.cjs',
-    'native/obs-bridge/scripts/obs-official-config.cjs', 'native/obs-bridge/scripts/node-runtime-policy.cjs'],
-  pthread: ['native/obs-bridge/scripts/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/scripts/obs-bridge-plugins.js',
-    'native/obs-bridge/scripts/obs-official-config.cjs', 'native/obs-bridge/scripts/node-runtime-policy.cjs'],
-  rtvc: ['native/obs-bridge/official/deploy-official-rtvc.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/scripts/obs-bridge-asset-receipt.js', 'native/obs-bridge/scripts/obs-bridge-rtvc.js'],
-  spout: ['native/obs-bridge/official/deploy-official-spout.cjs', 'native/obs-bridge/official/deploy-official-rtvc.cjs',
-    'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/scripts/obs-bridge-asset-receipt.js', 'native/obs-bridge/scripts/obs-bridge-official.js'],
+  setup: ['native/obs-bridge/scripts/setup-obs-bridge.cjs', 'native/obs-bridge/official/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/plugins/rtvc/acquire.cjs',
+    'native/obs-bridge/plugins/common/asset-receipt.js', 'native/obs-bridge/plugins/rtvc/verify.cjs', 'native/obs-bridge/official/obs-bridge-official.js',
+    'native/obs-bridge/plugins/obs-bridge-plugins.js', 'native/obs-bridge/plugins/common/plugin-deploy-common.cjs',
+    'native/obs-bridge/plugins/deploy-registry.json',
+    'native/obs-bridge/plugins/common/plugin-source-common.cjs', 'native/obs-bridge/plugins/common/plugin-build-common.cmake',
+    'native/obs-bridge/plugins/plugins-build.cmake', 'native/obs-bridge/plugins/common/stock-parent-inputs.json',
+    'native/obs-bridge/plugins/ndi/inputs.json', 'native/obs-bridge/plugins/ndi/plugin.cjs',
+    'native/obs-bridge/plugins/ndi/build.cmake', 'native/obs-bridge/plugins/ndi/safety.patch.json',
+    'native/obs-bridge/plugins/motion/inputs.json', 'native/obs-bridge/plugins/motion/plugin.cjs',
+    'native/obs-bridge/plugins/motion/build.cmake', 'native/obs-bridge/plugins/motion/stock.patch.json',
+    'native/obs-bridge/plugins/rtvc/deploy.cjs', 'native/obs-bridge/plugins/spout/deploy.cjs',
+    'native/obs-bridge/official/obs-official-config.cjs', 'native/obs-bridge/scripts/node-runtime-policy.cjs'],
+  pthread: ['native/obs-bridge/official/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/plugins/obs-bridge-plugins.js',
+    'native/obs-bridge/official/obs-official-config.cjs', 'native/obs-bridge/scripts/node-runtime-policy.cjs'],
+  rtvc: ['native/obs-bridge/plugins/rtvc/deploy.cjs', 'native/obs-bridge/plugins/obs-bridge-plugins.js',
+    'native/obs-bridge/plugins/common/plugin-deploy-common.cjs',
+    'native/obs-bridge/plugins/deploy-registry.json',
+    'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/plugins/common/asset-receipt.js', 'native/obs-bridge/plugins/rtvc/verify.cjs'],
+  spout: ['native/obs-bridge/plugins/spout/deploy.cjs', 'native/obs-bridge/plugins/obs-bridge-plugins.js',
+    'native/obs-bridge/plugins/common/plugin-deploy-common.cjs',
+    'native/obs-bridge/plugins/deploy-registry.json',
+    'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/plugins/common/asset-receipt.js', 'native/obs-bridge/official/obs-bridge-official.js'],
 };
 function recipePaths(kind) {
   if (!Object.hasOwn(recipes, kind)) throw new Error('Unknown Node recipe');

@@ -1,7 +1,7 @@
 // Exclusive receipt authoring for current Node acquisition/deployment recipes.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const { validateRtvcInputs } = require('./obs-bridge-rtvc');
+const { validateRtvcInputs } = require('../rtvc/verify.cjs');
 
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
@@ -13,7 +13,7 @@ function main(args) {
     || rest.some(value => !value)) throw new Error('Invalid asset receipt arguments');
   const pins = JSON.parse(fs.readFileSync(inputsPath, 'utf8').replace(/^\uFEFF/, ''));
   const spout = command.endsWith('spout-deploy-receipt');
-  if (spout) require('./obs-bridge-official').validateSpoutInputs(pins);
+  if (spout) require('../../official/obs-bridge-official').validateSpoutInputs(pins);
   else validateRtvcInputs(pins);
   if (command === 'validate-pins') return;
   const input = command === 'create-input-receipt';
@@ -24,7 +24,7 @@ function main(args) {
   if (!input) {
     receipt.builtObsSha256 = obsSha256;
     receipt.deployScriptSha256 = hash(deployScript);
-    const common = require('./obs-bridge-setup-common.cjs');
+    const common = require('../../scripts/obs-bridge-setup-common.cjs');
     const recipe = common.recipe(spout ? 'spout' : 'rtvc');
     if (require('node:path').resolve(deployScript) !== require('node:path').join(common.root, recipe.generator)) throw new Error('Invalid Node deploy generator');
     receipt.generation = 'node-v1';

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { verifyUpstreamRtvc } = require('./obs-bridge-rtvc');
+const { verifyUpstreamRtvc } = require('../plugins/rtvc/verify.cjs');
 
 const root = path.resolve(__dirname, '../../..');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -146,8 +146,8 @@ function verifyInputs(inputs, pins) {
   assertPlain(inputs, true);
   const identity = readJson(path.join(inputs, 'setup-owner.json'));
   if (identity.owner !== 'setup-obs-official.cjs' || identity.schemaVersion !== 2) fail('setup identity mismatch');
-  require('./obs-bridge-setup-common.cjs').assertRecipe(identity.generatorRecipe, 'setup');
-  if (!matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'), identity.manifestSha256)
+  require('../scripts/obs-bridge-setup-common.cjs').assertRecipe(identity.generatorRecipe, 'setup');
+  if (!matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'), identity.manifestSha256)
     || !matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-inputs.json'), identity.commonManifestSha256)) fail('setup identity mismatch');
   for (const name of ['official-original', 'prebuilt', 'qt6', 'sdk', 'node-sdk', 'json', 'preview-resources']) {
     const receipt = readJson(path.join(inputs, `${name}.receipt.json`));
@@ -159,7 +159,7 @@ function verifyInputs(inputs, pins) {
     || inventory(path.join(inputs, 'json')).length !== 1) fail('JSON origin pin mismatch');
   const source = path.join(inputs, 'obs-source');
   inventory(source, '', true);
-  require('./obs-bridge-setup-common.cjs').assertGitMetadata(source);
+  require('../scripts/obs-bridge-setup-common.cjs').assertGitMetadata(source);
   const git = args => execFileSync('git.exe', ['-C', source, ...args], { encoding: 'utf8', windowsHide: true }).trim();
   if (git(['rev-parse', 'HEAD']) !== pins.source.commit || git(['rev-parse', `${pins.source.tag}^{commit}`]) !== pins.source.commit
     || git(['status', '--porcelain', '--untracked-files=all', '--ignored'])
@@ -204,7 +204,7 @@ function expectedRuntime(inputs, pins) {
     entries.push({ path: destination, bytes: stat.size, sha256, from });
   };
   for (const file of pins.dependencyExecutables) add(path.join(deps, 'bin', file), `bin/64bit/${file}`);
-  const preview = readJson(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-upstream-preview-inputs.json'));
+  const preview = readJson(path.join(root, 'native', 'obs-bridge', 'official', 'obs-upstream-preview-inputs.json'));
   for (const spec of preview.files) add(path.join(inputs, 'preview-resources', spec.destination),
     spec.destination.endsWith('LICENSE') ? `licenses/preview-${spec.destination}` : `bin/64bit/resources/${spec.destination}`, spec);
   for (const entry of inventory(path.join(deps, 'licenses'))) add(entry.from, `licenses/prebuilt/${entry.path}`);
@@ -275,8 +275,8 @@ function validateSpoutInputs(inputs) {
   return inputs;
 }
 
-function verifyOfficialSpout(runtimeRoot, obsSha256, inputsPath = path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json'),
-  deployScript = path.join(root, 'native', 'obs-bridge', 'official', 'deploy-official-spout.cjs'), { prepared = false } = {}) {
+function verifyOfficialSpout(runtimeRoot, obsSha256, inputsPath = path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'inputs.json'),
+  deployScript = path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'deploy.cjs'), { prepared = false } = {}) {
   const inputs = validateSpoutInputs(readJson(inputsPath));
   const marker = path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json');
   assertPlain(inputsPath);
@@ -284,7 +284,7 @@ function verifyOfficialSpout(runtimeRoot, obsSha256, inputsPath = path.join(root
   assertPlain(marker);
   const receipt = readJson(marker);
   if (receipt.generation !== 'node-v1') fail('unknown Spout deploy generation');
-  require('./obs-bridge-setup-common.cjs').assertRecipe(receipt.generatorRecipe, 'spout');
+  require('../scripts/obs-bridge-setup-common.cjs').assertRecipe(receipt.generatorRecipe, 'spout');
   const deployHash = receipt.generatorRecipe.files[0].sha256;
   if (digest(fs.readFileSync(deployScript)) !== deployHash) fail('Spout deploy recipe mismatch');
   if (receipt.schema !== inputs.schema || receipt.inputsSha256 !== digest(fs.readFileSync(inputsPath))
@@ -312,7 +312,7 @@ function verifyOfficialSpout(runtimeRoot, obsSha256, inputsPath = path.join(root
 }
 
 function runtimeInputs(inputs) {
-  const pins = readJson(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
+  const pins = readJson(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
   verifyInputs(inputs, pins);
   const entries = expectedRuntime(inputs, pins);
   return { pins, entries, receipt: provenance(pins, entries) };
@@ -347,7 +347,7 @@ function verifyPreparedRuntime(inputs, runtimeRoot, { pins, entries, receipt }, 
   const marker = path.join(runtime, 'official-runtime-provenance.json');
   const actualReceipt = readJson(marker);
   if (JSON.stringify(actualReceipt) !== JSON.stringify(receipt)) fail('official provenance mismatch');
-  const rtvcInputsPath = path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json');
+  const rtvcInputsPath = path.join(root, 'native', 'obs-bridge', 'plugins', 'rtvc', 'inputs.json');
   verifyUpstreamRtvc(runtimeRoot, runtime, receipt.obsSha256, rtvcInputsPath);
   const rtvc = readJson(rtvcInputsPath);
   for (const file of rtvc.files) {
@@ -363,7 +363,7 @@ function verifyPreparedRuntime(inputs, runtimeRoot, { pins, entries, receipt }, 
   }
   const files = inventory(runtimeRoot);
   const pluginsMarker = 'bin/64bit/plugins-provenance.json';
-  for (const entry of require('./obs-bridge-plugins').verify(inputs, runtimeRoot, { prepared, checkBuild })) {
+  for (const entry of require('../plugins/obs-bridge-plugins').verify(inputs, runtimeRoot, { prepared, checkBuild })) {
     if (entries.some(other => other.path.toLowerCase() === entry.path.toLowerCase())) fail('plugin overlay collision');
     entries.push(entry);
   }
@@ -373,12 +373,12 @@ function verifyPreparedRuntime(inputs, runtimeRoot, { pins, entries, receipt }, 
   return { pins, provenance: receipt, files };
 }
 
-function verifySpoutSource(inputs, inputsPath = path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')) {
+function verifySpoutSource(inputs, inputsPath = path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'inputs.json')) {
   assertPlain(inputsPath);
   const pins = validateSpoutInputs(readJson(inputsPath));
   const source = path.join(inputs, 'spout-source');
   // Submodule gitdirs belong to the enclosing checkout, not the SDK subtree.
-  require('./obs-bridge-setup-common.cjs').assertGitMetadata(source);
+  require('../scripts/obs-bridge-setup-common.cjs').assertGitMetadata(source);
   const git = (directory, args) => execFileSync('git.exe', ['-C', directory, ...args], { encoding: 'utf8', windowsHide: true }).trim();
   const check = (directory, spec) => {
     inventory(directory, '', true);
@@ -428,12 +428,12 @@ function spoutBuildOrigin(inputs, runtimeRoot) {
   assertPlain(owner);
   const identity = readJson(owner);
   if (identity.owner !== 'setup-obs-official.cjs' || identity.schemaVersion !== 2) fail('setup identity mismatch');
-  require('./obs-bridge-setup-common.cjs').assertRecipe(identity.generatorRecipe, 'setup');
-  const { toolchain } = readJson(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'));
+  require('../scripts/obs-bridge-setup-common.cjs').assertRecipe(identity.generatorRecipe, 'setup');
+  const { toolchain } = readJson(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
   return { pluginSource: pins.pluginSource, sdkSource: pins.sdkSource, sourceInventorySha256: digest(Buffer.from(JSON.stringify(files))),
     sdkInventorySha256: digest(Buffer.from(JSON.stringify(inventory(path.join(inputs, 'sdk')).map(({ path: file, bytes, sha256 }) => ({ path: file, bytes, sha256 }))))),
     obsSha256: hashed(path.join(runtimeRoot, 'bin', '64bit', 'obs.dll')),
-    recipeSha256: hashed(path.join(root, 'native', 'obs-bridge', 'official', 'spout-build.cmake')),
+    recipeSha256: hashed(path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'build.cmake')),
     verifierSha256: hashed(__filename),
     generation: 'node-v1', generatorRecipe: identity.generatorRecipe,
     toolchain: `MSVC-${toolchain.msvcVersion}/WindowsSDK-${toolchain.windowsSdkVersion}`, releaseReady: false };
@@ -465,7 +465,7 @@ function recordSpoutBuild(inputs, runtimeRoot, built) {
   normalizePe(bytes); // Require an actual x64 module, not a fixture/text file.
   const marker = path.join(runtimeRoot, 'bin', '64bit', 'spout-provenance.json');
   const receipt = readJson(marker);
-  const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+  const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'inputs.json')));
   const compiled = { path: pins.compiledPlugin, bytes: bytes.length, sha256: digest(bytes), releaseReady: false,
     origin };
   if (JSON.stringify(receipt.compiled) === JSON.stringify(compiled)) return;
@@ -486,7 +486,7 @@ module.exports = { normalizePe, assertSignerOnlyDifference, compareInventory, ve
 if (require.main === module) {
   const [command, inputs, runtime, built] = process.argv.slice(2);
   if (command === 'spout-source-receipt' && inputs) {
-    const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+    const pins = validateSpoutInputs(readJson(path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'inputs.json')));
     process.stdout.write(JSON.stringify({ pluginSource: pins.pluginSource, sdkSource: pins.sdkSource,
       files: spoutSourceInventory(path.resolve(inputs)) }, null, 2) + '\n');
   } else if (command === 'verify-spout-source' && inputs) verifySpoutSource(path.resolve(inputs));

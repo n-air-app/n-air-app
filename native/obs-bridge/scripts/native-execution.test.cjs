@@ -31,15 +31,25 @@ function fixture(t) {
   for (const relative of ['native/obs-bridge/CMakePresets.json', 'native/obs-bridge/CMakeLists.txt',
     'native/windows-addon/CMakeLists.txt', 'native/obs-bridge/official/z.cmake',
     'native/obs-bridge/official/a.cmake', 'native/obs-bridge/scripts/obs-bridge-package-cli.js',
-    'native/obs-bridge/scripts/obs-bridge-official.js', 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json',
-    'native/obs-bridge/scripts/obs-official-inputs.json', 'native/obs-bridge/scripts/setup-obs-bridge.cjs',
-    'native/obs-bridge/scripts/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs',
-    'native/obs-bridge/scripts/obs-official-config.cjs',
+    'native/obs-bridge/official/obs-bridge-official.js', 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json',
+    'native/obs-bridge/official/obs-official-inputs.json', 'native/obs-bridge/plugins/rtvc/inputs.json', 'native/obs-bridge/scripts/setup-obs-bridge.cjs',
+    'native/obs-bridge/official/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs',
+    'native/obs-bridge/official/obs-official-config.cjs',
     'native/obs-bridge/scripts/node-runtime-policy.cjs',
-    'native/obs-bridge/scripts/acquire-obs-official-assets.cjs',
-    'native/obs-bridge/scripts/obs-bridge-asset-receipt.js', 'native/obs-bridge/scripts/obs-bridge-rtvc.js', 'native/obs-bridge/scripts/obs-bridge-plugins.js',
-    'native/obs-bridge/official/deploy-official-rtvc.cjs',
-    'native/obs-bridge/official/deploy-official-spout.cjs']) write(path.join(root, relative));
+    'native/obs-bridge/plugins/common/asset-receipt.js',
+    'native/obs-bridge/plugins/rtvc/acquire.cjs', 'native/obs-bridge/plugins/rtvc/verify.cjs',
+    'native/obs-bridge/plugins/rtvc/deploy.cjs', 'native/obs-bridge/plugins/rtvc/inputs.json',
+    'native/obs-bridge/plugins/common/plugin-deploy-common.cjs', 'native/obs-bridge/plugins/obs-bridge-plugins.js',
+    'native/obs-bridge/plugins/deploy-registry.json',
+    'native/obs-bridge/plugins/common/plugin-source-common.cjs', 'native/obs-bridge/plugins/common/plugin-build-common.cmake',
+    'native/obs-bridge/plugins/spout/deploy.cjs', 'native/obs-bridge/plugins/spout/inputs.json',
+    'native/obs-bridge/plugins/spout/build.cmake',
+    'native/obs-bridge/plugins/obs-bridge-plugins.js',
+    'native/obs-bridge/plugins/common/stock-parent-inputs.json', 'native/obs-bridge/plugins/plugins-build.cmake',
+    'native/obs-bridge/plugins/ndi/inputs.json', 'native/obs-bridge/plugins/ndi/plugin.cjs',
+    'native/obs-bridge/plugins/ndi/build.cmake', 'native/obs-bridge/plugins/ndi/safety.patch.json',
+    'native/obs-bridge/plugins/motion/inputs.json', 'native/obs-bridge/plugins/motion/plugin.cjs',
+    'native/obs-bridge/plugins/motion/build.cmake', 'native/obs-bridge/plugins/motion/stock.patch.json']) write(path.join(root, relative));
   for (const name of ['cmake.exe', 'ctest.exe', 'ninja.exe', 'cl.exe', 'node.exe']) write(path.join(tools, name));
   write(path.join(inputs, 'inputs.cmake'));
   const selection = {
@@ -51,7 +61,7 @@ function fixture(t) {
   const environment = { INCLUDE: 'include', LIB: 'lib', LIBPATH: 'libpath', PATH: tools };
   const generatorRecipe = common.recipe('setup', root);
   const owner = { owner: 'setup-obs-official.cjs', schemaVersion: 2, generatorRecipe,
-    manifestSha256: common.manifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json')),
+    manifestSha256: common.manifestHash(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json')),
     commonManifestSha256: common.manifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-inputs.json')) };
   json(path.join(inputs, 'setup-owner.json'), owner);
   json(path.join(binary, 'obs-official-node-build-owner.json'), owner);
@@ -201,8 +211,8 @@ test('official/preset/toolchain/environment ownership validations fail closed', 
       const owner = JSON.parse(fs.readFileSync(file));
       owner.generatorRecipe = { changed: true }; f.json(file, owner);
     }, /ownership does not match/],
-    ...['obs-official-inputs.json', 'obs-bridge-setup-inputs.json'].map(name => [
-      `changed manifest ${name}`, f => { fs.appendFileSync(path.join(f.root, 'native', 'obs-bridge', 'scripts', name), 'changed'); }, /manifest mismatch/,
+    ...[['official', 'obs-official-inputs.json'], ['scripts', 'obs-bridge-setup-inputs.json']].map(([directory, name]) => [
+      `changed manifest ${name}`, f => { fs.appendFileSync(path.join(f.root, 'native', 'obs-bridge', directory, name), 'changed'); }, /manifest mismatch/,
     ]),
     ['obsolete supplier', f => { f.selection.supplier = 'streamlabs'; f.json(f.selectionFile, f.selection); }, /Obsolete/],
     ['wrong version', f => { f.selection.version = '30.2.4'; f.json(f.selectionFile, f.selection); }, /Obsolete/],
@@ -314,22 +324,36 @@ test('configure signatures deterministic across enumeration order, and preserve 
   assert.notEqual(f.state().signature, crlf);
 });
 
-test('configure memo tracks official build recipes; strict CMake retains generation dependencies', t => {
+test('configure memo tracks official CMake recipes; strict CMake tracks plugin recipes', t => {
   const f = fixture(t);
   const cmake = fs.readFileSync(path.join(__dirname, '..', 'official',
     'official-runtime.cmake'), 'utf8');
   const signature = f.state().signature;
-  for (const name of ['setup-obs-bridge.cjs', 'setup-obs-official.cjs',
-    'obs-bridge-setup-common.cjs', 'obs-official-config.cjs', 'node-runtime-policy.cjs', 'acquire-obs-official-assets.cjs']) {
-    assert.equal(signature.includes(`${path.join(f.root, 'native', 'obs-bridge', 'scripts', name)}=`), false);
+  for (const [directory, name] of [
+    ['scripts', 'setup-obs-bridge.cjs'], ['official', 'setup-obs-official.cjs'],
+    ['scripts', 'obs-bridge-setup-common.cjs'], ['official', 'obs-official-config.cjs'],
+    ['scripts', 'node-runtime-policy.cjs'],
+  ]) {
+    assert.equal(signature.includes(`${path.join(f.root, 'native', 'obs-bridge', directory, name)}=`), false);
     // eslint-disable-next-line no-template-curly-in-string
-    assert.ok(cmake.includes('"${CMAKE_CURRENT_LIST_DIR}/../scripts/' + name + '"'));
+    assert.ok(cmake.includes('"${CMAKE_CURRENT_LIST_DIR}/../' + directory + '/' + name + '"'));
   }
-  for (const name of ['deploy-official-rtvc.cjs', 'deploy-official-spout.cjs']) {
-    assert.ok(signature.includes(`${path.join(f.native, 'official', name)}=`));
+  assert.equal(signature.includes(`${path.join(f.native, 'plugins', 'rtvc', 'acquire.cjs')}=`), true);
+  for (const name of ['rtvc/deploy.cjs', 'spout/deploy.cjs', 'ndi/build.cmake', 'motion/build.cmake',
+    'common/plugin-build-common.cmake', 'plugins-build.cmake']) {
+    assert.ok(signature.includes(`${path.join(f.native, 'plugins', name)}=`));
   }
-  // The official-directory glob covers both deploy scripts and future additions.
-  assert.match(cmake, /file\(GLOB official_recipe_dependencies CONFIGURE_DEPENDS\s+"\$\{CMAKE_CURRENT_LIST_DIR\}\/\*"/);
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.ok(cmake.includes('"${CMAKE_CURRENT_LIST_DIR}/../plugins/rtvc/acquire.cjs"'));
+  // The recursive plugin glob covers plugin manifests, code, and build recipes.
+  assert.match(cmake, /file\(GLOB_RECURSE official_plugin_recipe_dependencies CONFIGURE_DEPENDS/);
+  assert.match(cmake, /"\$\{CMAKE_CURRENT_LIST_DIR\}\/\.\.\/plugins\/\*\.json"/);
+  assert.match(cmake, /"\$\{CMAKE_CURRENT_LIST_DIR\}\/\.\.\/plugins\/\*\.cmake"/);
+  assert.match(cmake, /"\$\{CMAKE_CURRENT_LIST_DIR\}\/\.\.\/plugins\/\*\.cjs"/);
+  // The official-directory globs cover only CMake recipes, verifier, and pinned inputs.
+  assert.match(cmake, /file\(GLOB official_recipe_dependencies CONFIGURE_DEPENDS\s+"\$\{CMAKE_CURRENT_LIST_DIR\}\/\*\.cmake"/);
+  assert.match(cmake, /"\$\{CMAKE_CURRENT_LIST_DIR\}\/obs-bridge-official\.js"/);
+  assert.match(cmake, /"\$\{CMAKE_CURRENT_LIST_DIR\}\/\*-inputs\.json"/);
   assert.match(cmake, /list\(APPEND official_input_dependencies \$\{official_recipe_dependencies\}/);
   assert.match(cmake, /DEPENDS \$\{official_input_dependencies\}/);
   assert.doesNotMatch(cmake, /UPSTREAM_POWERSHELL|\.ps1/);
@@ -338,7 +362,7 @@ test('configure memo tracks official build recipes; strict CMake retains generat
 test('setup recipe drift and removed recipe metadata reuse saved development inputs', async t => {
   for (const [name, mutate] of [
     ['changed setup recipe', f => {
-      fs.appendFileSync(path.join(f.root, 'native/obs-bridge/scripts/setup-obs-official.cjs'), 'changed');
+      fs.appendFileSync(path.join(f.root, 'native/obs-bridge/official/setup-obs-official.cjs'), 'changed');
     }],
     ['toolchain recipe metadata', f => {
       delete f.toolchain.generatorRecipe; f.json(f.toolchainFile, f.toolchain);
@@ -362,11 +386,14 @@ test('setup recipe drift and removed recipe metadata reuse saved development inp
 });
 
 test('missing Node setup recipes do not block development configure reuse', async t => {
-  for (const name of ['setup-obs-bridge.cjs', 'setup-obs-official.cjs',
-    'obs-bridge-setup-common.cjs', 'obs-official-config.cjs', 'node-runtime-policy.cjs', 'acquire-obs-official-assets.cjs']) {
+  for (const [directory, name] of [
+    ['scripts', 'setup-obs-bridge.cjs'], ['official', 'setup-obs-official.cjs'],
+    ['scripts', 'obs-bridge-setup-common.cjs'], ['official', 'obs-official-config.cjs'],
+    ['scripts', 'node-runtime-policy.cjs'],
+  ]) {
     await t.test(name, child => {
       const f = fixture(child);
-      f.memo(); fs.unlinkSync(path.join(f.root, 'native', 'obs-bridge', 'scripts', name));
+      f.memo(); fs.unlinkSync(path.join(f.root, 'native', 'obs-bridge', directory, name));
       execution.invokeCompile({ root: f.root }, f.deps);
       assert.equal(f.state().reuse, true);
       assert.equal(f.calls.length, 2);
@@ -381,8 +408,12 @@ test('memo invalidates build recipes/inputs and external tool bytes', async t =>
     '.local/obs-official-node-30.2.3-inputs/toolchain.json', '.local/obs-official-node-30.2.3-inputs/inputs.cmake',
     'native/obs-bridge/CMakeLists.txt', 'native/windows-addon/CMakeLists.txt',
     'native/obs-bridge/official/a.cmake',
-    'native/obs-bridge/official/deploy-official-rtvc.cjs',
-    'native/obs-bridge/official/deploy-official-spout.cjs',
+    'native/obs-bridge/plugins/rtvc/deploy.cjs',
+    'native/obs-bridge/plugins/spout/deploy.cjs',
+    'native/obs-bridge/plugins/plugins-build.cmake',
+    'native/obs-bridge/plugins/common/plugin-build-common.cmake',
+    'native/obs-bridge/plugins/ndi/build.cmake',
+    'native/obs-bridge/plugins/motion/build.cmake',
     'external tools/cmake.exe', 'external tools/ninja.exe',
     'external tools/cl.exe', 'external tools/node.exe',
   ];
@@ -410,8 +441,8 @@ test('memo invalidates build recipes/inputs and external tool bytes', async t =>
     }],
     ['add recipe', f => f.write(path.join(f.native, 'official', 'new.cmake'))],
     ['remove recipe', f => fs.unlinkSync(path.join(f.native, 'official', 'a.cmake'))],
-    ['add Node deploy recipe', f => f.write(path.join(f.native, 'official', 'deploy-new.cjs'))],
-    ['remove Node deploy recipe', f => fs.unlinkSync(path.join(f.native, 'official', 'deploy-official-spout.cjs'))],
+    ['add plugin deploy recipe', f => f.write(path.join(f.native, 'plugins', 'spout', 'deploy-new.cjs'))],
+    ['remove plugin deploy recipe', f => fs.unlinkSync(path.join(f.native, 'plugins', 'spout', 'deploy.cjs'))],
   ]) {
     await t.test(name, child => {
       const f = fixture(child);
@@ -423,14 +454,16 @@ test('memo invalidates build recipes/inputs and external tool bytes', async t =>
 
 test('memo ignores setup scripts, manifests, bin verifiers and tests', async t => {
   for (const relative of [
-    'native/obs-bridge/scripts/setup-obs-bridge.cjs', 'native/obs-bridge/scripts/setup-obs-official.cjs',
-    'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/scripts/acquire-obs-official-assets.cjs',
-    'native/obs-bridge/scripts/obs-official-config.cjs',
+    'native/obs-bridge/scripts/setup-obs-bridge.cjs', 'native/obs-bridge/official/setup-obs-official.cjs',
+    'native/obs-bridge/scripts/obs-bridge-setup-common.cjs',
+    'native/obs-bridge/official/obs-official-config.cjs',
     'native/obs-bridge/scripts/node-runtime-policy.cjs',
-    'native/obs-bridge/scripts/obs-official-inputs.json', 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json',
-    'native/obs-bridge/scripts/obs-bridge-official.js', 'native/obs-bridge/scripts/obs-bridge-package-cli.js',
-    'native/obs-bridge/scripts/obs-bridge-asset-receipt.js', 'native/obs-bridge/scripts/obs-bridge-rtvc.js', 'native/obs-bridge/scripts/obs-bridge-plugins.js',
-    'native/obs-bridge/scripts/native-execution.test.cjs', 'native/obs-bridge/scripts/obs-bridge-official.test.js',
+    'native/obs-bridge/official/obs-official-inputs.json', 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json',
+    'native/obs-bridge/plugins/rtvc/inputs.json',
+    'native/obs-bridge/plugins/obs-bridge-plugins.js', 'native/obs-bridge/plugins/common/stock-parent-inputs.json',
+    'native/obs-bridge/official/obs-bridge-official.js', 'native/obs-bridge/scripts/obs-bridge-package-cli.js',
+    'native/obs-bridge/plugins/common/asset-receipt.js',
+    'native/obs-bridge/scripts/native-execution.test.cjs', 'native/obs-bridge/official/obs-bridge-official.test.js',
   ]) {
     await t.test(relative, child => {
       const f = fixture(child);
@@ -466,6 +499,7 @@ test('external tool junction (nvm) allowed; reached-byte and target changes inva
 
 test('owned parent junctions fail closed, including memo/cache/ninja paths', async t => {
   for (const relative of ['.local/obs-official-node-30.2.3-inputs', 'native/obs-bridge/official',
+    'native/obs-bridge/plugins',
     'native/obs-bridge/build-official-30.2.3-ninja', 'native/obs-bridge/scripts']) {
     await t.test(relative, child => {
       const f = fixture(child);
@@ -520,9 +554,9 @@ test('owned leaf recipes/preset/toolchain/inputs cannot be links, even when byte
   for (const relative of ['native/obs-bridge/CMakeUserPresets.json',
     '.local/obs-official-node-30.2.3-inputs/toolchain.json', '.local/obs-official-node-30.2.3-inputs/inputs.cmake',
     'native/windows-addon/CMakeLists.txt', 'native/obs-bridge/official/a.cmake',
-    'native/obs-bridge/official/deploy-official-rtvc.cjs',
-    'native/obs-bridge/official/deploy-official-spout.cjs',
-    'native/obs-bridge/scripts/obs-official-inputs.json', 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json']) {
+    'native/obs-bridge/plugins/rtvc/deploy.cjs',
+    'native/obs-bridge/plugins/spout/deploy.cjs',
+    'native/obs-bridge/official/obs-official-inputs.json', 'native/obs-bridge/scripts/obs-bridge-setup-inputs.json']) {
     await t.test(relative, child => {
       const f = fixture(child);
       const linked = path.join(f.root, relative);

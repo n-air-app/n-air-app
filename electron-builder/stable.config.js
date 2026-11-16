@@ -32,8 +32,8 @@ const config = {
     'obs-api',
     // Product runtime only; package verification and development tooling stay in scripts/.
     'native/obs-bridge/runtime/bridge-runtime.cjs',
-    'native/obs-bridge/scripts/obs-official-config.cjs',
-    'native/obs-bridge/scripts/obs-official-inputs.json',
+    'native/obs-bridge/official/obs-official-config.cjs',
+    'native/obs-bridge/official/obs-official-inputs.json',
   ],
   extraFiles: [
     'scene-presets',

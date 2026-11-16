@@ -16,13 +16,13 @@ test('official Spout runtime binds current Node deployment/build recipes without
   const before = readFileSync(marker);
   const receipt = JSON.parse(before.toString('utf8').replace(/^\uFEFF/, ''));
   const { recipe, digest } = require('../scripts/obs-bridge-setup-common.cjs');
-  const { verifyOfficialSpout } = require('../scripts/obs-bridge-official');
+  const { verifyOfficialSpout } = require('../official/obs-bridge-official');
   verifyOfficialSpout(path.resolve(runtime, '../..'), digest(path.join(runtime, 'obs.dll')));
   assert.equal(receipt.generation, 'node-v1');
   assert.deepEqual(receipt.generatorRecipe, recipe('spout'));
   assert.equal(receipt.compiled.origin.generation, 'node-v1');
   assert.deepEqual(receipt.compiled.origin.generatorRecipe, recipe('setup'));
-  assert.equal(receipt.compiled.origin.verifierSha256, digest(path.join(__dirname, '../scripts/obs-bridge-official.js')));
+  assert.equal(receipt.compiled.origin.verifierSha256, digest(path.join(__dirname, '../official/obs-bridge-official.js')));
   assert.deepEqual(readFileSync(marker), before);
 });
 

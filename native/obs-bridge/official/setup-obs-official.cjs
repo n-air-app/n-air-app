@@ -1,14 +1,12 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const common = require('./obs-bridge-setup-common.cjs');
-const { describeNodePolicy } = require('./node-runtime-policy.cjs');
-const assets = require('./acquire-obs-official-assets.cjs');
+const common = require('../scripts/obs-bridge-setup-common.cjs');
+const { describeNodePolicy } = require('../scripts/node-runtime-policy.cjs');
+const assets = require('../plugins/rtvc/acquire.cjs');
 const config = require('./obs-official-config.cjs');
 const official = require('./obs-bridge-official');
-const plugins = require('./obs-bridge-plugins');
-const rtvcDeploy = require('../official/deploy-official-rtvc.cjs');
-const spoutDeploy = require('../official/deploy-official-spout.cjs');
+const plugins = require('../plugins/obs-bridge-plugins');
 
 function presetDocument(file, name) {
   common.assertNoLinks(file);
@@ -80,18 +78,18 @@ function runtimeStage({ inputsDirectory, binaryDirectory }) {
   }
   fs.mkdirSync(stage);
   official.prepareOfficialRuntime(inputsDirectory, stage, () => {
-    rtvcDeploy.deploy({ inputsDirectory, outputDir: path.join(stage, 'bin', '64bit') });
-    spoutDeploy.deploy({ inputsDirectory, outputDir: path.join(stage, 'bin', '64bit') });
-    plugins.prepare(inputsDirectory, stage);
+    plugins.deploy({ inputsDirectory, outputDir: path.join(stage, 'bin', '64bit') });
   });
   common.move(stage, runtime);
   return runtime;
 }
 function prepareCache({ root, inputsDirectory, pins, shared, preview, rtvc, offline }) {
   const cache = path.join(inputsDirectory, 'cache'); common.assertNoLinks(cache); fs.mkdirSync(cache, { recursive: true });
-  const specs = [pins.runtime, pins.dependencies.prebuilt, pins.dependencies.qt6, shared.json, ...preview.files, ...rtvc.inputIdentity.downloads];
+  const specs = [pins.runtime, pins.dependencies.prebuilt, pins.dependencies.qt6, shared.json,
+    ...preview.files, ...rtvc.inputIdentity.downloads, ...plugins.downloadSpecs()];
   const version = shared.node.sdkVersion;
   const names = [...specs.map(spec => spec.file), `node-${version}-SHASUMS256.txt`, `node-${version}-node-v${version}-headers.tar.gz`, `node-${version}-win-x64-node.lib`];
+  if (new Set(names.map(name => name.toLowerCase())).size !== names.length) throw new Error('Duplicate official cache filename');
   const allowed = new Set(names.flatMap(name => [name, `${name}.download`, `${name}.headers.download`, `${name}.size.json`, `${name}.receipt.json`]));
   common.assertTree(cache);
   for (const name of fs.readdirSync(cache)) {
@@ -164,7 +162,7 @@ function sourceTree({ root, inputsDirectory, pins, offline }) {
   return source;
 }
 function spoutSource({ root, inputsDirectory, offline }) {
-  const pins = official.validateSpoutInputs(common.json(path.join(root, 'native', 'obs-bridge', 'official', 'spout-inputs.json')));
+  const pins = official.validateSpoutInputs(common.json(path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'inputs.json')));
   const source = path.join(inputsDirectory, 'spout-source'); const receipt = `${source}.receipt.json`; const stage = `${source}.stage`;
   if (!fs.existsSync(source)) {
     if (fs.existsSync(receipt) || fs.existsSync(stage)) throw new Error('Partial Spout source preserved');
@@ -192,7 +190,7 @@ function spoutSource({ root, inputsDirectory, offline }) {
   official.verifySpoutSource(inputsDirectory);
 }
 function pluginSources({ root, inputsDirectory, offline }) {
-  const names = ['plugins-parent', 'ndi-source', 'motion-source'];
+  const names = plugins.sourceNames();
   if (names.every(name => fs.existsSync(path.join(inputsDirectory, name)))) {
     for (const name of names) common.assertGitMetadata(path.join(inputsDirectory, name));
     plugins.verifySources(inputsDirectory); return;
@@ -242,9 +240,10 @@ function reusePreparedInputs({ inputsDirectory, binaryDirectory, marker, manifes
   const buildManifest = path.join(binaryDirectory, 'obs-official-build-owner.txt');
   common.assertNoLinks(buildManifest);
   if (fs.readFileSync(buildManifest, 'utf8').trim() !== identity.manifestSha256) throw new Error('Build manifest mismatch');
-  const directories = [...components, 'rtvc-assets', 'obs-source', 'spout-source', 'plugins-parent', 'ndi-source', 'motion-source'];
+  const pluginSourceNames = plugins.sourceNames();
+  const directories = [...components, 'rtvc-assets', 'obs-source', 'spout-source', ...pluginSourceNames];
   const files = [...components.map(name => `${name}.receipt.json`),
-    ...['obs-source', 'spout-source', 'plugins-parent', 'ndi-source', 'motion-source'].map(name => `${name}.receipt.json`),
+    ...['obs-source', 'spout-source', ...pluginSourceNames].map(name => `${name}.receipt.json`),
     'plugin-pthread.origin.json', 'toolchain.json', 'inputs.cmake', 'sdk/include/obs.h', 'sdk/lib/obs.lib',
     `node-sdk/node-v${shared.node.sdkVersion}/include/node/node_api.h`, 'node-sdk/node.lib', 'json/nlohmann/json.hpp',
     'plugin-pthread/w32-pthreads.lib', ...['avcodec', 'avformat', 'avutil'].map(name => `prebuilt/lib/${name}.lib`)];
@@ -252,6 +251,12 @@ function reusePreparedInputs({ inputsDirectory, binaryDirectory, marker, manifes
     const file = path.join(inputsDirectory, relative); common.assertNoLinks(file);
     if (!fs.existsSync(file)) return false;
     if (directories.includes(relative) ? !fs.lstatSync(file).isDirectory() : !fs.lstatSync(file).isFile()) throw new Error(`Invalid prepared input: ${file}`);
+  }
+  for (const download of plugins.downloadSpecs()) {
+    const file = path.join(inputsDirectory, 'cache', download.file);
+    common.assertNoLinks(file);
+    if (!fs.existsSync(file)) return false;
+    common.assertDownload(file, download.sha256, download.bytes);
   }
   const source = common.json(path.join(inputsDirectory, 'obs-source.receipt.json'));
   if (source.commit !== pins.source.commit || source.repository !== pins.source.repository || source.tag !== pins.source.tag
@@ -264,6 +269,7 @@ function reusePreparedInputs({ inputsDirectory, binaryDirectory, marker, manifes
   const runtime = path.join(binaryDirectory, 'official-runtime');
   if (!fs.existsSync(runtime)) return false;
   require('./prepare-obs-development-runtime.cjs').verifyBasicRuntime(runtime);
+  plugins.derive(inputsDirectory, binaryDirectory);
   const inputsFile = path.join(inputsDirectory, 'inputs.cmake');
   const toolchainFile = path.join(inputsDirectory, 'toolchain.json');
   const tools = common.json(toolchainFile);
@@ -313,7 +319,7 @@ function reusePreparedInputs({ inputsDirectory, binaryDirectory, marker, manifes
     entries[0].environment = environment;
     atomicJson(presetFile, document, presetHash);
   }
-  console.log('[native:setup] 準備済み入力・toolchain・所有presetを再利用しました（取得・全ツリー検証・receipt更新なし）');
+  console.log('[native:setup] 準備済み入力・toolchain・所有presetを再利用しました（入力の再取得なし、プラグインソースは検証済み）');
   return true;
 }
 function prepareOfficial(options = {}) {
@@ -325,7 +331,7 @@ function prepareOfficial(options = {}) {
   // Same leaf for selection/compile contracts, different parent preserves ALL
   // old build products and immutable provenance evidence.
   const binaryDirectory = path.resolve(options.binaryDirectory || path.join(root, config.defaultBuildDirectory));
-  const manifest = path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json');
+  const manifest = path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json');
   const sharedPath = path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-inputs.json');
   const pins = common.json(manifest); const shared = common.json(sharedPath);
   if (process.platform !== 'win32' || process.arch !== 'x64' || !shared.node.supportedMajors.includes(Number(process.versions.node.split('.')[0]))
@@ -350,7 +356,8 @@ function prepareOfficial(options = {}) {
   const identity = { owner: 'setup-obs-official.cjs', schemaVersion: 2, manifestSha256: common.manifestHash(manifest),
     commonManifestSha256: common.manifestHash(sharedPath), generatorRecipe: common.recipe('setup') };
   const allowed = new Set(['setup-owner.json', 'cache', 'inputs.cmake', 'toolchain.json', 'plugin-pthread.origin.json', 'rtvc-assets',
-    ...components.flatMap(name => [name, `${name}.receipt.json`]), ...['obs-source', 'spout-source', 'plugins-parent', 'ndi-source', 'motion-source'].flatMap(name => [name, `${name}.receipt.json`])]);
+    ...components.flatMap(name => [name, `${name}.receipt.json`]), ...['obs-source', 'spout-source', ...plugins.sourceNames()]
+      .flatMap(name => [name, `${name}.receipt.json`])]);
   if (fs.existsSync(inputsDirectory)) {
     common.assertTree(inputsDirectory);
     for (const name of fs.readdirSync(inputsDirectory)) {
@@ -373,8 +380,8 @@ function prepareOfficial(options = {}) {
   for (const tool of [tools.dumpbin, tools.librarian]) common.requireFile(tool);
   common.assertNoLinks(inputsDirectory); fs.mkdirSync(inputsDirectory, { recursive: true });
   if (!fs.existsSync(marker)) common.writeJson(marker, identity);
-  const preview = common.json(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-upstream-preview-inputs.json'));
-  const rtvc = common.json(path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json'));
+  const preview = common.json(path.join(root, 'native', 'obs-bridge', 'official', 'obs-upstream-preview-inputs.json'));
+  const rtvc = common.json(path.join(root, 'native', 'obs-bridge', 'plugins', 'rtvc', 'inputs.json'));
   console.log('[native:setup] 必要ファイルを取得・検証しています...');
   const cache = prepareCache({ root, inputsDirectory, pins, shared, preview, rtvc, offline });
   console.log('[native:setup] RTVC資産を準備しています...');

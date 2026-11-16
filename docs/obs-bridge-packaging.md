@@ -167,8 +167,23 @@ runtime-owner の変更を含む `pnpm run compile:production` が成功後、�
 
 ## NDI / motion plugins（公式 SDK 独立ビルド）
 
-`plugins-inputs.json` は Streamlabs の固定親 revision
-`a14a0c90dd99ddc25d3079362bc18f2282560518` の gitlink と、次のソースを検証します。
+`plugins/common/stock-parent-inputs.json` は Streamlabs の固定親 revision
+`a14a0c90dd99ddc25d3079362bc18f2282560518` を定義します。NDI と motion は
+それぞれのディレクトリに入力 manifest・実装 module・CMake build 定義を持ち、
+個別に source revision、gitlink、build unit、資産と生成 DLL の検証を担当します。
+共通の source checkout／deployment plan／CMake helper は `plugins/common/` に置きます。
+`plugins/deploy-registry.json` は plugin 名と provider module だけを統合側へ登録します。
+target/module は各 plugin の `inputs.json`、build recipe は同じ provider directory の
+`build.cmake` が所有し、`plugins/plugins-build.cmake` が規約に従って解決して
+生成 DLL を共通の staging に集約します。統合 registry に plugin 固有の build 情報を複製しません。
+各providerは共通の `prepare` 契約で配置計画と保護先を返し、統合側はallowlistのproviderを
+順に呼び出して衝突検査・コピーを行います。新規プラグインはprovider directoryとallowlistの
+登録で追加でき、統合JavaScriptにプラグイン名別の分岐を追加しません。
+
+各 source manifest は次の固定 revision を検証します。
+取得済みsource receiptは `name`・repository・revision・gitlinkと実ファイルinventoryを拘束し、
+`schema`・`target`などのbuild設定はcheckout identityから分離します。これらのbuild設定が変わっても、
+source pinと実ファイルinventoryが一致する入力は再取得せずに検証できます。
 
 - `streamlabs/obs-ndi`: `cb4d3776f81f58a99fc327f56261e2813b2ee902`
 - `streamlabs/motion-effect`: `5e83933a2454ed74b601c03575f5edc2e9938f10`
@@ -181,7 +196,8 @@ NDI は固定5 translation units と `lib/ndi` headers を使用し、公式
 stock libobs、shell32 をリンクします。OSN の互換性不明な plugin DLL はコピーしません。
 
 `plugins-provenance.json` はソース／親／SDK／派生ソースの全 inventory、
-recipe／patch／検証 helper の SHA256、公式 OBS、pthread、toolchain を拘束します。
+plugin 別 manifest・実装・build recipe／patch／検証 helper の SHA256、公式 OBS、
+pthread、toolchain を拘束します。
 Node が receipt 全体を JSON 化し、PS5 のネストした配列の再シリアライズを避けます。
 data/locales、license ファイル、NDI SDK headers の埋込 notices を保全します。
 通常の deploy/package は2 DLL のビルド元と配置先の hash 一致を要求します。
@@ -316,7 +332,7 @@ compile/start/package never acquire missing inputs.
 
 The bridge/backend, Windows addon and Spout input plugin are compiled. libobs/stock plugins/browser/
 graphics come from the complete fixed official ZIP (SHA256 in
-`native/obs-bridge/scripts/obs-official-inputs.json`); import libraries and stock SDK headers are
+`native/obs-bridge/official/obs-official-inputs.json`); import libraries and stock SDK headers are
 prepared separately from the clean pinned 30.2.3 source. `sdkSourceCommit` is the
 SDK identity, **not a claim about the official binary's compiler/source commit**.
 The bridge toolchain pin is likewise not a claim about the official build tools.
@@ -328,12 +344,13 @@ are preserved. Overlays are limited to pinned dependency ffmpeg/ffprobe,
 preview assets/licenses, SDK/dependency notices, pinned RTVC/VVFX/oneMKL,
 and the pinned Spout2 plugin/SDK assets and license notices.
 `official-runtime-provenance.json` is distinct from upstream provenance.
-RTVC uses the stock deployment layout through a separate official deployment
-script and this explicit marker. Old mux/source-built runtime markers are rejected;
+RTVC and Spout retain plugin-local planning/verification, while
+`native/obs-bridge/plugins/obs-bridge-plugins.js` centrally validates and copies their
+deployment plans. Old mux/source-built runtime markers are rejected;
 historical generated trees and receipts are preserved, not repaired.
 
-RTVC is acquired independently by `native/obs-bridge/scripts/acquire-obs-official-assets.cjs`
-using `native/obs-bridge/patches/rtvc-inputs.json` (schema 2). The N Air provider
+RTVC is acquired independently by `native/obs-bridge/plugins/rtvc/acquire.cjs`
+using `native/obs-bridge/plugins/rtvc/inputs.json` (schema 2). The N Air provider
 downloads plugin 1.0.5, runtime 2.0.1 and oneMKL; archive sizes/SHA256 and each
 deployed file are pinned separately. Acquisition verifies the cache and input
 inventory and records `rtvc-input-provenance.json` under the official inputs'
@@ -341,7 +358,21 @@ inventory and records `rtvc-input-provenance.json` under the official inputs'
 are preserved, not silently merged or repaired. The old `additional` postinstall
 and its two tracked files are removed; they are not an official acquisition step.
 
-Spout2 uses `native/obs-bridge/official/spout-inputs.json` (schema 3).
+`native/obs-bridge/plugins/deploy-registry.json` is the explicit plugin allowlist
+and selects each plugin provider. It can also declare a prebuilt plugin DLL using
+a public HTTPS URL, exact byte count,
+SHA256 and destination `obs-plugins/64bit/<filename>`. Setup downloads and
+verifies declared files into its input cache; the central dispatcher checks
+provider/asset paths against the compiled plugin destinations before copying,
+then writes the existing plugin provenance receipt. CMake uses the same
+compiled-plugin destinations for the development runtime; strict deployment
+copies and records the built plugins through the verifier. URL query strings
+and credentials are rejected. A new prebuilt DLL can therefore be registered
+without changing the dispatcher, but it still needs a reviewed license/release
+decision before publication; a pinned download alone does not make it
+release-ready.
+
+Spout2 uses `native/obs-bridge/plugins/spout/inputs.json` (schema 3).
 Setup clones plugin revision `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22`
 and recursively initializes SDK revision `a26f74a11d43ef74778d73b6741d6805462702c0`
 into the dedicated `spout-source`. HEAD, canonical remotes, the SDK gitlink,
@@ -775,7 +806,7 @@ MSVC 14.50 ではビルドは成功しても fade/cut 録画が全黒になる�
 ## 入力と検証
 
 公式 prebuilt OBS 30.2.3 のみを入力とし、`pnpm run native:setup` で準備します。
-固定 archive と SHA256 は `native/obs-bridge/scripts/obs-official-inputs.json` に定義されています。
+固定 archive と SHA256 は `native/obs-bridge/official/obs-official-inputs.json` に定義されています。
 取得済み入力は `.local/obs-official-30.2.3-inputs` に保持し、成功時だけ
 `.local/obs-bridge-selection.json` に `obs-bridge-official` と
 `native/obs-bridge/build-official-30.2.3-ninja` を選択します。

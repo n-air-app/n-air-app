@@ -10,7 +10,7 @@ function invokeSetup(options = {}, dependencies = {}) {
   const write = dependencies.writeSelection || selection.writeSelection;
   if (typeof write !== 'function') throw new Error('Atomic selection writeSelection API is required; selection preserved');
   console.log(`[native:setup] 開始${options.offline ? '（オフライン）' : ''}`);
-  const ready = (dependencies.setup || require('./setup-obs-official.cjs').invokeSetup)({ ...options, root });
+  const ready = (dependencies.setup || require('../official/setup-obs-official.cjs').invokeSetup)({ ...options, root });
   console.log('[native:setup] 構成の選択を保存しています...');
   write({ root, preset: ready.presetName, binaryDirectory: ready.binaryDirectory, supplier: ready.supplier, version: ready.version, expectedHash });
   console.log(`Selected OBS configuration: ${ready.supplier} (${ready.presetName})`);

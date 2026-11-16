@@ -5,8 +5,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const inputs = require('../patches/rtvc-inputs.json');
-const { verifyUpstreamRtvc } = require('../scripts/obs-bridge-rtvc');
+const inputs = require('../plugins/rtvc/inputs.json');
+const { verifyUpstreamRtvc } = require('../plugins/rtvc/verify.cjs');
 const runtime = process.env.OBS_BRIDGE_RUNTIME;
 const runtimeRoot = runtime ? path.resolve(runtime, '..', '..') : undefined;
 const installed = file => path.join(file.startsWith('obs-plugins\\') ? runtimeRoot : runtime, file);
@@ -66,13 +66,13 @@ test('deployed RTVC assets match fixed provenance and libobs imports', { skip: !
   const marker = path.join(runtime, 'rtvc-provenance.json');
   const before = readFileSync(marker);
   const provenance = JSON.parse(before.toString('utf8').replace(/^\uFEFF/, ''));
-  const inputsPath = path.join(__dirname, '../patches/rtvc-inputs.json');
-  const deployScript = path.join(__dirname, '../official/deploy-official-rtvc.cjs');
+  const inputsPath = path.join(__dirname, '../plugins/rtvc/inputs.json');
+  const deployScript = path.join(__dirname, '../plugins/rtvc/deploy.cjs');
   verifyUpstreamRtvc(runtimeRoot, runtime, digest(path.join(runtime, 'obs.dll')), inputsPath, deployScript);
   assert.equal(provenance.generation, 'node-v1');
   const { recipe } = require('../scripts/obs-bridge-setup-common.cjs');
   assert.deepEqual(provenance.generatorRecipe, recipe('rtvc'));
-  assert.equal(provenance.generatorRecipe.generator, 'native/obs-bridge/official/deploy-official-rtvc.cjs');
+  assert.equal(provenance.generatorRecipe.generator, 'native/obs-bridge/plugins/rtvc/deploy.cjs');
   assert.equal(provenance.deployScriptSha256, digest(deployScript));
   assert.deepEqual(readFileSync(marker), before);
   assert.deepEqual(provenance.files, inputs.files);

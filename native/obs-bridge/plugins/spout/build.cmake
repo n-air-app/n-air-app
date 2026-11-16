@@ -2,7 +2,7 @@
 # top-level recipe assumes a Streamlabs OBS source tree; never add it as-is.
 set(spout_source "${OBS_OFFICIAL_INPUTS_DIR}/spout-source")
 set(spout_sdk "${spout_source}/deps/Spout2")
-set(spout_verifier "${CMAKE_CURRENT_LIST_DIR}/../scripts/obs-bridge-official.js")
+set(spout_verifier "${CMAKE_CURRENT_LIST_DIR}/../../official/obs-bridge-official.js")
 add_custom_target(obs_official_spout_inputs)
 add_dependencies(obs_official_spout_inputs obs_official_inputs)
 add_library(obs_official_spout MODULE

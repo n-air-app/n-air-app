@@ -1,12 +1,12 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const common = require('./obs-bridge-setup-common.cjs');
-const rtvc = require('./obs-bridge-rtvc');
-const receipt = require('./obs-bridge-asset-receipt');
+const common = require('../../scripts/obs-bridge-setup-common.cjs');
+const rtvc = require('./verify.cjs');
+const receipt = require('../common/asset-receipt');
 
 function acquire({ root = common.root, inputsDirectory, offline = false }) {
-  const pinsPath = path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json');
+  const pinsPath = path.join(root, 'native', 'obs-bridge', 'plugins', 'rtvc', 'inputs.json');
   const pins = rtvc.validateRtvcInputs(common.json(pinsPath));
   common.assertTree(inputsDirectory);
   const directory = path.join(inputsDirectory, 'rtvc-assets');

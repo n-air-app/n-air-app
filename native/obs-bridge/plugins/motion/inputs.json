@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "name": "motion",
+  "repository": "https://github.com/streamlabs/motion-effect",
+  "revision": "5e83933a2454ed74b601c03575f5edc2e9938f10",
+  "gitlink": "plugins/motion-effect",
+  "module": "motion-transition",
+  "target": "obs_official_motion",
+  "units": [
+    "src/helper.c",
+    "src/motion-transition/motion-transition.c"
+  ]
+}

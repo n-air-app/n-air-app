@@ -1,8 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { verifyOfficialRuntime, matchesManifestHash, assertPlain } = require('./obs-bridge-official');
-const config = require('./obs-official-config.cjs');
+const { verifyOfficialRuntime, matchesManifestHash, assertPlain } = require('../official/obs-bridge-official');
+const config = require('../official/obs-official-config.cjs');
 const bridgeRuntime = require('../runtime/bridge-runtime.cjs');
 const { hash, requireFile, walk, safePath, requiredBridgeAssets, verifyPackagedBridge,
   configurePackagedBridgeEnvironment } = bridgeRuntime;
@@ -199,7 +199,7 @@ function verifyNodeBuildOwner(build, inputsDirectory) {
     });
   for (const owner of owners) {
     if (owner.owner !== 'setup-obs-official.cjs' || owner.schemaVersion !== 2
-      || !matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json'), owner.manifestSha256)
+      || !matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'), owner.manifestSha256)
       || !matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-setup-inputs.json'), owner.commonManifestSha256)) {
       throw new Error('Bridge package: Node setup/build ownership mismatch; preserve old trees and run pnpm run native:setup');
     }
@@ -223,7 +223,7 @@ function deployRuntimeAsset(relative) {
 function prepareOfficialPackage(build, runtime, options) {
   const runtimeRoot = path.join(build, 'official-runtime');
   if (runtime !== path.join(runtimeRoot, 'bin', '64bit')) throw new Error('Bridge package: invalid official runtime layout');
-  const inputsFile = path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-official-inputs.json');
+  const inputsFile = path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json');
   assertPlain(build, true);
   const ownerFile = path.join(build, 'obs-official-build-owner.txt');
   assertPlain(ownerFile);
@@ -248,11 +248,20 @@ function prepareOfficialPackage(build, runtime, options) {
     if (deployRuntimeAsset(file.path)) add(file.from, path.join('runtime', file.path), file.sha256);
   }
   for (const file of ['obs-official-inputs.json', 'obs-upstream-preview-inputs.json']) {
-    add(path.join(root, 'native', 'obs-bridge', 'scripts', file), path.join('licenses', 'build-inputs', file));
-  }
-  add(path.join(root, 'native', 'obs-bridge', 'patches', 'rtvc-inputs.json'), path.join('licenses', 'build-inputs', 'rtvc-inputs.json'));
-  for (const file of ['spout-inputs.json', 'plugins-inputs.json', 'motion-stock.patch.json', 'ndi-safety.patch.json']) {
     add(path.join(root, 'native', 'obs-bridge', 'official', file), path.join('licenses', 'build-inputs', file));
+  }
+  for (const file of [
+    'plugins/common/stock-parent-inputs.json',
+    'plugins/deploy-registry.json',
+    'plugins/ndi/inputs.json',
+    'plugins/motion/inputs.json',
+    'plugins/motion/stock.patch.json',
+    'plugins/ndi/safety.patch.json',
+    'plugins/rtvc/inputs.json',
+    'plugins/spout/inputs.json',
+  ]) {
+    const source = path.join(root, 'native', 'obs-bridge', file);
+    add(source, path.join('licenses', 'build-inputs', file));
   }
   add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
   add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
