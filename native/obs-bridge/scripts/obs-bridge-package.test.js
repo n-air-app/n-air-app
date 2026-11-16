@@ -315,7 +315,7 @@ test.each(['relative/obs-source', path.join(root, 'not-obs-source'), path.join(r
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
 });
 
-test('packaging includes the startup module and its relative dependencies', () => {
+test('packaging includes the runtime module and excludes package-only verification scripts', () => {
   const previous = ['NAIR_OBS_BACKEND', 'NAIR_OBS_BRIDGE_BUILD', 'NAIR_OBS_BRIDGE_RUNTIME', 'NAIR_OBS_BRIDGE_SDK_SOURCE'].map(name => process.env[name]);
   const names = ['NAIR_OBS_BACKEND', 'NAIR_OBS_BRIDGE_BUILD', 'NAIR_OBS_BRIDGE_RUNTIME', 'NAIR_OBS_BRIDGE_SDK_SOURCE'];
   let config;
@@ -332,13 +332,26 @@ test('packaging includes the startup module and its relative dependencies', () =
     });
   }
   const packagedRoot = path.join(fixture, 'packaged-app');
-  for (const file of config.files.filter(file => typeof file === 'string' && file.startsWith('native/obs-bridge/scripts/'))) {
+  const runtimeFiles = [
+    'native/obs-bridge/runtime/bridge-runtime.cjs',
+    'native/obs-bridge/scripts/obs-official-config.cjs',
+    'native/obs-bridge/scripts/obs-official-inputs.json',
+  ];
+  for (const file of runtimeFiles) {
+    expect(config.files).toContain(file);
     put(path.join(packagedRoot, file), fs.readFileSync(path.join(root, file)));
   }
-  const packaged = require(path.join(packagedRoot, 'native', 'obs-bridge', 'scripts', 'obs-bridge-package.js'));
+  const buildOnlyFiles = [
+    'native/obs-bridge/scripts/obs-bridge-package.js',
+    'native/obs-bridge/scripts/obs-bridge-rtvc.js',
+    'native/obs-bridge/scripts/obs-bridge-official.js',
+    'native/obs-bridge/scripts/obs-bridge-plugins.js',
+  ];
+  for (const file of buildOnlyFiles) expect(config.files).not.toContain(file);
+  const packaged = require(path.join(packagedRoot, 'native', 'obs-bridge', 'runtime', 'bridge-runtime.cjs'));
   expect(typeof packaged.configurePackagedBridgeEnvironment).toBe('function');
-  expect(config.files).toContain('native/obs-bridge/scripts/obs-bridge-plugins.js');
-  expect(typeof require(path.join(packagedRoot, 'native', 'obs-bridge', 'scripts', 'obs-bridge-plugins.js')).verify).toBe('function');
+  expect(packaged.verifyDevelopmentBridge).toBeUndefined();
+  expect(packaged.configureDevelopmentBridgeEnvironment).toBeUndefined();
 });
 
 test('copies complete assets outside asar and resolves relocated main environment', () => {

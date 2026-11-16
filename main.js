@@ -44,7 +44,7 @@ const remote = require('@electron/remote/main');
 const { fetchViaElectronNet } = require('./main-process/fetch');
 
 if (app.isPackaged) {
-  require('./native/obs-bridge/scripts/obs-bridge-package').configurePackagedBridgeEnvironment(
+  require('./native/obs-bridge/runtime/bridge-runtime.cjs').configurePackagedBridgeEnvironment(
     process.resourcesPath, pjson, process.env,
   );
 }

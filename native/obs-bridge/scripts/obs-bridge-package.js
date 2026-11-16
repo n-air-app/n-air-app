@@ -1,39 +1,29 @@
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { verifyOfficialRuntime, matchesManifestHash, assertPlain } = require('./obs-bridge-official');
 const config = require('./obs-official-config.cjs');
+const bridgeRuntime = require('../runtime/bridge-runtime.cjs');
+const { hash, requireFile, walk, safePath, requiredBridgeAssets, verifyPackagedBridge,
+  configurePackagedBridgeEnvironment } = bridgeRuntime;
 
 const root = path.resolve(__dirname, '../../..');
-const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-const requireFile = file => {
-  if (!fs.lstatSync(file).isFile()) throw new Error(`Bridge package: missing file or forbidden symlink ${file}`);
-  return file;
-};
 
-function walk(directory, prefix = '') {
-  if (!fs.lstatSync(directory).isDirectory()) throw new Error(`Bridge package: invalid directory or forbidden symlink ${directory}`);
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    const relative = path.join(prefix, entry.name);
-    if (entry.isSymbolicLink()) throw new Error(`Bridge package: symlink forbidden ${relative}`);
-    if (entry.isDirectory()) {
-      return walk(path.join(directory, entry.name), relative);
-    }
-    if (!entry.isFile()) throw new Error(`Bridge package: unsupported entry ${relative}`);
-    return [relative];
-  }).sort();
+function verifyDevelopmentBridge(directory, manifestSha256) {
+  const manifest = bridgeRuntime.readBridgeManifest(directory, manifestSha256);
+  if (manifest.development === true && manifest.licenseReview?.releaseReady !== false) {
+    throw new Error('Bridge stage: development publication must remain blocked');
+  }
+  return bridgeRuntime.verifyBridgeAssets(directory, manifest);
 }
 
-function safePath(directory, relative) {
-  if (typeof relative !== 'string' || !relative || path.isAbsolute(relative)
-    || relative.includes(':') || relative.split(/[\\/]/).includes('..')) {
-    throw new Error('Bridge package: unsafe manifest path');
-  }
-  const resolved = path.resolve(directory, relative);
-  if (!resolved.startsWith(path.resolve(directory) + path.sep)) throw new Error('Bridge package: escaping manifest path');
-  return resolved;
+function configureDevelopmentBridgeEnvironment(resourcesPath, metadata, environment) {
+  bridgeRuntime.validateBridgeEnvironmentMetadata(metadata, environment);
+  const manifest = verifyDevelopmentBridge(path.join(resourcesPath, 'obs-bridge'), metadata.nairObsBridge.manifestSha256);
+  return bridgeRuntime.configureVerifiedBridgeEnvironment(
+    resourcesPath, metadata.nairObsBridge.manifestSha256, manifest, environment,
+  );
 }
 
 function selectedBuild(options) {
@@ -275,58 +265,6 @@ function prepareOfficialPackage(build, runtime, options) {
   return { assets, manifest, manifestBytes, manifestSha256: hash(manifestBytes) };
 }
 
-function requiredBridgeAssets(runtime) {
-  return ['obs_bridge.node', 'nair_windows.node', path.join(runtime, 'obs_backend.exe'), path.join(runtime, 'obs.dll'),
-    path.join(runtime, 'official-runtime-provenance.json')];
-}
-
-function verifyPackagedBridge(directory, manifestSha256) {
-  return verifyStageBridge(directory, manifestSha256, false);
-}
-
-/** Development/E2E only; packaged and publication APIs remain strict. */
-function verifyDevelopmentBridge(directory, manifestSha256) {
-  return verifyStageBridge(directory, manifestSha256, true);
-}
-
-function verifyStageBridge(directory, manifestSha256, allowDevelopment) {
-  const bytes = fs.readFileSync(requireFile(path.join(directory, 'package-manifest.json')));
-  if (!/^[a-f0-9]{64}$/.test(manifestSha256) || hash(bytes) !== manifestSha256) {
-    throw new Error('Bridge package: package manifest hash mismatch');
-  }
-  const manifest = JSON.parse(bytes.toString('utf8'));
-  if (manifest.version !== 1 || manifest.backend !== 'bridge' || !Array.isArray(manifest.files)) {
-    throw new Error('Bridge package: invalid package manifest');
-  }
-  if (manifest.development === true && !allowDevelopment) {
-    throw new Error('Bridge package: development stages are not trusted packages');
-  }
-  if (manifest.development === true && manifest.licenseReview?.releaseReady !== false) {
-    throw new Error('Bridge stage: development publication must remain blocked');
-  }
-  if (manifest.supplier !== 'official' || manifest.runtimeDirectory !== 'runtime/bin/64bit') {
-    throw new Error('Bridge package: only official runtime packages are supported; run pnpm run native:setup and refresh the stage');
-  }
-  const names = new Set();
-  for (const file of manifest.files) {
-    const target = safePath(directory, file.path);
-    if (names.has(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256)
-      || hash(fs.readFileSync(requireFile(target))) !== file.sha256) {
-      throw new Error(`Bridge package: asset hash mismatch ${file.path}`);
-    }
-    names.add(file.path);
-  }
-  const runtime = manifest.runtimeDirectory;
-  for (const file of requiredBridgeAssets(runtime)) {
-    if (!names.has(file)) throw new Error(`Bridge package: missing manifest asset ${file}`);
-  }
-  const actual = walk(directory).filter(file => file !== 'package-manifest.json');
-  if (actual.length !== names.size || actual.some(file => !names.has(file))) {
-    throw new Error('Bridge package: unexpected or missing packaged assets');
-  }
-  return manifest;
-}
-
 function copyBridgePackage(plan, resourcesPath) {
   if (plan.manifest.development === true || JSON.parse(plan.manifestBytes.toString('utf8')).development === true) {
     throw new Error('Bridge package: development plans are not trusted packages');
@@ -371,34 +309,6 @@ function copyDevelopmentPackage(plan, directory) {
   // bytes against this manifest, including when reusing an existing stage.
   for (const file of requiredBridgeAssets(plan.manifest.runtimeDirectory)) requireFile(safePath(directory, file));
   return directory;
-}
-
-/** Call in Electron main before creating any windows; child processes inherit these paths. */
-function configurePackagedBridgeEnvironment(resourcesPath, metadata, environment = process.env) {
-  return configureStageBridgeEnvironment(resourcesPath, metadata, environment, false);
-}
-
-function configureStageBridgeEnvironment(resourcesPath, metadata, environment, allowDevelopment) {
-  if (environment.NAIR_OBS_BACKEND && environment.NAIR_OBS_BACKEND !== 'bridge') throw new Error('Bridge package: only the official bridge is supported');
-  if (metadata.nairObsBackend !== 'bridge') throw new Error('Bridge package: official bridge metadata is required');
-  if (metadata.nairObsBridge?.directory !== 'obs-bridge') throw new Error('Bridge package: invalid package metadata');
-  const directory = path.join(resourcesPath, 'obs-bridge');
-  const manifest = verifyStageBridge(directory, metadata.nairObsBridge.manifestSha256,
-    allowDevelopment && metadata.development === true);
-  const runtime = path.join(directory, manifest.runtimeDirectory);
-  if (environment.NDI_RUNTIME_DIR_V5 === undefined) {
-    const ndi = path.join(environment.ProgramFiles || 'C:/Program Files', 'NDI', 'NDI 6 Runtime', 'v6');
-    if (fs.existsSync(path.join(ndi, 'Processing.NDI.Lib.x64.dll'))) environment.NDI_RUNTIME_DIR_V5 = ndi;
-  }
-  Object.assign(environment, {
-    NAIR_OBS_BACKEND: 'bridge',
-    NAIR_WINDOWS_ADDON: path.join(directory, 'nair_windows.node'),
-    NAIR_OBS_BRIDGE_ADDON: path.join(directory, 'obs_bridge.node'),
-    NAIR_OBS_BRIDGE_BACKEND: path.join(runtime, 'obs_backend.exe'),
-    NAIR_OBS_BRIDGE_RUNTIME: runtime,
-    NAIR_OBS_BRIDGE_PACKAGE_SHA256: metadata.nairObsBridge.manifestSha256,
-  });
-  return true;
 }
 
 function acquireStageLease(resources) {
@@ -456,10 +366,10 @@ function withDevelopmentStage(options, action) {
       }
       if (receipt.build === path.resolve(options.build)) {
         const environment = {};
-        configureStageBridgeEnvironment(resources, {
+        configureDevelopmentBridgeEnvironment(resources, {
           development: true,
           nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: receipt.manifestSha256 },
-        }, environment, true);
+        }, environment);
         return action({ directory, environment, manifestSha256: receipt.manifestSha256 });
       }
     }
@@ -470,20 +380,20 @@ function withDevelopmentStage(options, action) {
       const receipt = readJson(requireFile(receiptPath));
       if (receipt.version === 1 && receipt.build === options.build && receipt.manifestSha256 === plan.manifestSha256) {
         const environment = {};
-        configureStageBridgeEnvironment(resources, {
+        configureDevelopmentBridgeEnvironment(resources, {
           development: true,
           nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 },
-        }, environment, true);
+        }, environment);
         return action({ directory, environment, manifestSha256: plan.manifestSha256 });
       }
     }
     copyDevelopmentPackage(plan, directory);
     fs.writeFileSync(receiptPath, JSON.stringify({ version: 1, build: options.build, manifestSha256: plan.manifestSha256 }));
     const environment = {};
-    configureStageBridgeEnvironment(resources, {
+    configureDevelopmentBridgeEnvironment(resources, {
       development: true,
       nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 },
-    }, environment, true);
+    }, environment);
     return action({ directory, environment, manifestSha256: plan.manifestSha256 });
   } finally {
     fs.closeSync(descriptor);

@@ -30,10 +30,8 @@ const config = {
     'main.js',
     'main-process/*.js',
     'obs-api',
-    'native/obs-bridge/scripts/obs-bridge-package.js',
-    'native/obs-bridge/scripts/obs-bridge-rtvc.js',
-    'native/obs-bridge/scripts/obs-bridge-official.js',
-    'native/obs-bridge/scripts/obs-bridge-plugins.js',
+    // Product runtime only; package verification and development tooling stay in scripts/.
+    'native/obs-bridge/runtime/bridge-runtime.cjs',
     'native/obs-bridge/scripts/obs-official-config.cjs',
     'native/obs-bridge/scripts/obs-official-inputs.json',
   ],
