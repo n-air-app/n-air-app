@@ -40,7 +40,7 @@ it is not a supported fallback or an instruction to reinstall OSN alone.
 # Install dependencies (requires GitHub Personal Access Token for @n-air-app packages)
 npm login --scope=@n-air-app --registry=https://npm.pkg.github.com
 pnpm install
-pnpm install --dir bin  # Required for pnpm start
+pnpm install --dir bin --ignore-workspace  # Independent bin project; required for pnpm start
 ```
 
 **Worktrees:** Each git worktree is an independent directory and does not share `node_modules` with the main working tree. Always run `pnpm install` (and `pnpm install --dir bin`) immediately after creating a worktree before building or running the app. When using Claude Code, call `EnterWorktree({ path })` to switch the session's cwd into the worktree (avoids needing `Set-Location` on every subsequent command).
@@ -125,9 +125,9 @@ compile/start/test still require the official setup selection and matching paths
 Official parity and full runtime acceptance remain incomplete; publication permission does not establish runtime acceptance.
 Changed hashed recipes/verifiers can invalidate existing provenance. Preserve inputs/build trees before fresh setup;
 never rewrite ownership receipts or repair runtime bytes to bypass verification.
-After the 2026-11-09 VST editor restriction removal, backend build and 158 unit tests passed,
-but CTest rerun stopped before execution at configure with `derived source owner mismatch`.
-Real editor behavior/new packaging remain unverified; `dist` still contains the pre-removal package.
+The 2026-11-09 configure provenance failure is historical; fresh independent
+inputs/build and a new local package passed limited acceptance on 2026-11-18.
+Third-party VST editor behavior remains unverified. Existing `dist` is not the latest tested package.
 Start uses verified staged build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
 To isolate data, use `pnpm start --profile-path path`; the actual userData directory is `path/nair-client`.
 An inherited `NAIR_CACHE_DIR` is ignored unless `--profile-path` is specified.
@@ -154,7 +154,7 @@ There is no legacy crash-handler startup branch. Backend dumps and raw logs may 
 never upload/share them and delete them after investigation. Forced termination does not generate a dump.
 After compiling, `native:test` runs all CTest tests serially
 with failure output and fails if no tests are found, without downloading or building.
-Use `-TestRegex '^transport$'` to select tests; `-PresetName` must match the official setup selection.
+Use `--test-regex '^transport$'` to select tests; `--preset-name` must match the official setup selection.
 For individual rebuilds/tests, VS Code CMake Tools is also available.
 `compile` builds only Webpack assets.
 The official bridge build requires the separately installed
@@ -202,8 +202,26 @@ Development compilation, plugin lifecycle and synthetic video/audio reception te
 passed. An explicitly authorized real camera recording/decode and camera-to-Spout
 120-frame pixel comparison passed without retaining images. N Air startup, source
 selection/settings and graceful shutdown were exercised with an isolated profile.
-Visual preview, real external sender/CUSTOMCAST interoperability, long-duration operation
-and new strict packaging remain unverified. See docs/obs-bridge-packaging.md.
+Fresh strict packaging and isolated unpacked startup passed on 2026-11-18.
+Visual preview parity, real external sender/CUSTOMCAST interoperability and long-duration operation
+remain unverified. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
+
+**Documentation map:**
+
+- [Development guide](docs/development.md#ビルド起動検証の手順): current setup/build/start commands,
+  command boundaries and whole-app versus individual build workflow.
+- [Bridge architecture and packaging](docs/obs-bridge-packaging.md): supported runtime,
+  ownership, plugins, development/strict separation and provenance constraints.
+- [Validation plan](docs/nair-obs-validation-plan.md): dated evidence, open acceptance items
+  and test coverage limits. Historical failures are not current setup instructions.
+
+There is no combined whole-build script or per-plugin pnpm build command yet.
+Run native:compile then compile; CMake Tools can build individual configured targets,
+but use native:compile to refresh the normal startup stage before product validation.
+OSN-named facade APIs still serve current app callers; names alone do not justify removal.
+Backend disconnection invalidates the session and handles; automatic backend recovery,
+operation retry and streaming/recording resume are not implemented. End-to-end failure
+notification and app shutdown remain a separate acceptance item.
 
 **Testing:**
 

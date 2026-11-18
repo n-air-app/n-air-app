@@ -69,7 +69,7 @@ Please make sure you have the correct access rights
 
 ```bash
 pnpm install
-pnpm install --dir bin # binディレクトリのpnpm installも実行する(pnpm start に必要)
+pnpm install --dir bin --ignore-workspace # binは独立したpnpmプロジェクト(pnpm start に必要)
 ```
 
 4. 公式 OBS bridge の入力を準備し、native と画面側をビルドする。
@@ -91,11 +91,8 @@ pnpm start
 
 ### 公式 OBS bridge の準備と起動
 
-**作業ツリーの OSN 依存撤去と bridge 接続は実装済みです。** `package.json`／`pnpm-lock.yaml` の
-OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除され、型・enum は
-アプリ側で所有します。`pnpm start`／stable／unstable／dev は検証済み bridge launcher、
-`pnpm test`／`native:test:e2e` は公式 bridge の E2E stage を使用し、OSN へ戻りません。
 通常起動・テストの前提となる入力・native は `native:*`、画面側資産は `compile` で準備します。
+起動とE2Eテストは検証済みの公式 OBS bridge を使用します。
 
 依存パッケージのインストール後、次のコマンドで取得・ビルド・起動できます。
 Windows x64 と MSVC v143 14.44 などの必要環境は [詳細手順](docs/obs-bridge-packaging.md#別pcでの開発ビルド) を参照してください。
@@ -123,15 +120,11 @@ OSN／旧 stage／ビルド直下へフォールバックしません。画面�
 main／renderer はこの addon 専用で、旧キー・色取得実装へ戻りません。通常 stage・配布・E2E では
 manifest の hash 検証済み addon パスを設定し、不在・改変・ロード失敗はエラーにします。
 `--windows-native` は互換用 no-op で、指定は不要です。
-`color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
-`pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
-停止しており、実際の依存インストール完了は未確認です。これは撤去の実装済み状態であり、
-受入完了ではありません。過去の opt-in 実機確認は、この必須構成の再ビルド・
-実起動・E2E・新配布物の受入を証明しません。
 
 ### 開発者向け設定
 
-環境変数、dev環境接続（dev-hosts）、npmスクリプト、設定ファイル等の詳細は [docs/development.md](docs/development.md) を参照してください。
+全体／個別ビルドの使い分け、各コマンドの責務は [開発手順](docs/development.md#ビルド起動検証の手順) を参照してください。
+環境変数、dev環境接続（dev-hosts）、npmスクリプト、設定ファイル等も [開発者ガイド](docs/development.md) にまとめています。
 
 ### OBS bridge のローカル配布検証
 
@@ -143,14 +136,8 @@ hash 検証して asar 外へ配置します。`NAIR_OBS_BACKEND=bridge` の opt
 `licenseReview.releaseReady: true` とし、公開・社内配布・リリース処理を利用できます。
 開発用 runtime の配布禁止と、配布資産・来歴の検証は維持します。
 `package:local` はローカル検証用であり、配布受入の完了を意味しません。
-入力、main 接続 API、installer 不要の検証、未受入項目は [配布資産の手順](docs/obs-bridge-packaging.md) を参照してください。
-
-`pnpm install --frozen-lockfile` は Electron の `default_app.asar` に対する `EBUSY` で停止しました。
-ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功は未確認です。
-今回の撤去後の native 再ビルド／CTest／E2E／新配布物の受入も未確認です。旧 receipt は pin／verifier の
-変更で無効になり得るため、入力・build を保全して新規 setup し、receipt の書換えで回避しないでください。
-旧 OSN の将来的な再導入は [OSN 復元ガイド](docs/obs-osn-restore.md) にまとめています。
-これは現行の実行手順や依存パッケージだけの再インストール手順ではありません。
+詳細な構成・配布条件は [配布資産の手順](docs/obs-bridge-packaging.md)、
+検証結果・残件は [検証計画](docs/nair-obs-validation-plan.md) を参照してください。
 
 ## ライセンス
 

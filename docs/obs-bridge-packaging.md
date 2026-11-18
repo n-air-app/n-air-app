@@ -1,5 +1,10 @@
 # OBS bridge の公式 prebuilt 構成と配布資産
 
+この文書は構成・資産検証・配布条件の正本です。日常の操作は
+[開発手順](development.md#ビルド起動検証の手順)、未検証事項は
+[検証計画](nair-obs-validation-plan.md#現在の受入残件とテストの限界) を参照してください。
+日付付き受入・調査節は当時の証跡です。古い供給元・パス・配布可否を現行手順として使わないでください。
+
 ## 最新の限定受入（2026-11-18）
 
 `n-air_development` マージ後、root/bin の frozen-lockfile install、型検査、
@@ -43,22 +48,44 @@ compile/start/test/E2E/配布に旧 supplier や OSN への暗黙の fallback �
 配置先の絶対パスを `NAIR_WINDOWS_ADDON` に設定します。継承値・旧パッケージ・build 直下へ戻りません。
 `--windows-native` は互換用 no-op です。
 `color-picker`／`node-libuiohook` は `package.json`／`pnpm-lock.yaml` から撤去済みです。
-`pnpm install` は lockfile を更新しましたが、Electron の `default_app.asar` の `EBUSY` で
-停止しており、実際の依存インストール完了は未確認です。旧 `crash-handler` は既に撤去済みです。
+旧 `crash-handler` は撤去済みです。2026-11-18 の root/bin frozen-lockfile install は成功しています。
+以前の `default_app.asar` の `EBUSY` は履歴であり、新規PCのクリーン導入は未確認です。
 
 厳密検証済みの公式配布 manifest は `licenseReview.releaseReady: true` とし、公開・社内配布設定と
 release script を利用できます。開発用 runtime は配布不可で、来歴・全資産の検証は維持します。
-**撤去の実装済み状態と、クリーンインストール・native 受入は区別します。**
-`pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止しました。
-ローカルの OSN／crash-handler ディレクトリはありませんが、クリーンインストール成功は未確認です。
-今回の撤去後の native 再ビルド／CTest／E2E／新配布物の受入も未確認です。
+**撤去の実装済み状態、限定受入、クリーン導入・全機能受入は区別します。**
+native全41件、E2E/API、新ローカル配布物の限定受入は冒頭の2026-11-18の結果を参照してください。
 配布用の既存 provenance 不整合は保持し、配布の再準備時は入力・build 全体を保全して fresh setup します。
 receipt の書換えや runtime バイトの修復で検証を迂回しないでください。
-以下の日付付き build／CTest／E2E／配布の成功記録は当時の構成の結果であり、今回の撤去・既定化を証明しません。
-過去の Windows addon の opt-in 実機確認も、必須既定構成の再ビルド・実起動・E2E・新配布物の受入ではありません。
-2026-11-09 の VST 制限撤去後、backend ビルドと関連 unit 158件は成功しましたが、
-CTest は configure の `derived source owner mismatch` で実行前に停止しています。
-実 editor／新配布物は未検証で、`dist` は制限撤去前の版です。
+過去のopt-inや旧構成の成功を、現行構成の検証結果へ流用しません。
+第三者VST editorの実動作は未検証です。既存 `dist` と冒頭の新ローカル配布物は別の成果物です。
+
+## 実行時の構成と互換層
+
+```text
+Electron main（配布環境設定・renderer監視・ダンプ保存先準備）
+  ├─ main renderer / アプリサービス / obs-api
+  │    └─ app-owned facade / BridgeSession
+  │         └─ obs_bridge.node（同期要求・イベント・切断）
+  │              └─ obs_backend.exe（別プロセス）
+  │                   └─ 公式 libobs / stock plugins / N Air plugins / Qt VST host
+  └─ child renderer ── reference/service RPC ── main rendererの所有オブジェクト
+
+nair_windows.node：Electron側のホットキー・デスクトップ採色（OBSとは独立）
+```
+
+主windowがbackendを所有します。child windowが独立したlibobsを起動する構成ではありません。
+`obs_bridge.node` は通信専用で、Electronにlibobsをロードしません。
+別プロセス境界はクラッシュ隔離と所有プロセスの終了制御のために維持します。
+`CompatibilityHost`、facade、アプリ所有の型・enumは、既存サービスの同期API・保存ID・
+参照寿命・通知をbridgeへ接続する現役の層です。OSNという名前だけを根拠に削除しません。
+
+backend切断時はsessionを閉じ、handleと予約callbackを失効し、後続操作をエラーにします。
+自動backend再起動、シーン復元、操作再送、録画・配信再開は実装していません。
+Electronへのクラッシュ波及を防ぐことと、ユーザーへの通知からアプリ終了までの受入は別です。
+後者の製品UI経路は未検証です。hard failureでは録画finalizeも保証しません。
+詳細は [イベント配送故障](obs-bridge-event-failure.md) と
+[クラッシュ監視](#bridge-のクラッシュ監視とローカルダンプ) を参照してください。
 
 ## 開発用 setup・compile
 
@@ -67,8 +94,8 @@ CTest は configure の `derived source owner mismatch` で実行前に停止し
 toolchain の整合で再利用し、スクリプト変更だけで clear や再取得を要求しません。
 
 compile は `<build>/development-runtime` を初回だけ `official-runtime` からコピーし、
-以後はビルドした Spout／NDI／motion DLL の変更分だけを配置します。
-開発構成（`OBS_BRIDGE_DEVELOPMENT=ON`、既定）は全入力・ソースの検証や provenance 更新を行いません。
+以後はビルドした Spout／NDI／motion DLLと、リポジトリ管理のlocale・ソース・licenseの変更分を配置します。
+開発構成（`OBS_BRIDGE_DEVELOPMENT=ON`、既定）は全外部入力の走査や strict provenance 更新を行いません。
 元の `official-runtime` と receipt は保持します。
 開発 stage の manifest は `development: true` と `licenseReview.releaseReady: false` を持ち、
 stage 更新は変更資産だけをコピーし、起動時に配置済み資産を hash 検証します。
@@ -76,6 +103,10 @@ stage 更新は変更資産だけをコピーし、起動時に配置済み資�
 
 配布用の構成は `OBS_BRIDGE_DEVELOPMENT=OFF` で従来の厳密な検証・runtime 記録を行います。
 現在の recipe と一致しない取得物は配布検証で拒否されます。開発ビルドの成功は配布受入ではありません。
+strict構成はsetupで生成したpresetをCMake Toolsでconfigure/buildし、キャッシュ変数を
+`OBS_BRIDGE_DEVELOPMENT=OFF` にします。配布前には `compile:production` も別途必要です。
+`native:compile` は開発用 `ON` に構成するため、strict buildの代用にはなりません。
+同じbuild先を再び開発用に使うと構成が変わります。既に生成した配布物の検証とbuild先の状態を混同しないでください。
 
 ## N Air 配置時の不要資産除外
 
@@ -416,13 +447,12 @@ NSIS パッケージと `dist/win-unpacked` を作成しました。フロント
 再配布条件と完全な対応ソースの受入は未完了であり、manifest の
 `licenseReview.releaseReady` は引き続き `false` です。
 
-`pnpm run native:setup` prepares/selects supplier `official`, preset
-`obs-bridge-official`, inputs `.local/obs-official-30.2.3-inputs`, and build
-`native/obs-bridge/build-official-30.2.3-ninja`. Setup does not configure/build OBS.
-Use CMake Tools to configure/build that preset and run its tests, then the normal
-stage/start workflow. Official prebuilt is the only supported product backend;
-legacy OSN is not a startup/package fallback. Failed setup never changes the selection. Setup is explicit:
-compile/start/package never acquire missing inputs.
+## 入力・プラグイン供給の現行仕様
+
+`native:setup` selects supplier `official` and preset `obs-bridge-official`.
+The Node-generation default paths and commands are in [the development build procedure](#別pcでの開発ビルド).
+Setup does not build OBS. Failed setup never changes the selection;
+compile/start/package never acquire missing inputs or fall back to OSN.
 
 The bridge/backend, Windows addon and Spout input plugin are compiled. libobs/stock plugins/browser/
 graphics come from the complete fixed official ZIP (SHA256 in
@@ -466,23 +496,14 @@ without changing the dispatcher, but it still needs a reviewed license/release
 decision before publication; a pinned download alone does not make it
 release-ready.
 
-Spout2 uses `native/obs-bridge/plugins/spout/inputs.json` (schema 3).
-Setup clones plugin revision `09c4f7fea9194eae51cc64eac3a2eecc4bf97a22`
-and recursively initializes SDK revision `a26f74a11d43ef74778d73b6741d6805462702c0`
-into the dedicated `spout-source`. HEAD, canonical remotes, the SDK gitlink,
-recursive identity, tracked/untracked/ignored files and acquisition inventories
-are verified; existing checkouts are never reset or repaired.
-Acquisition receipts are serialized entirely by Node and written as UTF-8,
-avoiding Windows PowerShell 5 nested-array wrappers. Source license pins are
-compared with the verified HEAD blobs (Spout2's text attributes may check out
-CRLF); the exact working-tree inventory is still independently verified.
-The three helper DLLs are acquired from the pinned SDK's `BUILD/Binaries/x64`,
-and locales from the pinned plugin's `data/locale`. No installed OSN package is
-an input. Helpers, three locales and two source licenses have fixed size/SHA256.
-The incompatible OSN `win-spout.dll` is never copied. CMake's
-`obs_official_spout` compiles the two unmodified input-plugin translation units
-against the official SDK/import library, pinned SpoutLibrary ABI and the same
-MSVC 14.44.35207 / Windows SDK 10.0.26100.0 as the bridge.
+Spout input builds the repository-managed Off-World-Live source and locales
+described in [the plugin README](../native/obs-bridge/plugins/spout/README.md).
+Setup acquires only the independent pinned Spout2 SDK into `spout-sdk`;
+historical `spout-source` checkouts and receipts are not used or rewritten.
+Helpers and the import library come from that verified SDK, not installed OSN assets.
+CMake's `obs_official_spout` builds the adapted input-plugin translation units
+against the official OBS SDK/import library and pinned SpoutLibrary ABI,
+using the same MSVC 14.44.35207 / Windows SDK 10.0.26100.0 as the bridge.
 `obs_official_spout_runtime` verifies/deploys the generated module before the
 backend build (including incremental/no-op builds). Only `win-spout.dll`
 goes in `obs-plugins/64bit`; supporting DLLs go in `bin/64bit`.
@@ -604,7 +625,7 @@ E2Eの集計には対象名に一致しない空のテストファイルも含�
 自然終了の厳密な保証、インストール済み配布物の受入検証を代替しません。
 Streamlabs portable／muxとソースビルドupstreamのbridge構成は削除済みです。
 
-# OBS bridge の既定配布資産
+## OBS bridge の既定配布資産
 
 electron-builder の構成は未指定でも公式 bridge の既存 build 済み資産を検証してコピーします。
 `NAIR_OBS_BACKEND=bridge` の opt-in は不要で、それ以外の指定は拒否します。
@@ -662,11 +683,13 @@ Windows addon は E2E でも必須です。継承された addon パスや opt-i
 
 Windows x64、Git、Node.js 24（24.14.0以降、既定は24.22.1）または26 / pnpm、
 Visual Studio の「C++によるデスクトップ開発」（Windows SDK、CMake、Ninja）と
-**MSVC v143 14.44（VS 2022 17.14）x64/x86 ビルドツール**を準備します。
+**MSVC v143 14.44.35207（VS 2022 17.14系）x64/x86 ビルドツール**を準備します。
+hostはVS 2026（18.x）、Windows SDKは10.0.26100.0、CMakeはVS付属の4.1.0以上に固定します。
 認証やツールの導入は setup が変更しません。個別のビルド・CTest には VS Code の CMake Tools も使えます。
 
 開発手順は依存インストール → `pnpm run native:setup` → `pnpm run native:compile` →
-`pnpm run compile` → `pnpm start` です。依存はルートと bin の両方に `pnpm install` / `pnpm install --dir bin` で準備します。
+`pnpm run compile` → `pnpm start` です。依存はルートと bin の両方に
+`pnpm install` / `pnpm install --dir bin --ignore-workspace` で準備します。
 
 - **供給元は公式配布済み OBS 30.2.3 のみ**です。準備には `native:setup` を使います。
   旧 Streamlabs portable/mux と upstream ソースビルドの bridge 構成は使用しません。
@@ -728,8 +751,8 @@ WSH/WMIによる通常CTestのプロセス確認はPowerShellを起動せず、�
 明示同意付きcapture-hardwareテストのrecordモードも、画面fixture／音声再生に
 `capture-pattern.ps1` を使用します。通常のsetup／compileとオフラインsetup回帰テストには不要です。
 
-オフラインの `official-setup` CTestは成功しました。Node版の実setup・native再ビルド・
-一連の起動・配布検証は未実施であり、回帰テスト成功を実環境の受入とは扱いません。
+オフラインの `official-setup` CTestに加え、2026-11-18 にNode版のoffline setup・
+strict/development build・E2E・ローカル配布物の限定受入が成功しました（冒頭参照）。
 公式構成の機能互換・実環境の録画／配信・配布版の受入検証は未完了です。
 配布許可と動作受入を区別し、旧供給元での成功記録を公式構成の検証結果として扱わないでください。
 

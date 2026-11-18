@@ -1,4 +1,8 @@
-# n-air-obs 同等化の再評価と今後の検証メモ
+# OBS bridge の検証状況・受入計画と調査履歴
+
+現行の操作手順は [開発者ガイド](development.md#ビルド起動検証の手順)、
+構成・配布条件は [配布ドキュメント](obs-bridge-packaging.md) を参照してください。
+この文書では現在の証拠・残件と、日付付きの過去の調査を分けます。
 
 ## 最新の検証結果（2026-11-18）
 
@@ -11,6 +15,57 @@ custom streamingは接続情報不足で未実施です。fresh offline strict b
 詳細は [配布・受入結果](./obs-bridge-packaging.md#最新の限定受入2026-11-18) を参照してください。
 以下の日付付き記録は履歴です。
 
+## 現在の受入残件とテストの限界
+
+2026-11-18 時点。成功は実行した構成と対象に限定し、skip・未実施を成功へ読み替えません。
+
+| 確認済み | 根拠と範囲 |
+| --- | --- |
+| アプリunit・型検査 | `pnpm run test:unit:app` 成功。142 suite、2229 passed、2 todo、25 snapshot |
+| bin型検査・unit | `pnpm run typecheck:bin` と `pnpm exec jest --silent --config jest.bin-config.js --maxWorkers=2` 成功。10 suite、461件、16 snapshot |
+| bin統合 | `pnpm run test:integration:bin` 成功、17件。fake S3・stub APIを使い外部uploadなし |
+| native | `pnpm run native:test` 成功、41/41 CTest。内部subtestのskipや機器未使用を含む |
+| E2E/API | `pnpm test` 成功、58 passed、1 skipped、1 todo。custom streamingは情報不足で実配信せず戻る |
+| 配布用アプリ | `pnpm run compile:production` 成功。Sentry sourcemap uploadなし |
+| 新ローカル配布物 | unsigned NSIS生成と1881資産の独立検証、unpacked exeの隔離起動・24ソース種別・main/child・正常終了成功。installer実行はしていない |
+
+### 製品受入の残件
+
+- installer／UAC／インストール後起動、既定Node 24、新規PC、hosted CI。
+- 現行構成での実配信、停止・再開始、通信断からの再接続、長時間運用。
+- 外部sender／CUSTOMCAST、複数GPU、第三者VST editorなど、合成fixtureや単一環境では保証できない互換性。
+- backend異常終了時のユーザー通知、アプリ終了／再起動案内、残存processと未保存状態の扱い。
+  transportの切断検知・参照失効は検証対象だが、製品UIの一連の受入とは別。
+  自動backend復旧・操作再送・録画配信再開は現行仕様ではない。
+- Windows設定保存 error 1175と初回runtimeコピーのrename EPERMの原因。
+  全suiteと設定保存追加5回の成功は、原因解消を証明しない。
+
+### テスト運用の改善候補（未実装）
+
+- CIの `test.yml` はnative compileを行うが、`native:test` 全体は実行していない。
+  runtime-only変更時のbin実行条件も確認・整備が必要。
+- `native/obs-bridge/official/obs-bridge-official.test.js` は通常の `jest.bin-config.js` の探索範囲外。
+  「bin全suite成功」はこのverifier試験の実行を含まない。
+- 実機captureは明示同意がなければskip。RTVCの通常CTestは実マイクを無効化している。
+  CTestのpassed数だけで実機・実音声変換の受入としない。
+- E2Eの終了待機timeoutは警告後に強制cleanupする経路がある。
+  suite成功だけで自然終了を保証しない。今回の配布物smokeでは強制cleanup前のmain終了を別途確認した。
+- `outputs-libobs` と個別のtransition／DLL pixels／Motion登録には実行対象の重複がある。
+  網羅性を保ったまま実行時間を減らせるか整理する。
+- 今回の配布exe smokeは一時ハーネスによる検証で、継続実行するテストにはしていない。
+  保存・再起動復元も含む配布物smokeの恒久化は残件。
+
+これらの改善は、ビルド入口やOSN互換層のリファクタとは別の変更として扱う。
+実機・録画試験は都度明示同意を得て、映像・音声・生ログ・dumpは共有せず調査後に削除する。
+
+## 以下の記録の読み方
+
+以下は各日付時点の構成・判断・証跡です。「現行」「現在」「未確認」や公開阻止の記述も当時を指します。
+旧preset・パス・供給元・opt-in手順は現在の操作指示ではありません。
+2026-11-18 の限定受入で更新された状態は冒頭を優先し、旧receiptや失敗記録自体は書き換えません。
+履歴中の旧実験モジュール・一時ハーネスへのリンクには、撤去済みで現在は存在しないものがあります。
+これらは当時の調査対象名として残し、現行実装への案内には使いません。
+
 ## 起動・終了の性能後退を受けた設計レビュー（2026-11-10）
 
 現在の置換目的、通信遅延の実測、不要な診断処理、Qt/VST の依存選択、
@@ -19,7 +74,7 @@ custom streamingは接続情報不足で未実施です。fresh offline strict b
 OSN 依存撤去の実装を、性能・機能同等性の受入完了と扱わない。
 以下の2026-11-09時点の記録や過去のPASSは、新レビューの受入結果ではない。
 
-## 現行のサポート経路と OSN 撤去の実装・受入状態（2026-11-09）
+## 過去のサポート経路と OSN 撤去の実装・受入状態（2026-11-09）
 
 - **作業ツリーの OSN 依存撤去と公式 bridge 接続は実装済み**。製品ローダー・main・配布処理は公式専用で、`osn` 指定を拒否する。`package.json`／`pnpm-lock.yaml` の OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイルは削除済み。型・enum はアプリ側で所有し、start／channel／dev は検証済み bridge launcher、test／`native:test:e2e` は公式 E2E stage に接続済み。これは実装状態であり、クリーンインストール・全 native 受入の証明ではない。
 - `pnpm install --frozen-lockfile` は Electron の `default_app.asar` の `EBUSY` で停止。ローカルの OSN／crash-handler ディレクトリはないが、クリーンインストール成功は未確認。
