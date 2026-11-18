@@ -1,5 +1,26 @@
 # OBS bridge の公式 prebuilt 構成と配布資産
 
+## 最新の限定受入（2026-11-18）
+
+`n-air_development` マージ後、root/bin の frozen-lockfile install、型検査、
+app 全142 suite／2229件、bin 全10 suite／461件＋統合17件、native 全41件が成功しました。
+`pnpm test` は E2E/API 58件成功・1件skip・1件todo、失敗0でした。
+custom streaming test も接続情報不足で実配信せず戻っているため、外部配信の受入ではありません。
+source-facade のfixtureは元のモジュール位置でmanifestを解決するよう修正し、
+N Voice／stage復旧fixtureは子processのcloseまで待ってcleanupするよう修正しています。
+
+新しい入力先でoffline setup／strict buildを実施し、1881資産と `releaseReady: true` を検証。
+マージ後の `compile:production` と unsigned NSIS生成が成功しました。
+出力先は `.local/package-verified-20261118`（既存 `dist` は変更しません）。
+同梱bridgeのhash検証と、unpacked配布exeの隔離起動、main／child window、24ソース種別、
+driver強制終了前のmain正常終了を確認しました。隔離profile／生ログは削除済みです。
+installerのインストール／UAC、実配信、hosted CI、既定Node 24、長時間・全機能受入は未確認です。
+
+設定保存は全suiteと単独5回の再実行で成功しましたが、以前のWindows error 1175の原因は
+未確定です。setup／development runtime初回コピーのrename EPERMも記録を維持します。
+後者は完成したstageを検査後にrenameして再開できました。receiptの変更はしていません。
+以下の過去の未確認・EBUSY記録は当時の状態であり、この限定受入とは区別してください。
+
 ## 現行の対応構成
 
 通常の起動・テスト・配布は公式 bridge 専用です。作業ツリーの `package.json`／`pnpm-lock.yaml` から

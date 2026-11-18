@@ -782,25 +782,33 @@ windowsTest('recovery refuses a surviving executable inside the stage', async ()
   const executable = path.join(resources, 'obs-bridge', 'runtime', 'obs_backend.exe');
   fs.mkdirSync(path.dirname(executable), { recursive: true });
   fs.copyFileSync(process.execPath, executable);
-  const child = childProcess.spawn(executable, ['-e', 'console.log("ready"); setTimeout(() => {}, 15000)'], {
+  const child = childProcess.spawn(executable, ['-e', 'console.log("ready"); setTimeout(() => {}, 60000)'], {
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
-  const exited = new Promise(resolve => child.once('exit', resolve));
+  const closed = new Promise(resolve => child.once('close', resolve));
   try {
     await new Promise((resolve, reject) => {
       child.stdout.once('data', resolve);
       child.once('error', reject);
       child.once('exit', () => reject(new Error('Stage fixture exited before readiness')));
     });
-    const result = recoverLease();
+    const result = await new Promise(resolve => {
+      childProcess.execFile('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', path.join(__dirname, 'recover-stage-lease.ps1'),
+        '-Resources', resources, '-Electron', path.join(fixture, 'unused-electron.exe'),
+      ], { encoding: 'utf8', windowsHide: true, timeout: 30000 }, (error, stdout, stderr) => {
+        resolve({ status: error ? error.code : 0, stdout, stderr });
+      });
+    });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toMatch(/Stage may still be in use by obs_backend.exe/);
     expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
   } finally {
     child.kill();
-    await exited;
+    await closed;
   }
-});
+}, 35000);
 
 windowsTest.each(['', '{', '{}', '{"pid":0}', '{"pid":"123"}'])('recovery preserves an invalid lease: %j', bytes => {
   const lease = path.join(resources, '.obs-bridge-lease');

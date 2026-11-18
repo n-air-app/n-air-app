@@ -14,12 +14,18 @@ include `obs-studio-node` / `crash-handler`; the legacy `postinstall` and
 `additional/additional.json` / `additional/main.mjs` are removed. OBS types/enums
 are app-owned, without OSN declaration imports. Normal start/channel/dev commands
 use `bin/start-bridge.js`, and test commands use verified official E2E staging.
-This is implementation status, not clean-install or full native acceptance:
-`pnpm install --frozen-lockfile` was blocked by `EBUSY` on Electron's
-`default_app.asar`. Local OSN/crash-handler directories are absent, but native
-E2E/new packaging after removal remain unverified. The 2026-11-10 native rebuild
-succeeded; the latest full CTest run passed 37/38, with an intermittent setup
-selection-file replacement failure still unresolved. Existing provenance
+On 2026-11-18, root/bin frozen-lockfile installs, all 41 CTest tests,
+142 app suites (2229 tests), 10 bin suites (461 tests), 17 bin integration tests,
+and the staged E2E/API suite passed after merging n-air_development.
+E2E reported 58 passed, 1 skipped and 1 todo; the custom streaming test also
+returned without streaming because credentials were absent.
+A fresh offline setup and strict build verified 1881 assets with releaseReady true.
+Post-merge production assets and an unsigned local installer were generated;
+the unpacked packaged app passed isolated startup, 24 source types, main/child
+windows and normal shutdown. Installation/UAC, real streaming, hosted CI,
+default Node 24 and full native acceptance remain unverified.
+Intermittent Windows file replacement failures remain unresolved despite
+the successful full run and five focused settings-save repetitions. Existing provenance
 mismatches must remain visible; preserve inputs/build trees and never rewrite receipts.
 Strict official packages use `licenseReview.releaseReady: true`; development stages remain non-publishable. Use the `native:*` workflow
 below to prepare/build the prerequisites for normal startup and testing.
@@ -80,7 +86,8 @@ require clearing or reacquiring them. Legacy PowerShell generations remain unsup
 Strict packaging still requires current provenance recipes; preserve historical receipts.
 CLI flags are kebab-case (`--preset-name`, `--inputs-directory`, `--binary-directory`,
 `--offline`, `--test-regex`), with former PascalCase aliases retained where applicable.
-Offline `official-setup` CTest passed, but real Node setup/build/start/package acceptance remains unverified.
+Offline Node setup, strict/development builds, staged E2E and local packaged
+startup passed on 2026-11-18; installation and full release acceptance remain unverified.
 App font enumeration WPF and explicitly consented capture-hardware record fixtures still require PowerShell.
 The Streamlabs portable/mux and source-built upstream bridge configurations are removed.
 A failed setup leaves the previous selection unchanged. Product startup and packaging
@@ -132,11 +139,12 @@ set `NAIR_WINDOWS_ADDON` to its verified staged/package absolute path, overridin
 inherited values. `--windows-native` remains a compatibility no-op.
 `color-picker` / `node-libuiohook` dependencies are removed from `package.json`
 and `pnpm-lock.yaml`; the manifest/lockfile removal is implemented.
-`pnpm install` updated the lockfile but stopped with `EBUSY` on Electron's
-`default_app.asar`, so actual dependency installation completion remains unverified.
+Root/bin frozen-lockfile installs succeeded on 2026-11-18 after the earlier
+Electron `default_app.asar` EBUSY failure; this was not a new-machine clean install.
 Historical opt-in desktop tests do not establish acceptance of the mandatory default:
 The 2026-11-10 native rebuild and focused Windows/Electron tests succeeded;
-full product runtime/E2E and new packaging acceptance remain unverified.
+The 2026-11-18 full E2E and new local packaged startup passed; installation,
+external streaming and full product runtime acceptance remain unverified.
 Font enumeration and file metadata use Windows WPF and JS in all startup modes,
 without font-manager/node-fontinfo native binaries. Windows PowerShell/WPF is required
 for the installed font selector.

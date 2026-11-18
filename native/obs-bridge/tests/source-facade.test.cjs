@@ -5,6 +5,7 @@ const { rm } = require('node:fs/promises');
 const { execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
+const Module = require('node:module');
 const { test } = require('node:test');
 const ts = require('typescript');
 
@@ -19,7 +20,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host', 'runtime-owner']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -670,7 +671,18 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(recovered.width, 48);
     recovered.release();
     host.IPC.disconnect();
-    const { createRuntimeOwner } = require(path.join(directory, 'runtime-owner.js'));
+    const ownerFilename = path.join(sourceDirectory, 'runtime-owner.ts');
+    const ownerModule = new Module(ownerFilename, module);
+    ownerModule.filename = ownerFilename;
+    ownerModule.paths = Module._nodeModulePaths(sourceDirectory);
+    const ownerRequire = ownerModule.require.bind(ownerModule);
+    ownerModule.require = specifier => specifier.startsWith('./')
+      ? require(path.join(directory, `${specifier.slice(2)}.js`)) : ownerRequire(specifier);
+    ownerModule._compile(ts.transpileModule(readFileSync(ownerFilename, 'utf8'), {
+      fileName: ownerFilename,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText, ownerFilename);
+    const { createRuntimeOwner } = ownerModule.exports;
     const previousPath = process.env.PATH;
     process.env.PATH = previousPath.split(';').filter(entry => entry.toLowerCase() !== runtime.toLowerCase()).join(';');
     const parentPath = process.env.PATH;
