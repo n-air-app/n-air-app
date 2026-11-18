@@ -265,11 +265,37 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
         add_test(NAME spout-official-runtime COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/spout-runtime.test.cjs")
         set_tests_properties(spout-official-runtime PROPERTIES ENVIRONMENT
           "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60)
+        if(OBS_BRIDGE_DEVELOPMENT)
+          set_property(TEST spout-official-runtime APPEND PROPERTY ENVIRONMENT "OBS_PLUGIN_DEVELOPMENT=1")
+        endif()
+        add_executable(plugins_media_test tests/plugins-media.cpp)
+        target_compile_features(plugins_media_test PRIVATE cxx_std_17)
+        target_compile_definitions(plugins_media_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+        target_compile_options(plugins_media_test PRIVATE /W4 /EHsc /utf-8)
+        target_include_directories(plugins_media_test PRIVATE ${OBS_BRIDGE_INCLUDES}
+          "${OBS_OFFICIAL_INPUTS_DIR}/spout-sdk/SPOUTSDK/SpoutLibrary" "${CMAKE_CURRENT_SOURCE_DIR}/plugins/ndi/source/lib/ndi")
+        target_link_libraries(plugins_media_test PRIVATE ${OBS_BRIDGE_LIBRARY} d3d11 opengl32 gdi32 user32
+          "${OBS_OFFICIAL_INPUTS_DIR}/spout-sdk/BUILD/Binaries/x64/SpoutLibrary.lib")
+        set(ndi_media_runtime "$ENV{NDI_RUNTIME_DIR_V5}")
+        if(NOT ndi_media_runtime)
+          set(ndi_media_runtime "$ENV{ProgramFiles}/NDI/NDI 6 Runtime/v6")
+        endif()
+        foreach(media_mode spout ndi)
+          add_test(NAME plugins-official-${media_mode}-media COMMAND plugins_media_test "${OBS_RUNTIME_DIR}" ${media_mode})
+          set_tests_properties(plugins-official-${media_mode}-media PROPERTIES
+            ENVIRONMENT "PATH=${OBS_RUNTIME_DIR}\;$ENV{PATH};NDI_RUNTIME_DIR_V5=${ndi_media_runtime}" TIMEOUT 45 RUN_SERIAL TRUE)
+        endforeach()
         foreach(plugin_mode ndi motion missing)
           add_test(NAME plugins-official-${plugin_mode} COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins-runtime.test.cjs")
           set_tests_properties(plugins-official-${plugin_mode} PROPERTIES ENVIRONMENT
             "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR};OBS_PLUGIN_TEST=${plugin_mode}" TIMEOUT 60 RUN_SERIAL TRUE)
+          if(OBS_BRIDGE_DEVELOPMENT)
+            set_property(TEST plugins-official-${plugin_mode} APPEND PROPERTY ENVIRONMENT "OBS_PLUGIN_DEVELOPMENT=1")
+          endif()
         endforeach()
+        add_test(NAME motion-official-pixels COMMAND "${NODE_EXECUTABLE}" --test --test-name-pattern "^Motion renders" "${CMAKE_CURRENT_SOURCE_DIR}/tests/outputs.test.cjs")
+        set_tests_properties(motion-official-pixels PROPERTIES ENVIRONMENT
+          "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60 RUN_SERIAL TRUE)
       endif()
       # This shared file still contains obsolete deployment tests; do not run them.
       add_test(NAME rtvc-official-runtime COMMAND "${NODE_EXECUTABLE}" --test --test-name-pattern "^(deployed RTVC assets|real RTVC VVFX)" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtvc-runtime.test.cjs")

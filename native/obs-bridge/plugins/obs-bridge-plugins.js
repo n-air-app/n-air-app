@@ -112,14 +112,14 @@ function pins() {
 function verifySources(inputs) {
   const manifest = pins();
   const parent = path.join(inputs, 'plugins-parent');
-  sourceCommon.verifyParent(inputs, manifest.baselineParent);
+  if (implementations().some(({ implementation }) => !implementation.sourceDirectory)) sourceCommon.verifyParent(inputs, manifest.baselineParent);
   for (const { implementation } of implementations()) implementation.verifySource(inputs, parent);
   return manifest;
 }
 
 function acquire(inputs) {
   const manifest = pins();
-  sourceCommon.acquire(inputs, 'plugins-parent', manifest.baselineParent, true);
+  if (implementations().some(({ implementation }) => !implementation.sourceDirectory)) sourceCommon.acquire(inputs, 'plugins-parent', manifest.baselineParent, true);
   for (const { implementation } of implementations()) implementation.acquireSource(inputs);
   return verifySources(inputs);
 }
@@ -132,10 +132,14 @@ function derive(inputs, binary, create = true) {
   if (!helpers().matchesManifestHash(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'), fs.readFileSync(buildOwner, 'utf8').trim())) fail('unowned official build');
   const directory = path.join(binary, 'official-plugin-sources');
   const owners = implementations().map(({ implementation }) => implementation.derive(inputs, binary, create));
-  helpers().assertPlain(directory, true);
   const names = pins().plugins.map(plugin => plugin.name).sort();
+  const derivedNames = implementations().filter(({ implementation }) => !implementation.sourceDirectory)
+    .map(({ definition }) => definition.name);
+  // Historical derived trees are retained, but repository providers never load them.
+  const present = fs.existsSync(directory) ? (helpers().assertPlain(directory, true), fs.readdirSync(directory)) : [];
   if (owners.map(owner => owner.plugin).sort().join('/') !== names.join('/')
-    || fs.readdirSync(directory).sort().join('/') !== names.join('/')) fail('derived source registry mismatch');
+    || derivedNames.some(name => !present.includes(name))
+    || present.some(name => !names.includes(name))) fail('derived source registry mismatch');
   return owners;
 }
 
@@ -155,8 +159,11 @@ function origin(inputs, runtime) {
   const { toolchain } = json(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
   const providers = implementations();
   return { schema: 2, sources: manifest, pinsSha256: digestFile(pinsPath),
-    parentInventorySha256: hash(Buffer.from(JSON.stringify(list(path.join(inputs, 'plugins-parent'))))),
-    sourceInventories: manifest.plugins.map(plugin => hash(Buffer.from(JSON.stringify(list(path.join(inputs, `${plugin.name}-source`)))))),
+    parentInventorySha256: implementations().some(({ implementation }) => !implementation.sourceDirectory)
+      ? hash(Buffer.from(JSON.stringify(list(path.join(inputs, 'plugins-parent'))))) : null,
+    sourceInventories: providers.map(({ definition, implementation }) => hash(Buffer.from(JSON.stringify(list(
+      implementation.sourceDirectory ? implementation.sourceDirectory() : path.join(inputs, `${definition.name}-source`),
+    ))))),
     derivedInventorySha256: hash(Buffer.from(JSON.stringify(derived))),
     patches: providers.flatMap(({ definition, implementation }) => implementation.patchPath
       ? [{ name: definition.name, sha256: digestFile(implementation.patchPath) }] : []),
@@ -352,7 +359,13 @@ function record(inputs, runtime) {
   fs.writeFileSync(path.join(runtime, 'bin', '64bit', 'plugins-provenance.json'), JSON.stringify(receipt, null, 2) + '\n');
 }
 
-module.exports = { pins, sourceNames: () => ['plugins-parent', ...pins().plugins.map(plugin => `${plugin.name}-source`)],
+function sourceNames() {
+  const names = implementations().filter(({ implementation }) => !implementation.sourceDirectory)
+    .map(({ definition }) => `${definition.name}-source`);
+  return names.length ? ['plugins-parent', ...names] : [];
+}
+
+module.exports = { pins, sourceNames,
   acquire, writePthreadReceipt, verifySources, derive, origin, assets,
   compiledPlugins, prepare, recordPrepared, verify, record,
   validateRegistry, readRegistry, downloadSpecs, deploy, applyPlans };

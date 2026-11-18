@@ -16,7 +16,9 @@ process.env.NDI_RUNTIME_DIR_V5 = mode === 'missing' ? path.join(directory, 'abse
 const available = fs.existsSync(path.join(process.env.NDI_RUNTIME_DIR_V5, 'Processing.NDI.Lib.x64.dll'));
 const addon = require(process.env.OBS_BRIDGE_ADDON);
 
-test('official plugin runtime binds current Node provenance without rewriting', () => {
+test('official plugin runtime binds current Node provenance without rewriting', {
+  skip: process.env.OBS_PLUGIN_DEVELOPMENT === '1' ? 'Mutable development runtime is not strict provenance evidence' : false,
+}, () => {
   const marker = path.join(runtime, 'plugins-provenance.json');
   const before = fs.readFileSync(marker);
   const receipt = JSON.parse(before.toString('utf8').replace(/^\uFEFF/, ''));
@@ -70,6 +72,11 @@ test(`official plugins: ${mode}`, async () => {
         assert.equal(request('transition.fromName', [name]), null);
         assert.throws(() => request('source.get', [transition.id, 'name']), /invalid_reference/);
       }
+      const saved = request('transition.create', ['motion_transition', 'restored Motion', { bezier_x: 0.25, bezier_y: -0.25 }]);
+      const restored = request('source.properties', [saved.id]);
+      assert.equal(restored.find(property => property.name === 'bezier_x').value, 0.25);
+      assert.equal(restored.find(property => property.name === 'bezier_y').value, -0.25);
+      request('source.release', [saved.id]);
     } else {
       const registered = request('source.types').includes('ndi_source');
       assert.equal(registered, available, available ? 'installed NDI must load, never skip' : 'missing external NDI must not register');

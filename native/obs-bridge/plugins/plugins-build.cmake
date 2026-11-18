@@ -75,14 +75,35 @@ foreach(plugin IN LISTS compiled_plugins)
 endforeach()
 
 if(OBS_BRIDGE_DEVELOPMENT)
+  set(plugin_asset_commands)
+  set(plugin_asset_dependencies)
+  foreach(plugin IN LISTS compiled_plugins)
+    set(repository_source "${CMAKE_CURRENT_LIST_DIR}/${plugin}/source")
+    if(EXISTS "${repository_source}")
+      file(GLOB_RECURSE repository_assets CONFIGURE_DEPENDS "${repository_source}/*")
+      list(APPEND plugin_asset_dependencies ${repository_assets})
+      list(APPEND plugin_asset_commands
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${repository_source}/data"
+          "${official_root}/data/obs-plugins/${${plugin}_deploy_module}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${repository_source}"
+          "${official_root}/licenses/${${plugin}_deploy_module}")
+    endif()
+  endforeach()
+  file(GLOB_RECURSE spout_assets CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/spout/source/data/*")
   set(official_runtime_stamp "${CMAKE_BINARY_DIR}/development-runtime-deployed.stamp")
   add_custom_command(OUTPUT "${official_runtime_stamp}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:obs_official_spout>"
       "${official_root}/obs-plugins/64bit/win-spout.dll"
     ${plugin_deploy_commands}
+    ${plugin_asset_commands}
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different "${CMAKE_CURRENT_LIST_DIR}/spout/source/data"
+      "${official_root}/data/obs-plugins/win-spout"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_LIST_DIR}/spout/source/LICENSE"
+      "${official_root}/licenses/spout/obs-spout2-plugin-LICENSE.txt"
     COMMAND "${CMAKE_COMMAND}" -E touch "${official_runtime_stamp}"
     DEPENDS obs_official_spout ${plugin_deploy_dependencies} "$<TARGET_FILE:obs_official_spout>"
-    COMMENT "Deploying built Spout and registered plugin DLLs"
+      ${plugin_asset_dependencies} ${spout_assets} "${CMAKE_CURRENT_LIST_DIR}/spout/source/LICENSE"
+    COMMENT "Deploying built plugins and repository-owned development assets"
     VERBATIM)
 else()
   set(official_runtime_stamp "${CMAKE_BINARY_DIR}/official-runtime-deployed.stamp")

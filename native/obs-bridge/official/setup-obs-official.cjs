@@ -163,28 +163,10 @@ function sourceTree({ root, inputsDirectory, pins, offline }) {
 }
 function spoutSource({ root, inputsDirectory, offline }) {
   const pins = official.validateSpoutInputs(common.json(path.join(root, 'native', 'obs-bridge', 'plugins', 'spout', 'inputs.json')));
-  const source = path.join(inputsDirectory, 'spout-source'); const receipt = `${source}.receipt.json`; const stage = `${source}.stage`;
+  const source = path.join(inputsDirectory, pins.sdkSource.path);
   if (!fs.existsSync(source)) {
-    if (fs.existsSync(receipt) || fs.existsSync(stage)) throw new Error('Partial Spout source preserved');
-    const cachedInputs = path.join(root, '.local', 'obs-official-30.2.3-inputs');
-    const cached = path.join(cachedInputs, 'spout-source');
-    if (fs.existsSync(cached)) {
-      common.assertGitMetadata(cached);
-      official.verifySpoutSource(cachedInputs);
-      common.assertTree(cached);
-      fs.cpSync(cached, stage, { recursive: true, errorOnExist: true, force: false, dereference: false });
-    } else {
-      if (offline) throw new Error('Offline Spout source cache miss');
-      common.git(root, ['-c', 'core.autocrlf=false', 'clone', '--config=core.symlinks=false', '--no-checkout', pins.pluginSource.repository, stage]);
-      common.git(stage, ['-c', 'core.autocrlf=false', 'checkout', '--detach', pins.pluginSource.revision]);
-      common.git(stage, ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', 'submodule', 'update', '--init', '--recursive']);
-      common.assertTree(stage);
-      common.assertGitMetadata(stage);
-      common.git(stage, ['submodule', 'foreach', '--quiet', '--recursive', 'git config --local core.symlinks false']);
-    }
-    common.assertGitMetadata(stage);
-    common.move(stage, source);
-    common.writeJson(receipt, { pluginSource: pins.pluginSource, sdkSource: pins.sdkSource, files: official.spoutSourceInventory(source) });
+    if (offline) throw new Error('Offline Spout SDK cache miss');
+    require('../plugins/common/plugin-source-common.cjs').acquire(inputsDirectory, pins.sdkSource.path, pins.sdkSource);
   }
   common.assertGitMetadata(source);
   official.verifySpoutSource(inputsDirectory);
@@ -241,9 +223,9 @@ function reusePreparedInputs({ inputsDirectory, binaryDirectory, marker, manifes
   common.assertNoLinks(buildManifest);
   if (fs.readFileSync(buildManifest, 'utf8').trim() !== identity.manifestSha256) throw new Error('Build manifest mismatch');
   const pluginSourceNames = plugins.sourceNames();
-  const directories = [...components, 'rtvc-assets', 'obs-source', 'spout-source', ...pluginSourceNames];
+  const directories = [...components, 'rtvc-assets', 'obs-source', 'spout-sdk', ...pluginSourceNames];
   const files = [...components.map(name => `${name}.receipt.json`),
-    ...['obs-source', 'spout-source', ...pluginSourceNames].map(name => `${name}.receipt.json`),
+    ...['obs-source', 'spout-sdk', ...pluginSourceNames].map(name => `${name}.receipt.json`),
     'plugin-pthread.origin.json', 'toolchain.json', 'inputs.cmake', 'sdk/include/obs.h', 'sdk/lib/obs.lib',
     `node-sdk/node-v${shared.node.sdkVersion}/include/node/node_api.h`, 'node-sdk/node.lib', 'json/nlohmann/json.hpp',
     'plugin-pthread/w32-pthreads.lib', ...['avcodec', 'avformat', 'avutil'].map(name => `prebuilt/lib/${name}.lib`)];
@@ -356,7 +338,9 @@ function prepareOfficial(options = {}) {
   const identity = { owner: 'setup-obs-official.cjs', schemaVersion: 2, manifestSha256: common.manifestHash(manifest),
     commonManifestSha256: common.manifestHash(sharedPath), generatorRecipe: common.recipe('setup') };
   const allowed = new Set(['setup-owner.json', 'cache', 'inputs.cmake', 'toolchain.json', 'plugin-pthread.origin.json', 'rtvc-assets',
-    ...components.flatMap(name => [name, `${name}.receipt.json`]), ...['obs-source', 'spout-source', ...plugins.sourceNames()]
+    'motion-source', 'motion-source.receipt.json', 'ndi-source', 'ndi-source.receipt.json',
+    'plugins-parent', 'plugins-parent.receipt.json', 'spout-source', 'spout-source.receipt.json',
+    ...components.flatMap(name => [name, `${name}.receipt.json`]), ...['obs-source', 'spout-sdk', ...plugins.sourceNames()]
       .flatMap(name => [name, `${name}.receipt.json`])]);
   if (fs.existsSync(inputsDirectory)) {
     common.assertTree(inputsDirectory);
@@ -401,7 +385,7 @@ function prepareOfficial(options = {}) {
   for (const name of ['avcodec', 'avformat', 'avutil']) common.requireFile(path.join(deps, 'lib', `${name}.lib`));
   console.log('[native:setup] Spoutソースを取得・検証しています...');
   spoutSource({ root, inputsDirectory, offline });
-  console.log('[native:setup] NDI・モーションフィルターのソースを取得・検証しています...');
+  console.log('[native:setup] NDIソースとリポジトリ内のMotionソースを検証しています...');
   pluginSources({ root, inputsDirectory, offline });
   console.log('[native:setup] pthreadインポートライブラリを準備しています...');
   common.component(inputsDirectory, 'plugin-pthread', stage => common.importLibrary(path.join(original, 'bin', '64bit', 'w32-pthreads.dll'), path.join(stage, 'w32-pthreads.lib'), tools));

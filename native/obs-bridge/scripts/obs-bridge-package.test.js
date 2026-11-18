@@ -423,8 +423,9 @@ test('official package plan retains plugin registry, input pins and owned patche
     'plugins/deploy-registry.json',
     'plugins/ndi/inputs.json',
     'plugins/motion/inputs.json',
-    'plugins/motion/stock.patch.json',
-    'plugins/ndi/safety.patch.json',
+    'plugins/motion/README.md',
+    'plugins/ndi/README.md',
+    'plugins/spout/README.md',
     'plugins/rtvc/inputs.json',
     'plugins/spout/inputs.json',
   ]) {

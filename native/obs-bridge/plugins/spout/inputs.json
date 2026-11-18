@@ -1,19 +1,27 @@
 {
-  "schema": 3,
+  "schema": 4,
   "inputIdentity": {
-    "provider": "pinned-spout-source",
-    "pluginRevision": "09c4f7fea9194eae51cc64eac3a2eecc4bf97a22",
+    "provider": "repository-spout-source",
+    "pluginRevision": "3eb5e3d1e39363f40389f3697dc5605c7059f971",
     "sdkRevision": "a26f74a11d43ef74778d73b6741d6805462702c0"
   },
   "pluginSource": {
-    "repository": "https://github.com/streamlabs/obs-spout2-plugin",
-    "revision": "09c4f7fea9194eae51cc64eac3a2eecc4bf97a22"
+    "repository": "https://github.com/Off-World-Live/obs-spout2-plugin",
+    "revision": "3eb5e3d1e39363f40389f3697dc5605c7059f971"
   },
   "sdkSource": {
     "repository": "https://github.com/leadedge/Spout2",
     "revision": "a26f74a11d43ef74778d73b6741d6805462702c0",
-    "path": "deps/Spout2"
+    "path": "spout-sdk"
   },
+  "sourceFiles": [
+    "LICENSE",
+    "data/locale/en-US.ini",
+    "data/locale/zh-CN.ini",
+    "win-spout.cpp",
+    "win-spout-source.cpp",
+    "win-spout.h"
+  ],
   "compiledPlugin": "obs-plugins/64bit/win-spout.dll",
   "releaseReady": false,
   "files": [
@@ -47,13 +55,6 @@
     },
     {
       "origin": "source",
-      "source": "data/locale/pt-BR.ini",
-      "destination": "data/obs-plugins/win-spout/locale/pt-BR.ini",
-      "size": 785,
-      "sha256": "e7d69b1f4632af5770822ef23cf65b6f49de334f4d1339318ded402a8328337a"
-    },
-    {
-      "origin": "source",
       "source": "data/locale/zh-CN.ini",
       "destination": "data/obs-plugins/win-spout/locale/zh-CN.ini",
       "size": 481,
@@ -62,7 +63,7 @@
     {
       "origin": "license",
       "source": "spout-licenses/obs-spout2-plugin-LICENSE.txt",
-      "url": "https://raw.githubusercontent.com/streamlabs/obs-spout2-plugin/09c4f7fea9194eae51cc64eac3a2eecc4bf97a22/LICENSE",
+      "url": "https://raw.githubusercontent.com/Off-World-Live/obs-spout2-plugin/3eb5e3d1e39363f40389f3697dc5605c7059f971/LICENSE",
       "destination": "licenses/spout/obs-spout2-plugin-LICENSE.txt",
       "size": 19562,
       "sha256": "e56b3fb105342028222efe8cacfefd7ed23d26bc296617e86b0480d1236e04d4"

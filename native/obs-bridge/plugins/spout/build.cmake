@@ -1,13 +1,12 @@
-# Compile only the two pinned input-plugin translation units. The upstream
-# top-level recipe assumes a Streamlabs OBS source tree; never add it as-is.
-set(spout_source "${OBS_OFFICIAL_INPUTS_DIR}/spout-source")
-set(spout_sdk "${spout_source}/deps/Spout2")
+# The input-only adaptation is repository-owned; the SDK remains independently pinned.
+set(spout_source "${CMAKE_CURRENT_LIST_DIR}/source")
+set(spout_sdk "${OBS_OFFICIAL_INPUTS_DIR}/spout-sdk")
 set(spout_verifier "${CMAKE_CURRENT_LIST_DIR}/../../official/obs-bridge-official.js")
 add_custom_target(obs_official_spout_inputs)
 add_dependencies(obs_official_spout_inputs obs_official_inputs)
 add_library(obs_official_spout MODULE
-  "${spout_source}/source/win-spout.cpp"
-  "${spout_source}/source/win-spout-source.cpp")
+  "${spout_source}/win-spout.cpp"
+  "${spout_source}/win-spout-source.cpp")
 add_dependencies(obs_official_spout obs_official_spout_inputs)
 target_compile_features(obs_official_spout PRIVATE cxx_std_17)
 target_compile_options(obs_official_spout PRIVATE /W4 /EHsc /utf-8)

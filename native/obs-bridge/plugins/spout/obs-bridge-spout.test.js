@@ -29,12 +29,12 @@ beforeEach(() => {
   fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-spout-test-'));
   runtime = path.join(fixture, 'runtime');
   inputsDirectory = path.join(fixture, 'inputs');
-  source = path.join(inputsDirectory, 'spout-source');
   directory = path.join(fixture, 'native', 'obs-bridge', 'plugins', 'spout');
+  source = path.join(directory, 'source');
   manifestPath = path.join(directory, 'inputs.json');
   script = path.join(directory, 'deploy.cjs');
   inputs = readJson(path.join(plugins, 'spout', 'inputs.json'));
-  sdk = path.join(source, inputs.sdkSource.path);
+  sdk = path.join(inputsDirectory, inputs.sdkSource.path);
   for (const file of inputs.files) {
     const bytes = Buffer.from(`immutable ${file.source}`);
     put(path.join(file.origin === 'sdk' ? sdk : file.origin === 'source' ? source : directory, file.source), bytes);
@@ -45,6 +45,7 @@ beforeEach(() => {
   const common = require('../../scripts/obs-bridge-setup-common.cjs');
   const recipeFiles = new Set(['setup', 'pthread', 'rtvc', 'spout'].flatMap(kind => common.recipe(kind).files.map(file => file.path)));
   for (const relative of recipeFiles) {
+    if (relative === 'native/obs-bridge/plugins/spout/inputs.json' || relative.startsWith('native/obs-bridge/plugins/spout/source/')) continue;
     put(path.join(fixture, relative), fs.readFileSync(path.join(root, relative)));
   }
   const pins = readJson(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
@@ -71,26 +72,19 @@ function commit(directory) {
   return git(directory, 'rev-parse', 'HEAD');
 }
 function prepareSource() {
-  const sdkOrigin = path.join(fixture, 'sdk-origin');
-  fs.renameSync(sdk, sdkOrigin);
-  put(path.join(sdkOrigin, '.gitignore'), 'ignored.bin\n');
+  put(path.join(sdk, '.gitignore'), 'ignored.bin\n');
   const licenses = inputs.files.filter(file => file.origin === 'license');
-  put(path.join(sdkOrigin, 'LICENSE'), fs.readFileSync(path.join(directory, licenses[1].source)));
-  git(sdkOrigin, 'init', '-q');
-  git(sdkOrigin, 'config', 'core.autocrlf', 'false');
-  inputs.sdkSource.revision = commit(sdkOrigin);
+  put(path.join(sdk, 'LICENSE'), fs.readFileSync(path.join(directory, licenses[1].source)));
+  git(sdk, 'init', '-q');
+  git(sdk, 'config', 'core.autocrlf', 'false');
+  inputs.sdkSource.revision = commit(sdk);
   put(path.join(source, 'LICENSE'), fs.readFileSync(path.join(directory, licenses[0].source)));
-  git(source, 'init', '-q');
-  git(source, 'config', 'core.autocrlf', 'false');
-  git(source, '-c', 'protocol.file.allow=always', '-c', 'core.autocrlf=false', 'submodule', 'add', '-q', sdkOrigin, inputs.sdkSource.path);
-  inputs.pluginSource.revision = commit(source);
-  git(source, 'remote', 'add', 'origin', inputs.pluginSource.repository);
-  git(sdk, 'remote', 'set-url', 'origin', inputs.sdkSource.repository + '.git');
+  for (const file of inputs.sourceFiles.filter(file => !fs.existsSync(path.join(source, file)))) put(path.join(source, file), `upstream ${file}`);
+  git(sdk, 'remote', 'add', 'origin', inputs.sdkSource.repository + '.git');
   inputs.inputIdentity.pluginRevision = inputs.pluginSource.revision;
   inputs.inputIdentity.sdkRevision = inputs.sdkSource.revision;
   put(manifestPath, JSON.stringify(inputs));
-  put(path.join(inputsDirectory, 'spout-source.receipt.json'), JSON.stringify({
-    pluginSource: inputs.pluginSource, sdkSource: inputs.sdkSource, files: spoutSourceInventory(source) }));
+  put(`${sdk}.receipt.json`, JSON.stringify({ source: inputs.sdkSource, files: spoutSourceInventory(sdk) }));
 }
 
 function deploy(base = inputsDirectory) {
@@ -104,14 +98,14 @@ const firstTarget = () => path.join(runtime, inputs.files[0].destination);
 
 test('committed license texts match the fixed upstream hashes and all asset paths are valid', () => {
   const pins = validateSpoutInputs(readJson(path.join(plugins, 'spout', 'inputs.json')));
-  expect(pins.schema).toBe(3);
+  expect(pins.schema).toBe(4);
   expect(pins).not.toHaveProperty('baselinePackage');
   expect(pins).not.toHaveProperty('baselineArchive');
-  expect(pins.inputIdentity).toEqual({ provider: 'pinned-spout-source',
-    pluginRevision: '09c4f7fea9194eae51cc64eac3a2eecc4bf97a22',
+  expect(pins.inputIdentity).toEqual({ provider: 'repository-spout-source',
+    pluginRevision: '3eb5e3d1e39363f40389f3697dc5605c7059f971',
     sdkRevision: 'a26f74a11d43ef74778d73b6741d6805462702c0' });
   expect(pins.files.filter(file => file.origin === 'sdk')).toHaveLength(3);
-  expect(pins.files.filter(file => file.origin === 'source')).toHaveLength(3);
+  expect(pins.files.filter(file => file.origin === 'source')).toHaveLength(2);
   expect(pins.files.filter(file => file.origin === 'license')).toHaveLength(2);
   for (const file of pins.files.filter(file => file.origin === 'license')) {
     const bytes = fs.readFileSync(path.join(plugins, 'spout', file.source));
@@ -162,7 +156,7 @@ test('prepares only fixed loader dependencies, locales and licenses with a verif
   expect(receipt.inputsSha256).toBe(digest(fs.readFileSync(manifestPath)));
   expect(receipt.deployScriptSha256).toBe(digest(fs.readFileSync(script)));
   expect(receipt.builtObsSha256).toBe(obsHash);
-  expect(receipt.schema).toBe(3);
+  expect(receipt.schema).toBe(4);
   expect(receipt.inputIdentity).toEqual(inputs.inputIdentity);
   expect(receipt).not.toHaveProperty('baselinePackage');
   expect(fs.existsSync(path.join(fixture, 'node_modules'))).toBe(false);
@@ -258,15 +252,14 @@ test('fixed assets can never supply the compiled plugin or collide with it', () 
 });
 
 test.each(['external gitdir', 'alternates'])('Spout verifier rejects nested SDK %s before Git verification', mode => {
-  const receiptPath = path.join(inputsDirectory, 'spout-source.receipt.json');
+  const receiptPath = `${sdk}.receipt.json`;
   const before = fs.readFileSync(receiptPath);
   if (mode === 'external gitdir') {
     const metadata = path.join(sdk, '.git');
     // Windows rejects truncating some hidden Git files; replace this fixture only.
-    fs.chmodSync(metadata, 0o600);
-    fs.unlinkSync(metadata);
+    fs.renameSync(metadata, path.join(fixture, 'external.git'));
     put(metadata, `gitdir: ${path.join(fixture, 'external.git')}\n`);
-  } else put(path.join(source, '.git/modules', inputs.sdkSource.path, 'objects/info/alternates'), path.join(fixture, 'external-objects'));
+  } else put(path.join(sdk, '.git/objects/info/alternates'), path.join(fixture, 'external-objects'));
   const filename = require.resolve('../../official/obs-bridge-official');
   const actualRequire = createRequire(filename);
   const module = { exports: {} };
@@ -281,7 +274,7 @@ test.each(['external gitdir', 'alternates'])('Spout verifier rejects nested SDK 
 });
 
 test('source verifier binds HEAD, recursive SDK identity, clean ignored inventory and receipt', () => {
-  const receiptPath = path.join(inputsDirectory, 'spout-source.receipt.json');
+  const receiptPath = `${sdk}.receipt.json`;
   const receipt = readJson(receiptPath);
   const check = () => verifySpoutSource(inputsDirectory, manifestPath);
   expect(check).not.toThrow();
@@ -289,7 +282,7 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   const helperPath = path.join(sdk, helper.source);
   const helperBytes = fs.readFileSync(helperPath);
   put(helperPath, 'changed helper');
-  expect(check).toThrow(/pin\/clean/);
+  expect(check).toThrow(/pin\/recursive clean/);
   put(helperPath, helperBytes);
   inputs.files.find(file => file.destination.endsWith('.dll')).sha256 = 'b'.repeat(64);
   put(manifestPath, JSON.stringify(inputs));
@@ -297,10 +290,10 @@ test('source verifier binds HEAD, recursive SDK identity, clean ignored inventor
   inputs.files.find(file => file.destination.endsWith('.dll')).sha256 = digest(helperBytes);
   put(manifestPath, JSON.stringify(inputs));
   put(path.join(sdk, 'ignored.bin'), 'ignored generated file');
-  expect(check).toThrow(/dirty/);
+  expect(check).toThrow(/clean mismatch/);
   fs.unlinkSync(path.join(sdk, 'ignored.bin'));
   git(sdk, 'remote', 'set-url', 'origin', 'https://github.com/wrong/SDK');
-  expect(check).toThrow(/pin\/clean/);
+  expect(check).toThrow(/pin\/recursive clean/);
   git(sdk, 'remote', 'set-url', 'origin', inputs.sdkSource.repository);
   // Load an independent copy to exercise the real compiled-origin verifier
   // against this synthetic, clean pinned Git repository without native builds.
@@ -488,7 +481,7 @@ describe('recordSpoutBuild verified no-op', () => {
       else fs.appendFileSync(path.join(directory, 'build.cmake'), '\nchanged');
       const expected = { 'installed plugin': /compiled Spout asset mismatch/, 'fixed asset': /Spout asset mismatch/,
         receipt: /Spout provenance mismatch/, origin: /compiled Spout origin mismatch/,
-        source: /Spout source pin\/clean mismatch/, OBS: /Spout OBS mismatch/, recipe: /compiled Spout origin mismatch/ };
+        source: /source inventory mismatch|source asset origin mismatch|license source mismatch|compiled Spout origin mismatch/, OBS: /Spout OBS mismatch/, recipe: /compiled Spout origin mismatch|recipe mismatch/ };
       expect(observeRecord().message).toMatch(expected[mode]);
       expect(verifyRuntime).toHaveBeenCalledTimes(1);
     });
@@ -522,8 +515,8 @@ describe('recordSpoutBuild verified no-op', () => {
 
 test('official build is source-only, pinned, verified before compilation and deployed before backend', () => {
   const recipe = fs.readFileSync(path.join(plugins, 'spout', 'build.cmake'), 'utf8');
-  expect(recipe).toContain('source/win-spout.cpp');
-  expect(recipe).toContain('source/win-spout-source.cpp');
+  expect(recipe).toContain('$' + '{spout_source}/win-spout.cpp');
+  expect(recipe).toContain('$' + '{spout_source}/win-spout-source.cpp');
   expect(recipe).toContain('add_custom_target(obs_official_spout_inputs)');
   expect(recipe).toContain('add_dependencies(obs_official_spout_inputs obs_official_inputs)');
   expect(recipe).toContain('add_dependencies(obs_official_spout obs_official_spout_inputs)');
@@ -623,7 +616,7 @@ test.each(['inputs', 'source', 'sdk', 'destination', 'obs', 'receipt', 'collisio
     fs.mkdirSync(target);
     fs.symlinkSync(target, path.join(runtime, 'data'), 'junction');
   } else if (mode === 'obs') put(path.join(runtime, 'bin', '64bit', 'obs.dll'), 'changed OBS');
-  else if (mode === 'receipt') put(path.join(inputsDirectory, 'spout-source.receipt.json'), JSON.stringify({ files: [] }));
+  else if (mode === 'receipt') put(`${sdk}.receipt.json`, JSON.stringify({ files: [] }));
   else if (mode === 'collision') put(path.join(runtime, inputs.files[inputs.files.length - 1].destination), 'existing');
   else if (mode === 'overlap') {
     const nestedRuntime = path.join(inputsDirectory, 'runtime');

@@ -482,13 +482,9 @@ test('interrupted source transactions preserve checkout, stage and receipt befor
   assert.deepEqual(JSON.parse(fs.readFileSync(`${source}.receipt.json`)), receipt);
 }));
 
-test('OBS and Spout reject unsafe acquired metadata before persisting submodule config or receipts', () => fixture(directory => {
+test('OBS rejects unsafe acquired metadata before persisting submodule config or receipts', () => fixture(directory => {
   const pins = require('../official/obs-official-inputs.json');
-  const spoutPins = fs.readFileSync(path.resolve(__dirname, '../plugins/spout/inputs.json'));
-  const spoutManifest = path.join(directory, 'native/obs-bridge/plugins/spout/inputs.json');
-  fs.mkdirSync(path.dirname(spoutManifest), { recursive: true });
-  fs.writeFileSync(spoutManifest, spoutPins);
-  for (const [name, acquire] of [['obs-source', official.sourceTree], ['spout-source', official.spoutSource]]) {
+  for (const [name, acquire] of [['obs-source', official.sourceTree]]) {
     const inputs = path.join(directory, name);
     fs.mkdirSync(inputs);
     const stage = path.join(inputs, `${name}.stage`);
@@ -512,6 +508,40 @@ test('OBS and Spout reject unsafe acquired metadata before persisting submodule 
     assert.ok(!fs.existsSync(path.join(inputs, name)));
     assert.ok(!fs.existsSync(path.join(inputs, `${name}.receipt.json`)));
   }
+}));
+
+test('independent Spout SDK acquisition rejects unsafe metadata before persisting recursive config or receipts', () => fixture(directory => {
+  const modulePath = require.resolve('../plugins/common/plugin-source-common.cjs');
+  const cached = require.cache[modulePath];
+  const name = 'spout-sdk';
+  const stage = path.join(directory, `${name}.stage`);
+  const calls = [];
+  patch(childProcess, 'execFileSync', () => (_program, args) => {
+    calls.push(args);
+    if (args[0] === 'init') {
+      fs.mkdirSync(path.join(stage, '.git'), { recursive: true });
+      fs.writeFileSync(path.join(stage, '.git/config'), '[core]\n');
+    }
+    if (args.includes('update')) {
+      assert.ok(args.includes('core.symlinks=false'));
+      fs.mkdirSync(path.join(stage, 'module'));
+      fs.writeFileSync(path.join(stage, 'module/.git'), `gitdir: ${path.join(directory, 'external.git')}\n`);
+    }
+    return '';
+  }, () => {
+    delete require.cache[modulePath];
+    try {
+      const source = require(modulePath);
+      assert.throws(() => source.acquire(directory, name, { repository: 'fixture', revision: 'fixture' }), /outside owned source/);
+      assert.ok(!calls.some(args => args.includes('git config --local core.symlinks false')));
+      assert.ok(fs.existsSync(stage));
+      assert.ok(!fs.existsSync(path.join(directory, name)));
+      assert.ok(!fs.existsSync(path.join(directory, `${name}.receipt.json`)));
+    } finally {
+      delete require.cache[modulePath];
+      if (cached) require.cache[modulePath] = cached;
+    }
+  });
 }));
 
 function gitAcquisitionFixture(directory) {

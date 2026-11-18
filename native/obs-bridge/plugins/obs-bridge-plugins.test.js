@@ -6,7 +6,6 @@ const { execFileSync } = require('node:child_process');
 const official = require('../official/obs-bridge-official');
 const plugins = require('./obs-bridge-plugins');
 const pins = plugins.pins();
-const ndiPatch = require('./ndi/safety.patch.json');
 const ndiProvider = require('./ndi/plugin.cjs');
 const motionProvider = require('./motion/plugin.cjs');
 const crypto = require('node:crypto');
@@ -50,21 +49,10 @@ beforeEach(() => {
   inputs = path.join(base, 'inputs');
   binary = path.join(base, 'build');
   runtime = path.join(binary, 'official-runtime');
-  const patch = require('./motion/stock.patch.json');
-  for (const [name, spec] of [['plugins-parent', pins.baselineParent], ...pins.plugins.map(plugin => [`${plugin.name}-source`, plugin])]) {
+  for (const [name, spec] of [['plugins-parent', pins.baselineParent], ...pins.plugins
+    .filter(plugin => plugin.source !== 'repository').map(plugin => [`${plugin.name}-source`, plugin])]) {
     const directory = path.join(inputs, name);
     put(path.join(directory, 'LICENSE'), 'notice');
-    if (name === 'motion-source') {
-      put(path.join(directory, patch.file), patch.replacements.map(entry => entry.before).join(''));
-      put(path.join(directory, 'data/motion-transition/en-US.ini'), 'Motion=Motion');
-    }
-    if (name === 'ndi-source') {
-      put(path.join(directory, 'data/locale/en-US.ini'), 'NDI=NDI');
-      for (const patch of ndiPatch.files) {
-        put(path.join(directory, patch.file), patch.replacements.map(entry => entry.before).join('\n'));
-      }
-      put(path.join(directory, 'lib/ndi/header.h'), 'unchanged NDI header');
-    }
     put(`${directory}.receipt.json`, JSON.stringify({ source: spec, files: official.spoutSourceInventory(directory) }));
   }
   execFileSync.mockImplementation((_program, args) => {
@@ -95,93 +83,58 @@ afterEach(() => {
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-test.each(['plugins-parent', 'ndi-source', 'motion-source'].flatMap(name =>
-  ['external gitdir', 'alternates'].map(mode => [name, mode])))('plugin verification rejects %s %s before its Git commands', (name, mode) => {
-  plugins.prepare(inputs, runtime);
-  const directory = path.join(inputs, name);
-  const receiptPath = path.join(runtime, 'bin/64bit/plugins-provenance.json');
-  const before = fs.readFileSync(receiptPath);
-  if (mode === 'external gitdir') put(path.join(directory, '.git'), `gitdir: ${path.join(base, 'external.git')}\n`);
-  else {
-    put(path.join(directory, '.git/config'), '[core]\n');
-    put(path.join(directory, '.git/objects/info/alternates'), path.join(base, 'external-objects'));
-  }
+test('repository providers never acquire or use historical Streamlabs inputs', () => {
+  put(path.join(inputs, 'ndi-source/legacy'), 'preserved');
+  put(path.join(inputs, 'ndi-source.receipt.json'), 'historical receipt');
+  const before = official.spoutSourceInventory(inputs);
   execFileSync.mockClear();
-  expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/outside owned source|Shared Git metadata/);
-  expect(execFileSync.mock.calls.filter(([, args]) => args[1] === directory)).toEqual([]);
-  expect(fs.readFileSync(receiptPath)).toEqual(before);
+  plugins.acquire(inputs);
+  expect(execFileSync).not.toHaveBeenCalled();
+  expect(plugins.sourceNames()).toEqual([]);
+  expect(official.spoutSourceInventory(inputs)).toEqual(before);
 });
 
-test.each(['ndi', 'motion'])('accepts %s source receipts without build-only manifest fields', name => {
-  const receiptPath = path.join(inputs, `${name}-source.receipt.json`);
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-  delete receipt.source.schema;
-  delete receipt.source.target;
-  put(receiptPath, JSON.stringify(receipt));
-
-  expect(() => plugins.derive(inputs, binary, false)).not.toThrow();
+test('uses repository Motion sources without acquiring or rewriting historical Motion trees', () => {
+  put(path.join(inputs, 'motion-source/historical'), 'preserved checkout');
+  put(path.join(binary, 'official-plugin-sources/motion/owner.json'), 'historical owner');
+  const before = official.spoutSourceInventory(inputs);
+  const derivedBefore = official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'));
+  execFileSync.mockClear();
+  plugins.acquire(inputs);
+  const owner = plugins.derive(inputs, binary).find(entry => entry.plugin === 'motion');
+  expect(plugins.sourceNames()).toEqual([]);
+  expect(execFileSync.mock.calls.some(([, args]) => args.some(arg => String(arg).includes('motion-source')))).toBe(false);
+  expect(owner.files).toEqual(official.spoutSourceInventory(motionProvider.sourceDirectory()));
+  expect(official.spoutSourceInventory(inputs)).toEqual(before);
+  expect(official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'))).toEqual(derivedBefore);
 });
 
-test('rejects plugin source receipts with a different source revision', () => {
-  const receiptPath = path.join(inputs, 'ndi-source.receipt.json');
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-  receipt.source.revision = '0'.repeat(40);
-  put(receiptPath, JSON.stringify(receipt));
-
-  expect(() => plugins.derive(inputs, binary, false)).toThrow(/Plugin source receipt mismatch: ndi/);
+test('Motion provenance detects edited repository sources without repairing receipts', () => {
+  plugins.prepare(inputs, runtime);
+  const marker = path.join(runtime, 'bin/64bit/plugins-provenance.json');
+  const before = fs.readFileSync(marker);
+  const read = fs.readFileSync;
+  const source = path.join(motionProvider.sourceDirectory(), 'motion-transition.c');
+  jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => file === source
+    ? Buffer.concat([read(file), Buffer.from('\nchanged')]) : read(file, ...args));
+  expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/provenance mismatch/);
+  expect(fs.readFileSync(marker)).toEqual(before);
 });
 
-test.each(['external gitdir', 'junction'])('acquisition rejects %s before persisting submodule config or receipt', mode => {
-  const directory = path.join(inputs, 'ndi-source');
-  const stage = `${directory}.stage`;
-  fs.rmSync(directory, { recursive: true });
-  fs.unlinkSync(`${directory}.receipt.json`);
-  execFileSync.mockImplementation((_program, args) => {
-    if (args[0] === 'init') {
-      put(path.join(stage, '.git/config'), '[core]\n');
-      return '';
-    }
-    if (args.includes('update')) {
-      if (mode === 'external gitdir') {
-        put(path.join(stage, 'module/.git'), `gitdir: ${path.join(base, 'external.git')}\n`);
-      } else fs.symlinkSync(binary, path.join(stage, 'linked'), 'junction');
-    }
-    return '';
-  });
-  expect(() => plugins.acquire(inputs)).toThrow(/outside owned source|reparse|symlink|linked inventory/i);
-  const commands = execFileSync.mock.calls.map(([, args]) => args);
-  const configIndex = commands.findIndex(args => args.includes('config') && args.includes('core.symlinks'));
-  const checkoutIndex = commands.findIndex(args => args.includes('checkout'));
-  expect(configIndex).toBeGreaterThanOrEqual(0);
-  expect(configIndex).toBeLessThan(checkoutIndex);
-  expect(commands.find(args => args.includes('update'))).toContain('core.symlinks=false');
-  expect(commands.some(args => args.includes('git config --local core.symlinks false'))).toBe(false);
-  expect(fs.existsSync(stage)).toBe(true);
-  expect(fs.existsSync(directory)).toBe(false);
-  expect(fs.existsSync(`${directory}.receipt.json`)).toBe(false);
+test('Motion deploys complete build sources, license and locales from its repository', () => {
+  const files = motionProvider.assets();
+  for (const name of ['helper.c', 'helper.h', 'motion-transition.c', 'LICENSE']) {
+    expect(files.some(file => file.path === `licenses/motion-transition/${name}`)).toBe(true);
+  }
+  expect(files.some(file => file.path === 'data/obs-plugins/motion-transition/locale/en-US.ini')).toBe(true);
 });
 
-test('patches only owned derived motion sources and keeps acquisition unchanged', () => {
-  const patch = motionProvider.patches(inputs)[0];
-  expect(patch.bytes.toString()).toContain('obs_sceneitem_visible(item_a)');
-  expect(fs.readFileSync(path.join(inputs, 'motion-source', patch.file), 'utf8')).toContain('item_a->user_visible');
-  put(path.join(binary, 'official-plugin-sources/motion/source/extra'), 'unexpected');
-  expect(() => plugins.derive(inputs, binary)).toThrow(/derived motion.*mismatch/);
-});
-
-test('derives deterministic NDI safety fixes without altering acquired source or receipts', () => {
-  const before = official.spoutSourceInventory(path.join(inputs, 'ndi-source'));
-  const receipt = fs.readFileSync(path.join(inputs, 'ndi-source.receipt.json'));
+test('uses repository NDI safety fixes without generating derived sources', () => {
   const owners = plugins.derive(inputs, binary, false);
   const owner = owners.find(entry => entry.plugin === 'ndi');
-  expect(owner.schema).toBe(1);
-  expect(owner.patchSha256).toBe(digest(fs.readFileSync(path.join(__dirname, 'ndi/safety.patch.json'))));
-  for (const patch of ndiProvider.patches(inputs)) {
-    const derived = fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source', patch.file));
-    expect(derived).toEqual(patch.bytes);
-    expect(owner.files.find(entry => entry.path === patch.file).sha256).toBe(digest(derived));
-  }
-  const source = fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source/src/obs-ndi-source.cpp'), 'utf8');
+  expect(owner.schema).toBe(2);
+  expect(owner.files).toEqual(official.spoutSourceInventory(ndiProvider.sourceDirectory()));
+  const source = fs.readFileSync(path.join(ndiProvider.sourceDirectory(), 'src/obs-ndi-source.cpp'), 'utf8');
   expect(source).toContain('new (std::nothrow) ndi_source_t{}');
   expect(source).toContain('delete s;');
   expect(source).toContain('std::atomic<bool> running{false}');
@@ -189,45 +142,24 @@ test('derives deterministic NDI safety fixes without altering acquired source or
   expect(source).toContain('if (pthread_create(');
   expect(source).toContain('config.ndi_receiver_name = s->config.ndi_receiver_name;');
   expect(source).toContain('config.tally = s->config.tally;');
-  expect(source.match(/std::lock_guard<std::mutex> lock\(s->config_mutex\);/g)).toHaveLength(6);
-  expect(source).not.toMatch(/bzalloc|bfree|semi-atomic|bool running;|if \(!s->running\)/);
-  expect(fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source/src/obs-ndi-output.cpp'), 'utf8')).toContain('delete[] o->conv_buffer;');
-  expect(fs.readFileSync(path.join(binary, 'official-plugin-sources/ndi/source/lib/ndi/header.h'), 'utf8')).toBe('unchanged NDI header');
-  expect(official.spoutSourceInventory(path.join(inputs, 'ndi-source'))).toEqual(before);
-  expect(fs.readFileSync(path.join(inputs, 'ndi-source.receipt.json'))).toEqual(receipt);
+  expect(source.match(/std::lock_guard<std::mutex> lock\(s->config_mutex\);/g)).toHaveLength(7);
+  expect(source).not.toMatch(/bzalloc|bfree|semi-atomic|bool running;/);
+  expect(fs.readFileSync(path.join(ndiProvider.sourceDirectory(), 'src/obs-ndi-output.cpp'), 'utf8')).toContain('delete[] o->conv_buffer;');
+  expect(fs.existsSync(path.join(binary, 'official-plugin-sources'))).toBe(false);
   expect(plugins.derive(inputs, binary, false)).toEqual(owners);
 });
 
-test.each(ndiPatch.files.flatMap(patch => patch.replacements.map((replacement, index) => [patch.file, index, replacement])))(
-  'rejects missing, repeated or already patched NDI preimage %s #%i', (file, _index, replacement) => {
-    const source = path.join(inputs, 'ndi-source', file);
-    const original = fs.readFileSync(source, 'utf8');
-    const check = () => ndiProvider.patches(inputs);
-    for (const value of ['', replacement.before + replacement.before, replacement.after]) {
-      put(source, original.replace(replacement.before, value));
-      expect(check).toThrow(/NDI patch preimage mismatch/);
-    }
-  });
-
-test.each(['src/obs-ndi-source.cpp', 'src/obs-ndi-output.cpp', 'lib/ndi/header.h', 'extra'])(
-  'rejects modified or extra owned NDI file %s', file => {
-    put(path.join(binary, 'official-plugin-sources/ndi/source', file), 'tampered');
-    expect(() => plugins.derive(inputs, binary)).toThrow(/derived ndi.*mismatch/);
-  });
-
-test('rejects stale provider owner without rewriting it or the derived tree', () => {
+test('preserves obsolete NDI derived trees without using their owners', () => {
   const directory = path.join(binary, 'official-plugin-sources', 'ndi');
   const marker = path.join(directory, 'owner.json');
-  const owner = JSON.parse(fs.readFileSync(marker));
-  owner.schema = 0;
-  put(marker, JSON.stringify(owner));
+  put(marker, 'historical owner');
   const before = official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'));
-  expect(() => plugins.derive(inputs, binary)).toThrow(/owner mismatch/);
-  expect(() => plugins.origin(inputs, runtime)).toThrow(/owner mismatch/);
+  expect(() => plugins.derive(inputs, binary)).not.toThrow();
+  expect(() => plugins.origin(inputs, runtime)).not.toThrow();
   expect(official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'))).toEqual(before);
 });
 
-test('requires NDI patch provenance and compiles only the owned derived NDI tree', () => {
+test('requires repository NDI provenance and compiles the repository sources', () => {
   expect(plugins.compiledPlugins().map(({ name, module, destination }) => ({ name, module, destination }))).toEqual([
     { name: 'ndi', module: 'obs-ndi', destination: 'obs-plugins/64bit/obs-ndi.dll' },
     { name: 'motion', module: 'motion-transition', destination: 'obs-plugins/64bit/motion-transition.dll' },
@@ -235,10 +167,8 @@ test('requires NDI patch provenance and compiles only the owned derived NDI tree
   plugins.prepare(inputs, runtime);
   const marker = path.join(runtime, 'bin/64bit/plugins-provenance.json');
   const receipt = JSON.parse(fs.readFileSync(marker));
-  expect(receipt.origin.patches).toContainEqual({
-    name: 'ndi', sha256: digest(fs.readFileSync(path.join(__dirname, 'ndi/safety.patch.json'))),
-  });
-  receipt.origin.patches = receipt.origin.patches.filter(patch => patch.name !== 'ndi');
+  expect(receipt.origin.patches).toEqual([]);
+  receipt.origin.sourceInventories[0] = '0'.repeat(64);
   put(marker, JSON.stringify(receipt));
   const before = fs.readFileSync(marker);
   expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/provenance mismatch/);
@@ -246,12 +176,12 @@ test('requires NDI patch provenance and compiles only the owned derived NDI tree
   const recipe = fs.readFileSync(path.join(__dirname, 'ndi/build.cmake'), 'utf8');
   /* eslint-disable no-template-curly-in-string -- literal CMake variables */
   expect(recipe).toContain('add_library(${ndi_target} MODULE ${ndi_units})');
-  expect(recipe).toContain('target_compile_options(${ndi_target} PRIVATE /EHsc /FIwindows.h /FIshellapi.h)');
+  expect(recipe).toContain('target_compile_options(${ndi_target} PRIVATE /EHsc)');
   expect(fs.readFileSync(path.join(__dirname, 'motion/build.cmake'), 'utf8'))
     .toContain('add_library(${motion_target} MODULE ${motion_units})');
   expect(fs.readFileSync(path.join(__dirname, 'common/plugin-build-common.cmake'), 'utf8'))
-    .toContain('official-plugin-sources/${plugin}/source/${unit}');
-  expect(recipe).toContain('official-plugin-sources/ndi/source');
+    .toContain('${source_root}/${unit}');
+  expect(recipe).toContain('${CMAKE_CURRENT_LIST_DIR}/source');
   expect(fs.readFileSync(path.join(__dirname, 'plugins-build.cmake'), 'utf8'))
     .toContain('set(inputs_file "${plugin_directory}/inputs.json")');
   expect(fs.readFileSync(path.join(__dirname, 'plugins-build.cmake'), 'utf8'))
@@ -259,11 +189,11 @@ test('requires NDI patch provenance and compiles only the owned derived NDI tree
   /* eslint-enable no-template-curly-in-string */
 });
 
-test('forces Windows types before ShellExecute declarations only for NDI', () => {
+test('headless NDI does not force ShellExecute dependencies', () => {
   const recipe = fs.readFileSync(path.join(__dirname, 'ndi/build.cmake'), 'utf8');
   /* eslint-disable no-template-curly-in-string -- literal CMake variables */
-  expect(recipe).toContain('target_compile_options(${ndi_target} PRIVATE /EHsc /FIwindows.h /FIshellapi.h)');
-  expect(recipe.match(/\/FI[^\s)]+/g)).toEqual(['/FIwindows.h', '/FIshellapi.h']);
+  expect(recipe).toContain('target_compile_options(${ndi_target} PRIVATE /EHsc)');
+  expect(recipe).not.toContain('shell32');
   expect(fs.readFileSync(path.join(__dirname, 'common/plugin-build-common.cmake'), 'utf8'))
     .toContain('target_compile_definitions(${target} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)');
   /* eslint-enable no-template-curly-in-string */
@@ -281,15 +211,13 @@ test('rejects stale recipe provenance without repairing the prepared runtime or 
   receipt.origin.recipeSha256 = digest(Buffer.from('previous recipe without ShellExecute headers'));
   put(marker, JSON.stringify(receipt));
   const runtimeBefore = official.spoutSourceInventory(runtime);
-  const derivedBefore = official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'));
   expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/provenance mismatch/);
   expect(official.spoutSourceInventory(runtime)).toEqual(runtimeBefore);
-  expect(official.spoutSourceInventory(path.join(binary, 'official-plugin-sources'))).toEqual(derivedBefore);
+  expect(fs.existsSync(path.join(binary, 'official-plugin-sources'))).toBe(false);
 });
 
-test('rejects missing derived sources without creating them during verification', () => {
-  fs.rmSync(path.join(binary, 'official-plugin-sources'), { recursive: true });
-  expect(() => plugins.origin(inputs, runtime)).toThrow(/derived source missing/);
+test('verifies repository sources without creating a derived directory', () => {
+  expect(() => plugins.origin(inputs, runtime)).not.toThrow();
   expect(fs.existsSync(path.join(binary, 'official-plugin-sources'))).toBe(false);
 });
 test('records complete plain-array receipts and requires compiled plugins for deployment', () => {
@@ -307,8 +235,11 @@ test('rejects modified source, SDK and pthread provenance', () => {
   plugins.prepare(inputs, runtime);
   put(path.join(inputs, 'sdk/include/obs.h'), 'tampered');
   expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/provenance mismatch/);
-  put(path.join(inputs, 'ndi-source/untracked'), 'unexpected');
-  expect(() => plugins.verifySources(inputs)).toThrow(/inventory/);
+  const source = path.join(ndiProvider.sourceDirectory(), 'src/obs-ndi-source.cpp');
+  const read = fs.readFileSync;
+  jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...args) => file === source
+    ? Buffer.concat([read(file), Buffer.from('\nchanged')]) : read(file, ...args));
+  expect(() => plugins.verify(inputs, runtime, { prepared: true })).toThrow(/provenance mismatch/);
 });
 
 test('rejects altered pthread import library without regenerating it', () => {

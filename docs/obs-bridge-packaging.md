@@ -167,6 +167,71 @@ runtime-owner の変更を含む `pnpm run compile:production` が成功後、�
 
 ## NDI / motion plugins（公式 SDK 独立ビルド）
 
+### Motion のリポジトリ内管理（2026-11-18）
+
+Motion は [本家 CatxFish/motion-effect](https://github.com/CatxFish/motion-effect) の
+固定 revision を基に、transition と必要な補間 helper、locale、license のみを
+[plugins/motion/source/](../native/obs-bridge/plugins/motion/source/) に取り込みます。
+出典・取り込み範囲・互換変更は [Motion README](../native/obs-bridge/plugins/motion/README.md)、
+固定 revision は [inputs.json](../native/obs-bridge/plugins/motion/inputs.json) が正本です。
+保存 ID `motion_transition`、Bezier 設定・既定値、生成時の設定反映を維持し、
+公式 OBS SDK の公開 API でリポジトリ内ソースを直接ビルドします。
+motion-filter と filter 用 hotkey/helper は取り込みません。
+Motion は Streamlabs 親 gitlink に依存せず、外部 checkout・置換パッチ・派生ソースを生成しません。
+Spout・NDI の移行については次節を参照してください。
+
+Motion 本体・locale・license の inventory を plugin provenance に含め、配布物にも
+コンパイル対象ソースと license を保持します。旧 Motion checkout・派生ソース・receipt は
+保存してビルド対象から外します。既存 strict runtime は変更後の recipe/source と不一致に
+なるため、配布検証を通すための receipt 書換えは行いません。
+新しい strict runtime/package の受入と開発ビルドの受入は区別します。
+
+今回の開発受入では `pnpm run native:compile` が成功し、
+`pnpm run native:test --test-regex=motion` の2 CTest と
+`pnpm run native:test --test-regex=outputs-transition-libobs` が合格しました。
+Motion は25回の lifecycle と保存設定付き生成、合成色の共有ソースの実描画を検証します。
+実描画は開始・終了位置、矩形幅、40フレーム以上の中間位置、保存済み Bezier 値の
+非線形補間を録画画素で確認します。デスクトップ・カメラ・マイクは取得しません。
+開発 CTest は CMake が明示した開発モードで strict provenance の1 subtest を skip し、
+strict/package での provenance 検証は従来どおり必須です。
+既存シーンを使ったアプリ操作、長時間運用、新しい strict package は未検証です。
+
+### Spout / NDI のリポジトリ内管理と開発受入
+
+Spout 入力は Off-World-Live、NDI は DistroAV の固定 upstream ソースを取り込みます。
+出典・取り込み範囲・互換変更は [Spout README](../native/obs-bridge/plugins/spout/README.md) と
+[NDI README](../native/obs-bridge/plugins/ndi/README.md)、pin は各 `inputs.json` が正本です。
+Motion を含む3本体は Streamlabs 親 checkout/gitlink をビルド入力にしません。
+Spout2 SDK は独立した `spout-sdk` checkout/receipt で取得し、NDI Runtime は外部のままです。
+NDI は Qt/frontend を使わない入口に置き換え、安全性修正を直接ソースへ保持します。
+保存 ID・設定互換を維持し、旧 checkout・派生ソース・receipt は書き換えません。
+開発 build では DLL とリポジトリ内 locale/source/license の変更を配置します。
+初期 runtime にあった不要ファイルの除去や、新しい strict 配布物の受入とは区別します。
+
+実行済みの検証:
+
+- `pnpm run native:compile`、`pnpm run compile`: 成功。
+- `pnpm run native:test --test-regex=plugins-official`: 5/5 合格。
+  Spout は透明/不透明描画・切断・再接続、NDI は映像と stereo PCM の実受信を確認。
+- `pnpm run native:test --test-regex=motion`: 2/2 合格。
+- `pnpm run native:test --test-regex=outputs-transition-libobs`: 1/1 合格。
+- `node --test native\obs-bridge\tests\portable-setup.test.cjs`: 移行時214件合格。
+  独立 SDK の unsafe metadata guard 追加後の focused `--test-name-pattern='rejects unsafe'`: 3件合格。
+- 明示許可したカメラの6.133秒録画を全デコードし、非黒画素率約0.699と映像変化を確認。
+  録画・生ログは検証 fixture の終了処理で削除。
+- `plugins_media_test.exe <runtime> spout-camera <authorized-device-id>`:
+  実カメラ640x480を32x32へ縮小し、ローカル共有テクスチャ経由の受信RGBを
+  120フレーム、各 channel の誤差2以下で照合。非黒・時間変化と正常破棄を確認。
+  この明示指定モードは通常の CTest に登録せず、画像・録画を保存しません。
+- 一時プロファイルで N Air を起動し、NDI/Spout のソース候補、画面キャプチャの
+  追加・設定画面・正常終了を操作。デスクトップ音声とマイクはミュートし、配信しません。
+
+UI preview の見た目と実デスクトップ画素は未検証です。カメラの Spout 検証は
+同一マシン内の fixture sender であり、外部アプリ/CUSTOMCAST/別GPU の受入ではありません。
+NDI output/filter 実送出、長時間運用、保存シーンの再起動、新しい strict package は未検証です。
+
+以下は移行前の構成・受入記録です。現在の3本体はいずれも Streamlabs 親検証を使いません。
+
 `plugins/common/stock-parent-inputs.json` は Streamlabs の固定親 revision
 `a14a0c90dd99ddc25d3079362bc18f2282560518` を定義します。NDI と motion は
 それぞれのディレクトリに入力 manifest・実装 module・CMake build 定義を持ち、

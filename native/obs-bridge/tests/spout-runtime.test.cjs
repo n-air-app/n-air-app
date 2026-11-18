@@ -11,7 +11,9 @@ assert.ok(runtime, 'OBS_BRIDGE_RUNTIME is required');
 process.env.PATH = `${runtime};${process.env.PATH}`;
 const addon = require(process.env.OBS_BRIDGE_ADDON);
 
-test('official Spout runtime binds current Node deployment/build recipes without rewriting', () => {
+test('official Spout runtime binds current Node deployment/build recipes without rewriting', {
+  skip: process.env.OBS_PLUGIN_DEVELOPMENT === '1' ? 'development runtime has no strict provenance receipt' : false,
+}, () => {
   const marker = path.join(runtime, 'spout-provenance.json');
   const before = readFileSync(marker);
   const receipt = JSON.parse(before.toString('utf8').replace(/^\uFEFF/, ''));

@@ -90,7 +90,8 @@ use official E2E staging, not direct Electron or an unstaged test runner.
 Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
 from a separate `<build>/development-runtime`, and does not build app assets.
 The development runtime is initialized from the prepared official runtime once; subsequent
-builds copy only changed plugin DLLs, without full input/source scans or receipt updates.
+builds copy changed plugin DLLs and repository-owned plugin locales/source/license
+assets, without full external input scans or receipt updates.
 Development manifests use `development: true` and are rejected by packaged/public APIs.
 Strict runtime/package preparation remains separate (`OBS_BRIDGE_DEVELOPMENT=OFF`);
 development build success is not packaging acceptance. Setup/compile never run tests.
@@ -177,6 +178,19 @@ package with `licenseReview.releaseReady: true`; development packages remain rej
 Local packaging never enables publication. Input/component receipts are unchanged.
 RTVC is acquired independently with pinned hashes; Spout helpers/locales come from
 pinned plugin/SDK sources, never the installed OSN package.
+Motion transition now builds directly from repository-managed CatxFish upstream
+sources in `native/obs-bridge/plugins/motion/source`, retaining N Air's saved ID,
+settings/defaults and public OBS API compatibility. It no longer acquires a
+Streamlabs Motion checkout or derives patched sources. Spout input and NDI now
+also build from repository-managed upstream sources; their `inputs.json` and
+plugin READMEs define the origins and adaptations. Spout2 SDK is acquired independently;
+NDI Runtime remains external. Historical inputs/derived sources/receipts are preserved.
+Development compilation, plugin lifecycle and synthetic video/audio reception tests
+passed. An explicitly authorized real camera recording/decode and camera-to-Spout
+120-frame pixel comparison passed without retaining images. N Air startup, source
+selection/settings and graceful shutdown were exercised with an isolated profile.
+Visual preview, real external sender/CUSTOMCAST interoperability, long-duration operation
+and new strict packaging remain unverified. See docs/obs-bridge-packaging.md.
 
 **Testing:**
 

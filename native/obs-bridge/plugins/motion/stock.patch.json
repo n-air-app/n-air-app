@@ -1,7 +1,0 @@
-{
-  "file": "src/motion-transition/motion-transition.c",
-  "replacements": [
-    { "before": "#include \"obs-scene.h\"\n", "after": "" },
-    { "before": "item_a->user_visible==item_b->user_visible", "after": "obs_sceneitem_visible(item_a)==obs_sceneitem_visible(item_b)" }
-  ]
-}

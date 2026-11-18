@@ -652,6 +652,89 @@ body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}</sty
   });
 }
 
+test('Motion renders a shared scene source moving between saved transforms', { timeout: 30000 }, async () => {
+  const directory = mkdtempSync(path.join(require('node:os').tmpdir(), 'nair-motion-pixels-'));
+  const mediaDirectory = path.join(directory, 'media');
+  mkdirSync(mediaDirectory);
+  writeFileSync(path.join(directory, 'basic.ini'), `[Output]\nMode=Simple\n\n[SimpleOutput]\nFilePath=${mediaDirectory.replace(/\\/g, '\\\\')}\nRecFormat=mkv\nRecQuality=HQ\nRecEncoder=x264\nRecAEncoder=aac\nPreset=veryfast\n\n[Video]\nBaseCX=320\nBaseCY=180\nOutputCX=320\nOutputCY=180\n`);
+  const { BridgeSession, NativeBridgeTransport, createOutputFacade, createVideoFacade } = loadModules();
+  const callbackErrors = [];
+  const session = new BridgeSession(randomUUID(),
+    new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 60000),
+    error => callbackErrors.push(error));
+  try {
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    assert.equal(session.request('backend.resetVideo', [{
+      graphicsModule: 'libobs-d3d11', fpsNum: 30, fpsDen: 1,
+      baseWidth: 320, baseHeight: 180, outputWidth: 320, outputHeight: 180,
+    }]), 0);
+    const source = session.request('source.create', ['color_source_v3', 'Motion square', {
+      width: 40, height: 40, color: 0xff0000ff,
+    }]);
+    const scenes = [0, 240].map((x, index) => {
+      const scene = session.request('scene.create', [`Motion scene ${index}`]);
+      const item = session.request('scene.add', [scene.id, source.id]);
+      session.request('item.set', [item.id, 'alignment', 5]);
+      session.request('item.set', [item.id, 'position', { x, y: 60 }]);
+      return scene;
+    });
+    const transition = session.request('transition.create', ['motion_transition', 'saved Motion animation', {
+      bezier_x: 0.25, bezier_y: -0.25,
+    }]);
+    session.request('transition.set', [transition.id, scenes[0].id]);
+    session.request('global.setOutputSource', [0, transition.id]);
+    const canvas = createVideoFacade(session).VideoFactory.create();
+    canvas.video = {
+      fpsNum: 30, fpsDen: 1, fpsType: 2, baseWidth: 320, baseHeight: 180,
+      outputWidth: 320, outputHeight: 180, outputFormat: 2, colorspace: 2, range: 1, scaleType: 2,
+    };
+    const outputs = createOutputFacade(session);
+    outputs.OBS_service_setVideoInfo(canvas, 'default');
+    const signals = [];
+    outputs.OBS_service_connectOutputSignals(info => signals.push(info));
+    outputs.OBS_service_startRecording();
+    await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'start'), 'Motion recording start');
+    await delay(1000);
+    assert.equal(session.request('transition.start', [transition.id, 2000, scenes[1].id]), true);
+    await delay(3000);
+    outputs.OBS_service_stopRecording();
+    await waitFor(() => signals.some(info => info.type === 'recording' && info.signal === 'stop'), 'Motion recording stop');
+    const pixels = execFileSync(path.join(runtime, 'ffmpeg.exe'), [
+      '-v', 'error', '-xerror', '-i', outputs.OBS_service_getLastRecording(),
+      '-vf', 'crop=320:2:0:78', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
+    ], { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true });
+    const frameSize = 320 * 2 * 3;
+    assert.equal(pixels.length % frameSize, 0);
+    const positions = [];
+    for (let offset = 0; offset < pixels.length; offset += frameSize) {
+      const red = [];
+      for (let x = 0; x < 320; x++) {
+        const [r, g, b] = pixels.subarray(offset + x * 3, offset + x * 3 + 3);
+        if (r > 200 && g < 40 && b < 40) red.push(x);
+      }
+      assert.ok(red.length >= 30 && red.length <= 45, `Motion must preserve square width: ${red.length}`);
+      positions.push(red.reduce((sum, x) => sum + x, 0) / red.length - 19.5);
+    }
+    assert.ok(positions.length >= 120, `Insufficient Motion frames: ${positions.length}`);
+    assert.ok(positions.slice(0, 15).every(x => Math.abs(x) < 3), 'Motion must start at the saved source position');
+    assert.ok(positions.slice(-15).every(x => Math.abs(x - 240) < 3), 'Motion must finish at the saved target position');
+    const moving = positions.filter(x => x > 5 && x < 235);
+    assert.ok(moving.length >= 40, `Motion must render intermediate positions, not a cut: ${moving.length}`);
+    assert.ok(new Set(moving.map(Math.round)).size >= 30, 'Motion must continuously move the source');
+    const first = positions.findIndex(x => x > 3);
+    const last = positions.findIndex(x => x > 237);
+    const midpoint = positions[Math.round((first + last) / 2)];
+    assert.ok(midpoint > 75 && midpoint < 110, `Saved Bezier x=0.25 must affect rendering (linear midpoint is 120): ${midpoint}`);
+    assert.deepEqual(callbackErrors, []);
+    assert.ok(signals.every(info => info.code === 0), JSON.stringify(signals));
+    outputs.OBS_service_removeCallback();
+    session.request('backend.destroy', []);
+  } finally {
+    session.close();
+    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test('Fade renders intermediate pixels and cut switches without blended frames', { timeout: 30000 }, async () => {
   const fixtureRoot = path.resolve(__dirname, '..', 'build', 'output-fixtures');
   mkdirSync(fixtureRoot, { recursive: true });

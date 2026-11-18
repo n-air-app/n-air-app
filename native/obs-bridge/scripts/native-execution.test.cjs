@@ -47,9 +47,15 @@ function fixture(t) {
     'native/obs-bridge/plugins/obs-bridge-plugins.js',
     'native/obs-bridge/plugins/common/stock-parent-inputs.json', 'native/obs-bridge/plugins/plugins-build.cmake',
     'native/obs-bridge/plugins/ndi/inputs.json', 'native/obs-bridge/plugins/ndi/plugin.cjs',
-    'native/obs-bridge/plugins/ndi/build.cmake', 'native/obs-bridge/plugins/ndi/safety.patch.json',
+    'native/obs-bridge/plugins/ndi/build.cmake', 'native/obs-bridge/plugins/ndi/README.md',
     'native/obs-bridge/plugins/motion/inputs.json', 'native/obs-bridge/plugins/motion/plugin.cjs',
-    'native/obs-bridge/plugins/motion/build.cmake', 'native/obs-bridge/plugins/motion/stock.patch.json']) write(path.join(root, relative));
+    'native/obs-bridge/plugins/motion/build.cmake', 'native/obs-bridge/plugins/motion/README.md',
+    'native/obs-bridge/plugins/motion/source/LICENSE',
+    'native/obs-bridge/plugins/motion/source/helper.c', 'native/obs-bridge/plugins/motion/source/helper.h',
+    'native/obs-bridge/plugins/motion/source/motion-transition.c',
+    'native/obs-bridge/plugins/motion/source/data/locale/en-US.ini',
+    'native/obs-bridge/plugins/motion/source/data/locale/zh-TW.ini',
+    ...common.recipePaths('setup')]) write(path.join(root, relative));
   for (const name of ['cmake.exe', 'ctest.exe', 'ninja.exe', 'cl.exe', 'node.exe']) write(path.join(tools, name));
   write(path.join(inputs, 'inputs.cmake'));
   const selection = {

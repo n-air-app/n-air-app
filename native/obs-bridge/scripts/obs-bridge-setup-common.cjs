@@ -283,10 +283,20 @@ const recipes = {
     'native/obs-bridge/plugins/common/plugin-source-common.cjs', 'native/obs-bridge/plugins/common/plugin-build-common.cmake',
     'native/obs-bridge/plugins/plugins-build.cmake', 'native/obs-bridge/plugins/common/stock-parent-inputs.json',
     'native/obs-bridge/plugins/ndi/inputs.json', 'native/obs-bridge/plugins/ndi/plugin.cjs',
-    'native/obs-bridge/plugins/ndi/build.cmake', 'native/obs-bridge/plugins/ndi/safety.patch.json',
+    'native/obs-bridge/plugins/ndi/build.cmake', 'native/obs-bridge/plugins/ndi/README.md',
     'native/obs-bridge/plugins/motion/inputs.json', 'native/obs-bridge/plugins/motion/plugin.cjs',
-    'native/obs-bridge/plugins/motion/build.cmake', 'native/obs-bridge/plugins/motion/stock.patch.json',
+    'native/obs-bridge/plugins/motion/build.cmake', 'native/obs-bridge/plugins/motion/README.md',
+    'native/obs-bridge/plugins/motion/source/LICENSE',
+    'native/obs-bridge/plugins/motion/source/helper.c', 'native/obs-bridge/plugins/motion/source/helper.h',
+    'native/obs-bridge/plugins/motion/source/motion-transition.c',
+    'native/obs-bridge/plugins/motion/source/data/locale/en-US.ini',
+    'native/obs-bridge/plugins/motion/source/data/locale/zh-TW.ini',
     'native/obs-bridge/plugins/rtvc/deploy.cjs', 'native/obs-bridge/plugins/spout/deploy.cjs',
+    'native/obs-bridge/plugins/spout/inputs.json', 'native/obs-bridge/plugins/spout/build.cmake',
+    'native/obs-bridge/plugins/spout/README.md', 'native/obs-bridge/plugins/spout/source/LICENSE',
+    'native/obs-bridge/plugins/spout/source/win-spout.cpp', 'native/obs-bridge/plugins/spout/source/win-spout-source.cpp',
+    'native/obs-bridge/plugins/spout/source/win-spout.h',
+    'native/obs-bridge/plugins/spout/source/data/locale/en-US.ini', 'native/obs-bridge/plugins/spout/source/data/locale/zh-CN.ini',
     'native/obs-bridge/official/obs-official-config.cjs', 'native/obs-bridge/scripts/node-runtime-policy.cjs'],
   pthread: ['native/obs-bridge/official/setup-obs-official.cjs', 'native/obs-bridge/scripts/obs-bridge-setup-common.cjs', 'native/obs-bridge/plugins/obs-bridge-plugins.js',
     'native/obs-bridge/official/obs-official-config.cjs', 'native/obs-bridge/scripts/node-runtime-policy.cjs'],
@@ -301,7 +311,8 @@ const recipes = {
 };
 function recipePaths(kind) {
   if (!Object.hasOwn(recipes, kind)) throw new Error('Unknown Node recipe');
-  return [...recipes[kind]];
+  return [...recipes[kind], ...(kind === 'setup' ? require('../plugins/ndi/inputs.json').files
+    .map(file => `native/obs-bridge/plugins/ndi/source/${file}`) : [])];
 }
 function recipe(kind, repositoryRoot = root) {
   const files = recipePaths(kind);

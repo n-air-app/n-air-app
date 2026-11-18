@@ -62,6 +62,9 @@ file(GLOB_RECURSE official_plugin_recipe_dependencies CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.json"
   "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.js"
   "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.cjs"
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/motion/source/*"
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/spout/source/*"
+  "${CMAKE_CURRENT_LIST_DIR}/../plugins/ndi/source/*"
   "${CMAKE_CURRENT_LIST_DIR}/../plugins/*.cmake")
 list(FILTER official_plugin_recipe_dependencies EXCLUDE REGEX "\\.test\\.")
 list(APPEND official_input_dependencies ${official_recipe_dependencies}
