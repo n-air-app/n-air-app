@@ -5,10 +5,8 @@ const crypto = require('node:crypto');
 
 const root = path.resolve(__dirname, '../../..');
 const pluginData = path.join(root, 'native', 'obs-bridge', 'plugins');
-const pinsPath = path.join(pluginData, 'common', 'stock-parent-inputs.json');
 const buildRecipePath = path.join(pluginData, 'plugins-build.cmake');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const sourceCommon = require('./common/plugin-source-common.cjs');
 const deploymentCommon = require('./common/plugin-deploy-common.cjs');
 const setupCommon = require('../scripts/obs-bridge-setup-common.cjs');
 const registryPath = path.join(pluginData, 'deploy-registry.json');
@@ -77,7 +75,7 @@ const implementations = () => readRegistry().plugins.flatMap(definition => {
   if (!definition.provider) return [];
   const implementation = require(providerPath(definition));
   if (typeof implementation.inputs !== 'function') return [];
-  const required = ['compiled', 'verifySource', 'acquireSource', 'derive', 'assets'];
+  const required = ['compiled', 'verifySource', 'acquireSource', 'derive', 'assets', 'sourceDirectory'];
   if (required.some(method => typeof implementation[method] !== 'function')) {
     fail(`incomplete source plugin provider: ${definition.name}`);
   }
@@ -101,25 +99,19 @@ function safeTarget(runtime, relative) {
 }
 
 function pins() {
-  helpers().assertPlain(pinsPath);
-  const value = json(pinsPath);
   const plugins = pluginPins();
-  if (value.schema !== 1 || value.releaseReady !== false || !value.baselineParent || !plugins.length
+  if (!plugins.length
     || new Set(plugins.map(plugin => plugin.name)).size !== plugins.length) fail('invalid pins');
-  return { ...value, plugins };
+  return { schema: 2, releaseReady: false, plugins };
 }
 
 function verifySources(inputs) {
   const manifest = pins();
-  const parent = path.join(inputs, 'plugins-parent');
-  if (implementations().some(({ implementation }) => !implementation.sourceDirectory)) sourceCommon.verifyParent(inputs, manifest.baselineParent);
-  for (const { implementation } of implementations()) implementation.verifySource(inputs, parent);
+  for (const { implementation } of implementations()) implementation.verifySource(inputs);
   return manifest;
 }
 
 function acquire(inputs) {
-  const manifest = pins();
-  if (implementations().some(({ implementation }) => !implementation.sourceDirectory)) sourceCommon.acquire(inputs, 'plugins-parent', manifest.baselineParent, true);
   for (const { implementation } of implementations()) implementation.acquireSource(inputs);
   return verifySources(inputs);
 }
@@ -133,12 +125,9 @@ function derive(inputs, binary, create = true) {
   const directory = path.join(binary, 'official-plugin-sources');
   const owners = implementations().map(({ implementation }) => implementation.derive(inputs, binary, create));
   const names = pins().plugins.map(plugin => plugin.name).sort();
-  const derivedNames = implementations().filter(({ implementation }) => !implementation.sourceDirectory)
-    .map(({ definition }) => definition.name);
   // Historical derived trees are retained, but repository providers never load them.
   const present = fs.existsSync(directory) ? (helpers().assertPlain(directory, true), fs.readdirSync(directory)) : [];
   if (owners.map(owner => owner.plugin).sort().join('/') !== names.join('/')
-    || derivedNames.some(name => !present.includes(name))
     || present.some(name => !names.includes(name))) fail('derived source registry mismatch');
   return owners;
 }
@@ -158,11 +147,9 @@ function origin(inputs, runtime) {
     || pthreadReceipt.generatorSha256 !== pthreadReceipt.generatorRecipe.files[0].sha256) fail('pthread origin mismatch');
   const { toolchain } = json(path.join(root, 'native', 'obs-bridge', 'official', 'obs-official-inputs.json'));
   const providers = implementations();
-  return { schema: 2, sources: manifest, pinsSha256: digestFile(pinsPath),
-    parentInventorySha256: implementations().some(({ implementation }) => !implementation.sourceDirectory)
-      ? hash(Buffer.from(JSON.stringify(list(path.join(inputs, 'plugins-parent'))))) : null,
-    sourceInventories: providers.map(({ definition, implementation }) => hash(Buffer.from(JSON.stringify(list(
-      implementation.sourceDirectory ? implementation.sourceDirectory() : path.join(inputs, `${definition.name}-source`),
+  return { schema: 3, sources: manifest,
+    sourceInventories: providers.map(({ implementation }) => hash(Buffer.from(JSON.stringify(list(
+      implementation.sourceDirectory(),
     ))))),
     derivedInventorySha256: hash(Buffer.from(JSON.stringify(derived))),
     patches: providers.flatMap(({ definition, implementation }) => implementation.patchPath
@@ -181,7 +168,7 @@ function origin(inputs, runtime) {
         inputsSha256: digestFile(pluginInputsPath(definition)),
       })),
       shared: ['common/asset-receipt.js', 'common/plugin-source-common.cjs',
-        'common/plugin-deploy-common.cjs', 'common/stock-parent-inputs.json'].map(file => ({
+        'common/plugin-deploy-common.cjs'].map(file => ({
         path: file, sha256: digestFile(path.join(pluginData, file)),
       })),
     }))),
@@ -360,9 +347,7 @@ function record(inputs, runtime) {
 }
 
 function sourceNames() {
-  const names = implementations().filter(({ implementation }) => !implementation.sourceDirectory)
-    .map(({ definition }) => `${definition.name}-source`);
-  return names.length ? ['plugins-parent', ...names] : [];
+  return [];
 }
 
 module.exports = { pins, sourceNames,

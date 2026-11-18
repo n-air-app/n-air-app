@@ -205,6 +205,11 @@ function expectedRuntime(inputs, pins) {
   };
   for (const file of pins.dependencyExecutables) add(path.join(deps, 'bin', file), `bin/64bit/${file}`);
   const preview = readJson(path.join(root, 'native', 'obs-bridge', 'official', 'obs-upstream-preview-inputs.json'));
+  if (preview.storage !== 'repository') fail('preview resources must be repository-owned');
+  const setup = require('../scripts/obs-bridge-setup-common.cjs');
+  for (const spec of preview.files) {
+    setup.assertDownload(path.join(root, 'native', 'obs-bridge', 'official', 'preview-resources', setup.relative(spec.destination)), spec.sha256, spec.bytes);
+  }
   for (const spec of preview.files) add(path.join(inputs, 'preview-resources', spec.destination),
     spec.destination.endsWith('LICENSE') ? `licenses/preview-${spec.destination}` : `bin/64bit/resources/${spec.destination}`, spec);
   for (const entry of inventory(path.join(deps, 'licenses'))) add(entry.from, `licenses/prebuilt/${entry.path}`);

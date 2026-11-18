@@ -185,6 +185,11 @@ Streamlabs Motion checkout or derives patched sources. Spout input and NDI now
 also build from repository-managed upstream sources; their `inputs.json` and
 plugin READMEs define the origins and adaptations. Spout2 SDK is acquired independently;
 NDI Runtime remains external. Historical inputs/derived sources/receipts are preserved.
+The obsolete Streamlabs parent manifest/acquisition/gitlink verification is removed;
+plugin origin schema 3 binds repository providers without parent metadata. Old strict
+provenance is not rewritten or accepted as the new origin.
+Preview PNGs and their licenses are repository-owned under official/preview-resources;
+setup validates/copies them without network acquisition. Manifest URLs are provenance only.
 Development compilation, plugin lifecycle and synthetic video/audio reception tests
 passed. An explicitly authorized real camera recording/decode and camera-to-Spout
 120-frame pixel comparison passed without retaining images. N Air startup, source

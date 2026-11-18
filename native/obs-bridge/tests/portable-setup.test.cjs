@@ -620,48 +620,81 @@ test('fresh OBS acquisition keeps mode 120000 plain and recursive Git clean desp
   });
 }));
 
-test('fresh plugin init persists plain Git links and recursive submodule configuration', windows, () => fixture(directory => {
-  const { git, parent, middle } = gitAcquisitionFixture(directory);
-  const parentPinsPath = path.resolve(__dirname, '../plugins/common/stock-parent-inputs.json');
-  const ndiPinsPath = path.resolve(__dirname, '../plugins/ndi/inputs.json');
-  const motionPinsPath = path.resolve(__dirname, '../plugins/motion/inputs.json');
-  const parentPins = require(parentPinsPath);
-  const ndiPins = require(ndiPinsPath);
-  const motionPins = require(motionPinsPath);
-  const manifests = new Map([
-    [parentPinsPath, { ...parentPins, baselineParent: { ...parentPins.baselineParent,
-      repository: parent.repository, revision: parent.commit } }],
-    [ndiPinsPath, { ...ndiPins, repository: middle.repository, revision: middle.commit, gitlink: 'module' }],
-    [motionPinsPath, { ...motionPins, repository: middle.repository, revision: middle.commit, gitlink: 'other' }],
-  ]);
+test('independent SDK init persists plain Git links and recursive submodule configuration', windows, () => fixture(directory => {
+  const { git, middle } = gitAcquisitionFixture(directory);
+  const spec = { repository: middle.repository, revision: middle.commit };
   const inputs = path.join(directory, 'inputs');
   fs.mkdirSync(inputs);
-  const modulePath = require.resolve('../plugins/obs-bridge-plugins');
-  const modulePaths = [modulePath, require.resolve('../plugins/common/plugin-source-common.cjs'),
-    require.resolve('../plugins/ndi/plugin.cjs'), require.resolve('../plugins/motion/plugin.cjs')];
-  const cached = new Map(modulePaths.map(file => [file, require.cache[file]]));
-  patch(fs, 'readFileSync', read => function (file, ...args) {
-    return manifests.has(file) ? JSON.stringify(manifests.get(file)) : read.call(fs, file, ...args);
-  }, () => patch(childProcess, 'execFileSync', exec => (program, args, options) => {
+  const modulePath = require.resolve('../plugins/common/plugin-source-common.cjs');
+  const cached = require.cache[modulePath];
+  patch(childProcess, 'execFileSync', exec => (program, args, options) => {
     if (program !== 'git.exe') return exec(program, args, options);
     return args[0] === '-C' ? git(args[1], args.slice(2)) : git(directory, args);
   }, () => {
-    for (const file of modulePaths) delete require.cache[file];
+    delete require.cache[modulePath];
     try {
       const api = require(modulePath);
-      api.acquire(inputs);
-      for (const name of api.sourceNames()) {
-        assertPlainGitLinks(git, path.join(inputs, name), name === 'plugins-parent' ? [] : ['nested']);
-      }
+      api.acquire(inputs, 'spout-sdk', spec);
+      assertPlainGitLinks(git, path.join(inputs, 'spout-sdk'), ['nested']);
+      api.verifyCheckout(path.join(inputs, 'spout-sdk'), spec);
       const before = common.inventory(inputs);
-      api.acquire(inputs);
+      api.acquire(inputs, 'spout-sdk', spec);
       assert.deepEqual(common.inventory(inputs), before);
     } finally {
-      for (const [file, module] of cached) {
-        if (module) require.cache[file] = module;
-      }
+      delete require.cache[modulePath];
+      if (cached) require.cache[modulePath] = cached;
     }
-  }));
+  });
+}));
+
+test('preview acquisition ignores historical cache bytes and never downloads preview assets', () => fixture(directory => {
+  const preview = require('../official/obs-upstream-preview-inputs.json');
+  const inputs = path.join(directory, 'inputs');
+  const cache = path.join(inputs, 'cache');
+  fs.mkdirSync(cache, { recursive: true });
+  for (const spec of preview.files) fs.writeFileSync(path.join(cache, spec.file), 'historical bytes');
+  const before = common.inventory(cache);
+  const downloads = [];
+  const plugins = require('../plugins/obs-bridge-plugins');
+  patch(plugins, 'downloadSpecs', () => () => [], () => {
+    patch(common, 'download', () => (spec, actualCache, options) => {
+      assert.equal(actualCache, cache);
+      assert.equal(options.offline, true);
+      assert.ok(!preview.files.some(file => file.file === spec.file));
+      downloads.push(spec.file);
+    }, () => official.prepareCache({ root: directory, inputsDirectory: inputs,
+      pins: { runtime: { file: 'runtime.zip' }, dependencies: { prebuilt: { file: 'prebuilt.zip' }, qt6: { file: 'qt6.zip' } } },
+      shared: { json: { file: 'json.hpp' }, node: { sdkVersion: '24.22.1' } },
+      preview, rtvc: { inputIdentity: { downloads: [] } }, offline: true }));
+  });
+  assert.deepEqual(downloads, ['runtime.zip', 'prebuilt.zip', 'qt6.zip', 'json.hpp']);
+  assert.deepEqual(common.inventory(cache), before);
+}));
+
+test('repository preview resources copy offline, reject tampering and preserve existing receipts', () => fixture(directory => {
+  const preview = require('../official/obs-upstream-preview-inputs.json');
+  const inputs = path.join(directory, 'inputs');
+  fs.mkdirSync(inputs);
+  const sourceRoot = path.join(directory, 'native/obs-bridge/official/preview-resources');
+  fs.mkdirSync(sourceRoot, { recursive: true });
+  const realRoot = path.resolve(__dirname, '../../..');
+  for (const spec of preview.files) fs.copyFileSync(path.join(realRoot, 'native/obs-bridge/official/preview-resources', spec.destination), path.join(sourceRoot, spec.destination));
+  patch(common, 'download', () => () => { throw new Error('Unexpected preview download'); }, () => {
+    const target = official.previewResources(directory, inputs, preview);
+    for (const spec of preview.files) common.assertDownload(path.join(target, spec.destination), spec.sha256, spec.bytes);
+    const before = common.inventory(inputs);
+    official.previewResources(directory, inputs, preview);
+    assert.deepEqual(common.inventory(inputs), before);
+    const file = preview.files[0].destination;
+    fs.writeFileSync(path.join(sourceRoot, file), 'tampered');
+    assert.throws(() => official.previewResources(directory, inputs, preview), /pin mismatch/i);
+    fs.unlinkSync(path.join(sourceRoot, file));
+    assert.throws(() => official.previewResources(directory, inputs, preview), { code: 'ENOENT' });
+    assert.throws(() => official.previewResources(directory, inputs, { ...preview,
+      files: [{ ...preview.files[0], destination: '../outside.png' }] }), /unsafe/i);
+    assert.deepEqual(common.inventory(inputs), before);
+    assert.equal(fs.existsSync(path.join(target, file)), true);
+  });
 }));
 
 test('verified runtime helper diagnostics do not contaminate the returned path', () => fixture(directory => {

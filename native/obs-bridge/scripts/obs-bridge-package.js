@@ -251,7 +251,6 @@ function prepareOfficialPackage(build, runtime, options) {
     add(path.join(root, 'native', 'obs-bridge', 'official', file), path.join('licenses', 'build-inputs', file));
   }
   for (const file of [
-    'plugins/common/stock-parent-inputs.json',
     'plugins/deploy-registry.json',
     'plugins/ndi/inputs.json',
     'plugins/motion/inputs.json',

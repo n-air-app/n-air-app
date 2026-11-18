@@ -202,6 +202,14 @@ Spout 入力は Off-World-Live、NDI は DistroAV の固定 upstream ソース�
 出典・取り込み範囲・互換変更は [Spout README](../native/obs-bridge/plugins/spout/README.md) と
 [NDI README](../native/obs-bridge/plugins/ndi/README.md)、pin は各 `inputs.json` が正本です。
 Motion を含む3本体は Streamlabs 親 checkout/gitlink をビルド入力にしません。
+旧親 manifest の必須読込、取得・gitlink 検証、provenance と配布 notices の参照も撤去しました。
+plugin origin は schema 3 とし、各 provider の source inventory と recipe を検証します。
+旧 provenance は現在の origin と一致しないため strict 検証では拒否されます。
+既存入力・checkout・receipt の内容を書き換えて移行することはありません。
+プレビュー PNG 3点と OSN/Roboto license はリポジトリ内
+[preview-resources](../native/obs-bridge/official/preview-resources/) に保持します。
+setup は固定サイズ/hash を検証してローカルコピーし、外部 URL から取得しません。
+manifest の URL は出典記録として残し、既存キャッシュと component receipt は変更しません。
 Spout2 SDK は独立した `spout-sdk` checkout/receipt で取得し、NDI Runtime は外部のままです。
 NDI は Qt/frontend を使わない入口に置き換え、安全性修正を直接ソースへ保持します。
 保存 ID・設定互換を維持し、旧 checkout・派生ソース・receipt は書き換えません。

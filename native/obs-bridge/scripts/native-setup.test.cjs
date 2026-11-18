@@ -197,7 +197,6 @@ test('Node recipes bind actual generators/shared modules and reject altered auth
   assert.equal(common.recipe('setup').files.some(file => file.path === 'native/obs-bridge/plugins/rtvc/deploy.cjs'), true);
   assert.equal(common.recipe('setup').files.some(file => file.path === 'native/obs-bridge/plugins/obs-bridge-plugins.js'), true);
   for (const file of [
-    'native/obs-bridge/plugins/common/stock-parent-inputs.json',
     'native/obs-bridge/plugins/common/plugin-source-common.cjs',
     'native/obs-bridge/plugins/ndi/inputs.json',
     'native/obs-bridge/plugins/ndi/plugin.cjs',

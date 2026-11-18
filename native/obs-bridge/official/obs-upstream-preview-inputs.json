@@ -1,5 +1,6 @@
 {
   "source": "https://github.com/streamlabs/obs-studio-node/tree/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources",
+  "storage": "repository",
   "files": [
     { "file": "preview-roboto.png", "destination": "roboto.png", "url": "https://raw.githubusercontent.com/streamlabs/obs-studio-node/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources/roboto.png", "bytes": 4373, "sha256": "511ad4054a251f37470c595037702bfbb288cc09ecdcb343f014727e788dd393" },
     { "file": "preview-overflow-night-mode.png", "destination": "overflow-night-mode.png", "url": "https://raw.githubusercontent.com/streamlabs/obs-studio-node/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources/overflow-night-mode.png", "bytes": 345, "sha256": "a897330611e0445c7296468035d7e8ba2bba8581e3c3a8dc4a9d69775e676889" },

@@ -419,7 +419,6 @@ test('deployment omits OBS frontend UI and symbols only after full verification 
 test('official package plan retains plugin registry, input pins and owned patches as build notices', () => {
   const plan = prepare();
   for (const file of [
-    'plugins/common/stock-parent-inputs.json',
     'plugins/deploy-registry.json',
     'plugins/ndi/inputs.json',
     'plugins/motion/inputs.json',

@@ -49,24 +49,6 @@ beforeEach(() => {
   inputs = path.join(base, 'inputs');
   binary = path.join(base, 'build');
   runtime = path.join(binary, 'official-runtime');
-  for (const [name, spec] of [['plugins-parent', pins.baselineParent], ...pins.plugins
-    .filter(plugin => plugin.source !== 'repository').map(plugin => [`${plugin.name}-source`, plugin])]) {
-    const directory = path.join(inputs, name);
-    put(path.join(directory, 'LICENSE'), 'notice');
-    put(`${directory}.receipt.json`, JSON.stringify({ source: spec, files: official.spoutSourceInventory(directory) }));
-  }
-  execFileSync.mockImplementation((_program, args) => {
-    const directory = args[1];
-    const command = args[2];
-    const spec = directory.endsWith('plugins-parent') ? pins.baselineParent : pins.plugins.find(plugin => directory.endsWith(`${plugin.name}-source`));
-    if (command === 'rev-parse') return spec.revision;
-    if (command === 'remote') return spec.repository;
-    if (command === 'ls-tree') {
-      const plugin = pins.plugins.find(plugin => plugin.gitlink === args[4]);
-      return `160000 commit ${plugin.revision}\t${plugin.gitlink}`;
-    }
-    return '';
-  });
   put(path.join(inputs, 'sdk/include/obs.h'), 'stock SDK');
   put(path.join(inputs, 'plugin-pthread/w32-pthreads.lib'), 'export library');
   const pthreadFiles = official.spoutSourceInventory(path.join(inputs, 'plugin-pthread'));
@@ -84,6 +66,8 @@ afterEach(() => {
 });
 
 test('repository providers never acquire or use historical Streamlabs inputs', () => {
+  put(path.join(inputs, 'plugins-parent/legacy'), 'preserved parent');
+  put(path.join(inputs, 'plugins-parent.receipt.json'), 'historical parent receipt');
   put(path.join(inputs, 'ndi-source/legacy'), 'preserved');
   put(path.join(inputs, 'ndi-source.receipt.json'), 'historical receipt');
   const before = official.spoutSourceInventory(inputs);
@@ -92,6 +76,10 @@ test('repository providers never acquire or use historical Streamlabs inputs', (
   expect(execFileSync).not.toHaveBeenCalled();
   expect(plugins.sourceNames()).toEqual([]);
   expect(official.spoutSourceInventory(inputs)).toEqual(before);
+  const receipt = plugins.origin(inputs, runtime);
+  expect(receipt.sources).not.toHaveProperty('baselineParent');
+  expect(receipt).not.toHaveProperty('pinsSha256');
+  expect(receipt).not.toHaveProperty('parentInventorySha256');
 });
 
 test('uses repository Motion sources without acquiring or rewriting historical Motion trees', () => {
@@ -315,8 +303,7 @@ test.each([false, true])('actual record CLI uses plugin-only verification (stale
   // validation real and reject whole-runtime verification/copy/swap calls.
   const preload = path.join(base, 'cli-preload.cjs');
   put(preload, `
-const pins = ${JSON.stringify(pins)};
-require('node:child_process').execFileSync = ${execFileSync.getMockImplementation().toString()};
+require('node:child_process').execFileSync = () => { throw new Error('unexpected source acquisition'); };
 const official = require(${JSON.stringify(require.resolve('../official/obs-bridge-official'))});
 let calls = 0;
 official.verifyOfficialRuntime = () => {

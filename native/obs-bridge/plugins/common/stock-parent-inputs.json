@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "releaseReady": false,
-  "baselineParent": {
-    "repository": "https://github.com/streamlabs/obs-studio",
-    "revision": "a14a0c90dd99ddc25d3079362bc18f2282560518"
-  }
-}

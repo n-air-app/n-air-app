@@ -86,9 +86,9 @@ function runtimeStage({ inputsDirectory, binaryDirectory }) {
 function prepareCache({ root, inputsDirectory, pins, shared, preview, rtvc, offline }) {
   const cache = path.join(inputsDirectory, 'cache'); common.assertNoLinks(cache); fs.mkdirSync(cache, { recursive: true });
   const specs = [pins.runtime, pins.dependencies.prebuilt, pins.dependencies.qt6, shared.json,
-    ...preview.files, ...rtvc.inputIdentity.downloads, ...plugins.downloadSpecs()];
+    ...rtvc.inputIdentity.downloads, ...plugins.downloadSpecs()];
   const version = shared.node.sdkVersion;
-  const names = [...specs.map(spec => spec.file), `node-${version}-SHASUMS256.txt`, `node-${version}-node-v${version}-headers.tar.gz`, `node-${version}-win-x64-node.lib`];
+  const names = [...specs.map(spec => spec.file), ...preview.files.map(spec => spec.file), `node-${version}-SHASUMS256.txt`, `node-${version}-node-v${version}-headers.tar.gz`, `node-${version}-win-x64-node.lib`];
   if (new Set(names.map(name => name.toLowerCase())).size !== names.length) throw new Error('Duplicate official cache filename');
   const allowed = new Set(names.flatMap(name => [name, `${name}.download`, `${name}.headers.download`, `${name}.size.json`, `${name}.receipt.json`]));
   common.assertTree(cache);
@@ -134,6 +134,23 @@ function prepareCache({ root, inputsDirectory, pins, shared, preview, rtvc, offl
     console.log(`[native:setup] 取得・キャッシュ検証完了: ${spec.file}`);
   }
   return cache;
+}
+function previewResources(root, inputsDirectory, preview) {
+  if (preview.storage !== 'repository') throw new Error('Preview resources must be repository-owned');
+  const source = path.join(root, 'native', 'obs-bridge', 'official', 'preview-resources');
+  for (const spec of preview.files) {
+    common.assertDownload(path.join(source, common.relative(spec.destination)), spec.sha256, spec.bytes);
+  }
+  const directory = common.component(inputsDirectory, 'preview-resources', stage => {
+    for (const spec of preview.files) {
+      const relative = common.relative(spec.destination);
+      const target = path.join(stage, relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(source, relative), target, fs.constants.COPYFILE_EXCL);
+    }
+  });
+  for (const spec of preview.files) common.assertDownload(path.join(directory, spec.destination), spec.sha256, spec.bytes);
+  return directory;
 }
 function sourceTree({ root, inputsDirectory, pins, offline }) {
   const source = path.join(inputsDirectory, 'obs-source'); const receipt = `${source}.receipt.json`; const stage = `${source}.stage`;
@@ -399,9 +416,7 @@ function prepareOfficial(options = {}) {
   const jsonDirectory = common.component(inputsDirectory, 'json', stage => {
     fs.mkdirSync(path.join(stage, 'nlohmann')); fs.copyFileSync(path.join(cache, shared.json.file), path.join(stage, 'nlohmann', 'json.hpp'), fs.constants.COPYFILE_EXCL);
   });
-  common.component(inputsDirectory, 'preview-resources', stage => {
-    for (const spec of preview.files) { const target = path.join(stage, common.relative(spec.destination)); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.copyFileSync(path.join(cache, spec.file), target, fs.constants.COPYFILE_EXCL); }
-  });
+  previewResources(root, inputsDirectory, preview);
   const sdk = common.component(inputsDirectory, 'sdk', stage => {
     const include = path.join(stage, 'include'); const lib = path.join(stage, 'lib'); fs.mkdirSync(include); fs.mkdirSync(lib);
     const headers = common.inventory(path.join(source, 'libobs')).filter(entry => /\.h$/.test(entry.path) && (!entry.path.includes('/') || /^(callback|graphics|media-io|util)\//.test(entry.path)));
@@ -446,7 +461,7 @@ function invokeSetup(options = {}) {
   if (options.supplier && options.supplier !== 'official') throw new Error('Unsupported official setup supplier');
   return prepareOfficial(options);
 }
-module.exports = { invokeSetup, presetDocument, assertIndependentLegacyTrees, atomicJson, runtimeStage, prepareCache, sourceTree, spoutSource, pluginSources };
+module.exports = { invokeSetup, presetDocument, assertIndependentLegacyTrees, atomicJson, runtimeStage, prepareCache, previewResources, sourceTree, spoutSource, pluginSources };
 if (require.main === module) {
   require('./setup-obs-bridge.cjs').main(process.argv.slice(2));
 }
