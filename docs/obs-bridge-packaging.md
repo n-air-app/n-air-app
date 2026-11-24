@@ -735,6 +735,9 @@ hostはVS 2026（18.x）、Windows SDKは10.0.26100.0、CMakeはVS付属の4.1.0
 
 `native:setup`、`native:compile`、`native:test` はNode実装を直接実行します。
 setup内部の取得・SDK準備・RTVC／Spout配置にもPowerShellラッパーを使いません。
+Node SDK の tar 展開は、Git Bash から起動しても `%SystemRoot%\System32\tar.exe` を使用します。
+リポジトリ内の Spout ロケールとライセンス原本は Git 設定にかかわらず LF でチェックアウトし、そのバイト列を検証します。
+旧チェックアウトに CRLF が残っている場合は、新しいチェックアウトでセットアップしてください。
 setupは `--inputs-directory`、`--binary-directory`、`--preset-name`、`--offline` を受け付けます。
 旧 `-InputsDirectory`／`-BinaryDirectory`／`-PresetName`／`-Offline` と
 testの `-TestRegex` は互換エイリアスとして維持します。

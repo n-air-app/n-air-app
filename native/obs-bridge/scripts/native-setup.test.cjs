@@ -1,6 +1,6 @@
 'use strict';
 
-// Offline synthetic fixtures only. Never invoke setup, network, native tools or CMake.
+// Offline synthetic fixtures only. Never invoke full setup, network or CMake.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -88,6 +88,21 @@ test('ZIP extraction validates CRC and rejects traversal before writing', t => {
   assert.deepEqual(fs.readdirSync(target), []);
   const corrupt = zip(['a.dll']); corrupt[35] = 0; fs.writeFileSync(archive, corrupt);
   assert.throws(() => common.extract(archive, target), /CRC/);
+});
+
+test('tar extraction ignores an incompatible tar.exe on PATH', { skip: process.platform !== 'win32' }, t => {
+  const f = fixture(t);
+  const system32 = path.join(process.env.SystemRoot, 'System32');
+  const archive = path.join(f.root, 'headers.tar.gz');
+  const target = path.join(f.root, 'extracted');
+  f.put('input/header.h', 'test header');
+  fs.mkdirSync(target);
+  fs.copyFileSync(path.join(system32, 'where.exe'), path.join(f.root, 'tar.exe'));
+  common.run(path.join(system32, 'tar.exe'), ['-czf', archive, '-C', path.join(f.root, 'input'), 'header.h']);
+  const env = { ...process.env, Path: f.root };
+  common.run(process.execPath, ['-e', 'require(process.argv[1]).extract(process.argv[2], process.argv[3])',
+    require.resolve('./obs-bridge-setup-common.cjs'), archive, target], { cwd: f.root, env });
+  assert.equal(fs.readFileSync(path.join(target, 'header.h'), 'utf8'), 'test header');
 });
 
 test('offline downloads validate exact cached bytes and preserve foreign partials', t => {

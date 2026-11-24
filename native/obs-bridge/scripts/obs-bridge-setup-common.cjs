@@ -256,8 +256,11 @@ function extract(archive, destination, { flatDll = false, inventorySha256 } = {}
   } else {
     // bsdtar verbose type column is checked BEFORE extraction; links, devices,
     // sparse metadata and unknown record formats are not accepted.
-    const names = run('tar.exe', ['-tf', archive]).trimEnd().split(/\r?\n/);
-    const types = run('tar.exe', ['-tvf', archive]).trimEnd().split(/\r?\n/);
+    const windowsRoot = process.env.SystemRoot;
+    if (!windowsRoot || !path.isAbsolute(windowsRoot)) throw new Error('Missing absolute SystemRoot for Windows tar');
+    const tar = path.join(windowsRoot, 'System32', 'tar.exe');
+    const names = run(tar, ['-tf', archive]).trimEnd().split(/\r?\n/);
+    const types = run(tar, ['-tvf', archive]).trimEnd().split(/\r?\n/);
     if (!names.length || types.length !== names.length || types.some(line => !/^[-d]/.test(line))) throw new Error('Unsafe tar record type');
     const seen = new Map();
     for (const [index, name] of names.entries()) {
@@ -269,7 +272,7 @@ function extract(archive, destination, { flatDll = false, inventorySha256 } = {}
       const parts = name.split('/'); parts.pop();
       while (parts.length) { if (seen.get(parts.join('/')) === false) throw new Error('Tar file/parent overlap'); parts.pop(); }
     }
-    run('tar.exe', ['-xf', archive, '-C', destination]);
+    run(tar, ['-xf', archive, '-C', destination]);
   }
   assertTree(destination);
   if (inventorySha256 && hash(Buffer.from(JSON.stringify(inventory(destination)))) !== inventorySha256) throw new Error('Pinned archive inventory mismatch');

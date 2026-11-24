@@ -50,8 +50,8 @@
       "origin": "source",
       "source": "data/locale/en-US.ini",
       "destination": "data/obs-plugins/win-spout/locale/en-US.ini",
-      "size": 684,
-      "sha256": "74b440766e7146d263b870dd4a0ae742d6b7be9c446d379e84a15355f21f62c2"
+      "size": 665,
+      "sha256": "fc738a8b22c505aab59ff4d487997328f6dd2112b67929d7898f0f25fafef61b"
     },
     {
       "origin": "source",
