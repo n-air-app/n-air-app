@@ -1914,6 +1914,14 @@ namespace
     RealtimeWorkQueue &operator=(const RealtimeWorkQueue &) = delete;
   };
 }
+// Same as OBS Studio's obs64.exe (UI/obs-app.cpp): ask hybrid-GPU drivers
+// (NVIDIA Optimus / AMD PowerXpress) to run this process on the discrete GPU.
+// The drivers read these exports from the process executable, so they must be
+// defined in obs_backend.exe itself. Without them DXGI enumerates the iGPU as
+// adapter 0, and libobs plus the stock NVENC texture encoder (which opens its
+// own D3D11 device on adapter 0) end up on a GPU that cannot encode.
+extern "C" __declspec(dllexport) DWORD NvOptimusEnablement = 1;
+extern "C" __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 int main()
 {
   bridge_crash::Install();
