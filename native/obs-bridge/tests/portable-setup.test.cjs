@@ -436,13 +436,13 @@ test('legacy preset replacement requires independent trees without modifying the
   assert.throws(() => official.assertIndependentLegacyTrees(document, 'obs-bridge-official', directory, freshInputs, freshBinary), /paths are missing/);
 }));
 
-test('tar traversal, links, duplicates and file/parent overlaps fail before extraction', () => fixture(directory => {
+test('tar traversal, links, duplicates and file/parent overlaps fail before extraction', windows, () => fixture(directory => {
   for (const [names, types] of [['../outside.txt\n', '- regular\n'], ['link\n', 'l symlink\n'],
     ['a\nA\n', '- regular\n- regular\n'], ['a\na/b\n', '- regular\n- regular\n'],
     ['a:stream\n', '- regular\n'], ['CON.dll\n', '- regular\n']]) {
     const calls = [];
     mockCommands((executable, args, options) => {
-      assert.equal(executable, 'tar.exe');
+      assert.equal(executable, path.join(process.env.SystemRoot, 'System32', 'tar.exe'));
       assert.equal(options.shell, false);
       calls.push(args[0]);
       assert.ok(['-tf', '-tvf'].includes(args[0]), 'Extraction must not run');
