@@ -710,6 +710,29 @@ function initialize() {
       mainWindow.maximize();
     }
     mainWindow.removeMenu();
+
+    const rendererCrashState = { handling: false };
+
+    // Pre-initialize the child window before loading mainWindow URL
+    // to avoid race condition where renderer calls getWindowIds before childWindow exists (N-AIR-APP-GRZ)
+    childWindow = new BrowserWindow({
+      parent: mainWindow,
+      minimizable: false,
+      show: false,
+      frame: false,
+      backgroundColor: '#17242D',
+      webPreferences: {
+        nodeIntegration: true,
+        contextIsolation: false,
+        ...(devHostsPartition ? { partition: devHostsPartition } : {}),
+      },
+    });
+
+    remote.enable(childWindow.webContents);
+    watchBridgeRenderer(childWindow, 'child');
+
+    childWindow.removeMenu();
+
     mainWindow.loadURL(`${global.indexUrl}?windowId=main`);
 
     // Open DevTools in development mode if configured
@@ -739,7 +762,6 @@ function initialize() {
     mainWindow.webContents.on('render-process-gone', (event, details) => {
       console.error('[RENDERER] render-process-gone:', JSON.stringify(details));
     });
-    const rendererCrashState = { handling: false };
     function watchBridgeRenderer(window, windowId) {
       if (process.env.NAIR_OBS_BACKEND !== 'bridge') return;
       bridgeCrash.watchRenderer(window, {
@@ -849,25 +871,6 @@ function initialize() {
       // setTimeout でイベントループに逃がし送信完了の猶予を与える。
       exitWithCrashHandlerCleanup();
     });
-
-    // Pre-initialize the child window
-    childWindow = new BrowserWindow({
-      parent: mainWindow,
-      minimizable: false,
-      show: false,
-      frame: false,
-      backgroundColor: '#17242D', // これいる?
-      webPreferences: {
-        nodeIntegration: true,
-        contextIsolation: false,
-        ...(devHostsPartition ? { partition: devHostsPartition } : {}),
-      },
-    });
-
-    remote.enable(childWindow.webContents);
-    watchBridgeRenderer(childWindow, 'child');
-
-    childWindow.removeMenu();
 
     // The child window is never closed, it just hides in the
     // background until it is needed.
