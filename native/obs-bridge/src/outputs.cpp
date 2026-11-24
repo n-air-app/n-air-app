@@ -1,6 +1,7 @@
 #include "obs-adapter.hpp"
 #include "outputs.hpp"
 #include "encoder-config.hpp"
+#include "output-signal.hpp"
 #include <util/platform.h>
 #include <util/bmem.h>
 #include <algorithm>
@@ -281,19 +282,11 @@ struct Outputs::Impl
     }
     try
     {
-      const std::string name = signal.name;
-      int code = name == "stop" || name == "writing_error" ? static_cast<int>(calldata_int(data, "code")) : 0;
-      std::string error;
-      if (name == "stop" || name == "writing_error")
-      {
-        const auto *detail = obs_output_get_last_error(entry.output);
-        // Streaming errors can contain server URLs/credentials; do not forward raw plugin text.
-        if (detail && *detail)
-          error = "Output failed";
-        if (!code && !error.empty())
-          code = OBS_OUTPUT_ERROR;
-      }
-      entry.owner->Enqueue(entry, signal.name, code, error);
+      const bool writingError = std::strcmp(signal.name, "writing_error") == 0;
+      const auto code = stop || writingError ? static_cast<int>(calldata_int(data, "code")) : OBS_OUTPUT_SUCCESS;
+      const auto *detail = stop || writingError ? obs_output_get_last_error(entry.output) : nullptr;
+      const auto result = bridge_output::SignalStatus(signal.name, code, detail);
+      entry.owner->Enqueue(entry, signal.name, result.code, result.error);
     }
     catch (...)
     {
