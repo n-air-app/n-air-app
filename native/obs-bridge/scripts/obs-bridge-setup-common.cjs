@@ -50,7 +50,7 @@ function run(executable, args, options = {}) {
   if (/^(?:powershell|pwsh)(?:\.exe)?$/i.test(path.basename(executable))) throw new Error('PowerShell execution is forbidden');
   return execFileSync(executable, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...options, shell: false });
 }
-const git = (directory, args) => run('git.exe', ['-C', directory, ...args]).replace(/\r?\n$/, '');
+const git = (directory, args) => run('git.exe', ['-c', 'core.longpaths=true', '-C', directory, ...args]).replace(/\r?\n$/, '');
 function inventory(directory, prefix = '') {
   assertTree(directory);
   return fs.readdirSync(directory).flatMap(name => {

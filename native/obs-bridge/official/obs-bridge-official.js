@@ -159,8 +159,9 @@ function verifyInputs(inputs, pins) {
     || inventory(path.join(inputs, 'json')).length !== 1) fail('JSON origin pin mismatch');
   const source = path.join(inputs, 'obs-source');
   inventory(source, '', true);
-  require('../scripts/obs-bridge-setup-common.cjs').assertGitMetadata(source);
-  const git = args => execFileSync('git.exe', ['-C', source, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+  const setup = require('../scripts/obs-bridge-setup-common.cjs');
+  setup.assertGitMetadata(source);
+  const git = args => setup.git(source, args).trim();
   if (git(['rev-parse', 'HEAD']) !== pins.source.commit || git(['rev-parse', `${pins.source.tag}^{commit}`]) !== pins.source.commit
     || git(['status', '--porcelain', '--untracked-files=all', '--ignored'])
     || git(['submodule', 'status', '--recursive']).split('\n').some(line => line && !/^[a-f0-9]{40} /.test(line.trim()))) fail('SDK source pin/clean inventory mismatch');
