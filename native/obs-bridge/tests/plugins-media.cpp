@@ -10,6 +10,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -24,6 +26,53 @@ namespace
   {
     if (!value) throw std::runtime_error(message);
   }
+  void PublishProbeHandle(const std::string &name, HANDLE handle)
+  {
+    const auto mapping = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, name.c_str());
+    Check(mapping != nullptr, "Probe sender mapping missing");
+    auto *view = static_cast<uint32_t *>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(uint32_t)));
+    const auto mutex = OpenMutexA(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, (name + "_mutex").c_str());
+    const bool locked = view && mutex && WaitForSingleObject(mutex, 1000) == WAIT_OBJECT_0;
+    if (locked)
+    {
+      // First field of the pinned Spout SDK's SharedTextureInfo mapping.
+      *view = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(handle));
+      ReleaseMutex(mutex);
+    }
+    if (mutex) CloseHandle(mutex);
+    if (view) UnmapViewOfFile(view);
+    CloseHandle(mapping);
+    Check(locked, "Probe sender mapping update failed");
+  }
+  struct TextureOpenFailures
+  {
+    log_handler_t previous = nullptr;
+    void *previousParam = nullptr;
+    std::atomic<unsigned> count{0};
+
+    TextureOpenFailures()
+    {
+      base_get_log_handler(&previous, &previousParam);
+      base_set_log_handler(Log, this);
+    }
+
+    ~TextureOpenFailures() { base_set_log_handler(previous, previousParam); }
+
+    static void Log(int level, const char *message, va_list args, void *param)
+    {
+      auto &probe = *static_cast<TextureOpenFailures *>(param);
+      if (level == LOG_ERROR)
+      {
+        char formatted[512];
+        va_list copy;
+        va_copy(copy, args);
+        std::vsnprintf(formatted, sizeof(formatted), message, copy);
+        va_end(copy);
+        if (strstr(formatted, "Failed to open shared 2D texture")) probe.count.fetch_add(1);
+      }
+      if (probe.previous) probe.previous(level, message, args, probe.previousParam);
+    }
+  };
   struct Audio
   {
     std::atomic<unsigned> frames{0};
@@ -127,6 +176,7 @@ int wmain(int argc, wchar_t **wideArgv)
   std::atomic<bool> sending{false};
   std::thread sendThread;
   Audio audio;
+  TextureOpenFailures textureOpenFailures;
   bool started = false;
   bool audioCapture = false;
   HWND glWindow = nullptr;
@@ -333,6 +383,44 @@ int wmain(int argc, wchar_t **wideArgv)
       obs_source_update(source, update);
       obs_data_release(update);
       Wait([&] { return Pixel(source)[0] > 240; }, "Opaque composite pixels differ");
+      const auto originalHandle = sender->GetSenderHandle();
+      D3D11_TEXTURE2D_DESC sharedDesc{};
+      texture->GetDesc(&sharedDesc);
+      ComPtr<ID3D11Texture2D> replacement;
+      Check(SUCCEEDED(device->CreateTexture2D(&sharedDesc, nullptr, &replacement)), "Replacement texture creation failed");
+      ComPtr<IDXGIResource> sharedResource;
+      HANDLE replacementHandle = nullptr;
+      Check(SUCCEEDED(replacement.As(&sharedResource)) && SUCCEEDED(sharedResource->GetSharedHandle(&replacementHandle)) &&
+            replacementHandle && replacementHandle != originalHandle, "Replacement handle missing or unchanged");
+      pixels.fill(0xff00ff00);
+      context->UpdateSubresource(replacement.Get(), 0, nullptr, pixels.data(), 32 * 4, 0);
+      context->Flush();
+      const auto green = [](auto p) { return p[1] > 240 && p[0] < 10; };
+      PublishProbeHandle(name, replacementHandle);
+      Wait([&] { return green(Pixel(source)); }, "Spout did not reopen a changed handle without disconnecting");
+
+      obs_set_output_source(0, nullptr);
+      obs_source_release(source);
+      PublishProbeHandle(name, nullptr);
+      const auto initialFailures = textureOpenFailures.count.load();
+      auto *retrySettings = obs_data_create();
+      obs_data_set_string(retrySettings, "spoutsenders", name.c_str());
+      obs_data_set_int(retrySettings, "tickspeedlimit", 0);
+      obs_data_set_int(retrySettings, "compositemode", 1);
+      source = obs_source_create("spout_capture", "nair-synthetic-spout-retry", retrySettings, nullptr);
+      obs_data_release(retrySettings);
+      Check(source != nullptr, "Spout retry receiver creation failed");
+      obs_set_output_source(0, source);
+      Wait([&] { return textureOpenFailures.count.load() > initialFailures; }, "Spout initial texture open did not fail");
+      const auto failuresBefore = textureOpenFailures.count.load();
+      std::this_thread::sleep_for(std::chrono::milliseconds(700));
+      const auto retries = textureOpenFailures.count.load() - failuresBefore;
+      Check(retries <= 4, "Spout retried a failed texture open too often");
+      Wait([&] { return textureOpenFailures.count.load() > failuresBefore; }, "Spout did not retry an unchanged invalid handle");
+      const auto recoveredRed = [](auto p) { return p[0] > 240 && p[1] < 10; };
+      PublishProbeHandle(name, originalHandle);
+      Wait([&] { return recoveredRed(Pixel(source)); }, "Spout did not recover after a texture open failure");
+
       texture.Reset();
       sender->ReleaseSender();
       Wait([&] { auto p = Pixel(source); return p[0] < 10 && p[1] < 10; }, "Disconnected Spout retained pixels");

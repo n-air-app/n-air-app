@@ -44,6 +44,7 @@ struct spout_source {
 	int width;
 	int height;
 	bool initialized;
+	bool textureOpenFailed;
 	ULONGLONG tick_speed_limit;
 	ULONGLONG composite_mode;
 	int spout_status;
@@ -60,7 +61,8 @@ static bool win_spout_source_store_sender_info(spout_source *context)
 {
 	unsigned int width, height;
 	// get info about this active sender:
-	if (!context->spout_receiver_ptr->GetSenderInfo(context->senderName, width,
+	if (!context->spout_receiver_ptr ||
+	    !context->spout_receiver_ptr->GetSenderInfo(context->senderName, width,
 					height, context->dxHandle,
 					context->dxFormat)) {
 		return false;
@@ -79,12 +81,14 @@ static void win_spout_source_init(void *data, bool forced = false)
 		return;
 	}
 
-	ULONG64 tickDelta = GetTickCount64() - context->lastCheckTick;
-
-	if (tickDelta < context->tick_speed_limit && !forced) {
+	const auto now = GetTickCount64();
+	const ULONGLONG textureRetryInterval = 250;
+	const auto checkInterval = context->textureOpenFailed && context->tick_speed_limit < textureRetryInterval
+		? textureRetryInterval : context->tick_speed_limit;
+	if (now - context->lastCheckTick < checkInterval && !forced) {
 		return;
 	}
-	context->lastCheckTick = GetTickCount64();
+	context->lastCheckTick = now;
 
 	if (context->spout_receiver_ptr == NULL) {
 		if (context->spout_status != -1) {
@@ -147,18 +151,18 @@ static void win_spout_source_init(void *data, bool forced = false)
 	info("Getting info for sender %s", context->senderName);
 	if (!win_spout_source_store_sender_info(context)) {
 		warn("Named %s sender not found", context->senderName);
-	} else {
-		info("Sender %s is of dimensions %d x %d",
-		     context->senderName,
-		     context->width, context->height);
-	};
+		return;
+	}
+	info("Sender %s is of dimensions %d x %d",
+	     context->senderName, context->width, context->height);
 
 	obs_enter_graphics();
 	gs_texture_destroy(context->texture);
 	context->texture = gs_texture_open_shared((uint32_t)(uintptr_t)context->dxHandle);
 	obs_leave_graphics();
 
-	context->initialized = true;
+	context->initialized = context->texture != nullptr;
+	context->textureOpenFailed = !context->initialized;
 }
 
 static void win_spout_source_deinit(void *data)
@@ -340,6 +344,7 @@ static void win_spout_source_render(void *data, gs_effect_t *effect)
  */
 static bool win_spout_sender_has_changed(spout_source *context)
 {
+	const auto oldHandle = context->dxHandle;
 	DWORD oldFormat = context->dxFormat;
 	auto oldWidth = context->width;
 	auto oldHeight = context->height;
@@ -350,7 +355,7 @@ static bool win_spout_sender_has_changed(spout_source *context)
 		return true;
 	}
 	if (context->width != oldWidth || context->height != oldHeight ||
-	    oldFormat != context->dxFormat) {
+	    oldFormat != context->dxFormat || oldHandle != context->dxHandle) {
 		return true;
 	}
 	return false;

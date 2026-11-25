@@ -64,8 +64,8 @@
 
 | ID | 分類 | 所見・影響条件 | 根拠 | 必要な検証・対応 |
 | --- | --- | --- | --- | --- |
-| P01 | 確認 | Spout sender 変更判定はサイズ・形式だけで共有 handle を比較しない。同名・同寸法・同形式の resource 再作成で旧 texture を保持する経路がある | [win_spout_sender_has_changed](../native/obs-bridge/plugins/spout/source/win-spout-source.cpp) | 同名 sender の共有 handle 差替え・再起動を試験 |
-| P02 | 確認 | Spout の共有 texture open 失敗でも initialized=true。sender 情報が不変なら通常再試行に戻れず黒画面になる経路がある | [win_spout_source_init](../native/obs-bridge/plugins/spout/source/win-spout-source.cpp) | open 失敗→同じ sender の復帰と retry 間隔を確認 |
+| P01 | 修正済み | 名前・寸法・形式が同じでも共有 handle が変われば texture を開き直す | [win_spout_sender_has_changed](../native/obs-bridge/plugins/spout/source/win-spout-source.cpp) | 2026-11-25、修正前は消失を挟まない赤→緑の差し替え後も約2秒間の40サンプルすべてが旧赤。修正後は [合成映像テスト](../native/obs-bridge/tests/plugins-media.cpp) で設定の再適用なしに緑へ切り替わることを確認。実外部 sender の再起動は未確認 |
+| P02 | 修正済み | 共有 texture を開けた場合だけ初期化済みにする。open 失敗後は設定された間隔と250 msの長い方で再試行する | [win_spout_source_init](../native/obs-bridge/plugins/spout/source/win-spout-source.cpp) | 2026-11-25、修正前は初回 open 失敗後に有効 handle を公開しても約2秒間の40サンプルすべてが黒。修正後は無効 handle が続く場合の再試行と頻度上限、有効 handle 公開後に設定の再適用なしで復帰することを合成映像テストで確認。通常の切断・再接続も合格 |
 | P03 | 確認 | NDI 未対応 FourCC はログのみで処理を続け、再利用 frame の旧 format のまま出力し得る | [ndi_source_thread_process_video2](../native/obs-bridge/plugins/ndi/source/src/obs-ndi-source.cpp) | 未対応形式のフレームを拒否し、次の対応形式へ復帰する試験 |
 | P04 | 条件付き | NDI I420/NV12 分岐は plane 0 のみ設定し、必要な追加 plane/stride を設定しない。受信設定で実際にこれらが返る条件は未確認 | [ndi_source_thread_process_video2](../native/obs-bridge/plugins/ndi/source/src/obs-ndi-source.cpp) | 固定 NDI API の返却形式契約を確認し、到達可能な形式の plane を試験 |
 | P05 | 確認 | NDI video filter の destroy は graphics context を取得せず stage surface / texrender を破棄する。公式 libobs の source destroy callback は graphics context を自動取得しないため、GPU resource の破棄が実行されない経路がある | [ndi_filter_destroy](../native/obs-bridge/plugins/ndi/source/src/obs-ndi-filter.cpp)。OBS 原典 `libobs/obs-source.c`、`libobs/graphics/graphics.c`、`texture-render.c` | filter 作成・描画・削除の反復で resource 解放と graphics 診断を確認 |
