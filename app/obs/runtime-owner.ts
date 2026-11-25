@@ -14,6 +14,10 @@ export interface BridgeRuntimePaths {
   runtime: string;
 }
 
+export interface VerifiedStartupBridge extends BridgeRuntimePaths {
+  manifestSha256: string;
+}
+
 function requirePath(value: string, directory: boolean): void {
   if (typeof value !== 'string' || !path.isAbsolute(value) || value.includes('\0')) {
     throw new BridgeError('invalid_runtime', 'Bridge paths must be absolute and without NUL');
@@ -138,13 +142,27 @@ export function createRuntimeOwner(
   loadAddon: (filename: string) => NativeTransportAddon,
   callbackError: (error: unknown) => void,
   environment: NodeJS.ProcessEnv = process.env,
+  startup?: VerifiedStartupBridge,
 ): CompatibilityHost {
-  validateBridgePackage(paths, environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256);
+  const manifestSha256 = startup ? startup.manifestSha256 : environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256;
+  if (startup) {
+    if (startup.addon !== paths.addon || startup.backend !== paths.backend || startup.runtime !== paths.runtime
+      || typeof manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(manifestSha256)) {
+      throw new BridgeError('invalid_runtime', 'Invalid bridge startup verification from main');
+    }
+  } else {
+    validateBridgePackage(paths, manifestSha256);
+  }
   validateBridgeRuntime(paths);
   const addon = loadAddon(paths.addon);
+  let firstVerifiedSpawn = !!startup;
   return new CompatibilityHost(() => {
-    validateBridgePackage(paths, environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256);
-    validateBridgeRuntime(paths);
+    if (firstVerifiedSpawn) {
+      firstVerifiedSpawn = false;
+    } else {
+      validateBridgePackage(paths, startup ? manifestSha256 : environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256);
+      validateBridgeRuntime(paths);
+    }
     const previous = environment.PATH;
     environment.PATH = `${paths.runtime};${previous ?? ''}`;
     try {

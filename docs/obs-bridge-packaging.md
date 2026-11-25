@@ -980,6 +980,11 @@ package manifest の SHA256 を package metadata と照合し、全資産の has
 `NAIR_OBS_BRIDGE_RUNTIME` を絶対パスで設定します。`NAIR_WINDOWS_ADDON` も必須の
 検証済み配布先の絶対パスで上書きします。子 window は main の環境を継承します。
 bridge metadata のない package や `osn` 指定は拒否します。
+通常起動の全件検証は、開発ステージ・配布版とも Electron の main process で行います。
+開発ランチャーは stage の選択と起動中の lease を担当し、`--check-only` の場合だけランチャー自身で検証します。
+main window は main process から検証済みパスを取得し、初回の backend 起動では全件を再読込しません。
+公式 runtime の来歴確認は残し、backend を同じ起動中に再生成するときは全件を再検証します。
+起動時の検証後から初回読込までの外部変更を検出する仕組みではありません。
 インストール先の任意絶対パスを metadata に埋め込みません。
 SHA256 はコピー整合性の検証であり、署名や信頼できる出所の代わりではありません。
 addon / backend には既存の署名済み build attestation が無いため、本処理だけで build 元ソースとの一致を証明しません。

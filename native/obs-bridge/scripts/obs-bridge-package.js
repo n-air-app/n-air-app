@@ -5,18 +5,10 @@ const { verifyOfficialRuntime, matchesManifestHash, assertPlain } = require('../
 const config = require('../official/obs-official-config.cjs');
 const bridgeRuntime = require('../runtime/bridge-runtime.cjs');
 const { hash, requireFile, walk, safePath, requiredBridgeAssets, verifyPackagedBridge,
-  configurePackagedBridgeEnvironment } = bridgeRuntime;
+  configurePackagedBridgeEnvironment, verifyDevelopmentBridge } = bridgeRuntime;
 
 const root = path.resolve(__dirname, '../../..');
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-
-function verifyDevelopmentBridge(directory, manifestSha256) {
-  const manifest = bridgeRuntime.readBridgeManifest(directory, manifestSha256);
-  if (manifest.development === true && manifest.licenseReview?.releaseReady !== false) {
-    throw new Error('Bridge stage: development publication must remain blocked');
-  }
-  return bridgeRuntime.verifyBridgeAssets(directory, manifest);
-}
 
 function configureDevelopmentBridgeEnvironment(resourcesPath, metadata, environment) {
   bridgeRuntime.validateBridgeEnvironmentMetadata(metadata, environment);
@@ -364,6 +356,19 @@ function withDevelopmentStage(options, action) {
   const directory = path.join(resources, 'obs-bridge');
   const pending = path.join(resources, '.obs-bridge-pending');
   const previous = path.join(resources, '.obs-bridge-previous');
+  const useStage = manifestSha256 => {
+    const environment = {};
+    if (options.verifyInElectron) {
+      // These are inputs to verification, not a claim that the stage is verified.
+      environment.NAIR_OBS_BRIDGE_ADDON = path.join(directory, 'obs_bridge.node');
+      environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256 = manifestSha256;
+    } else {
+      configureDevelopmentBridgeEnvironment(resources, {
+        nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256 },
+      }, environment);
+    }
+    return action({ directory, environment, manifestSha256 });
+  };
   try {
     fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid }));
     if (fs.existsSync(pending) || fs.existsSync(previous)) throw new Error('Bridge stage: incomplete previous update; inspect staging directories');
@@ -373,14 +378,7 @@ function withDevelopmentStage(options, action) {
       if (receipt.version !== 1 || typeof receipt.build !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.manifestSha256)) {
         throw new Error('Bridge stage: invalid stage receipt; refresh the stage before launching');
       }
-      if (receipt.build === path.resolve(options.build)) {
-        const environment = {};
-        configureDevelopmentBridgeEnvironment(resources, {
-          development: true,
-          nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: receipt.manifestSha256 },
-        }, environment);
-        return action({ directory, environment, manifestSha256: receipt.manifestSha256 });
-      }
+      if (receipt.build === path.resolve(options.build)) return useStage(receipt.manifestSha256);
     }
     const plan = prepareDevelopmentPackage(options);
     // Compile-time reuse compares the CURRENT development assets, not just their path.
@@ -388,22 +386,12 @@ function withDevelopmentStage(options, action) {
     if (options.reuseMatchingBuild && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
       const receipt = readJson(requireFile(receiptPath));
       if (receipt.version === 1 && receipt.build === options.build && receipt.manifestSha256 === plan.manifestSha256) {
-        const environment = {};
-        configureDevelopmentBridgeEnvironment(resources, {
-          development: true,
-          nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 },
-        }, environment);
-        return action({ directory, environment, manifestSha256: plan.manifestSha256 });
+        return useStage(plan.manifestSha256);
       }
     }
     copyDevelopmentPackage(plan, directory);
     fs.writeFileSync(receiptPath, JSON.stringify({ version: 1, build: options.build, manifestSha256: plan.manifestSha256 }));
-    const environment = {};
-    configureDevelopmentBridgeEnvironment(resources, {
-      development: true,
-      nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 },
-    }, environment);
-    return action({ directory, environment, manifestSha256: plan.manifestSha256 });
+    return useStage(plan.manifestSha256);
   } finally {
     fs.closeSync(descriptor);
     fs.unlinkSync(lock);

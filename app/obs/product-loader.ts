@@ -1,25 +1,16 @@
 import { BridgeError } from './bridge-session';
 import { CompatibilityHost } from './compatibility-host';
 import { compatibilityValues } from './compatibility-values';
-import { BridgeRuntimePaths, createRuntimeOwner } from './runtime-owner';
+import { createRuntimeOwner, VerifiedStartupBridge } from './runtime-owner';
 
 export interface ProductBridgeOptions {
   environment: NodeJS.ProcessEnv;
   mainWindow: boolean;
+  getStartupBridge: () => VerifiedStartupBridge | { error: string } | null;
   loadAddon: Parameters<typeof createRuntimeOwner>[1];
   callbackError: (error: unknown) => void;
   installOwnerRpc: (facade: () => CompatibilityHost['facade']) => void;
   createChildRpc: () => object;
-}
-
-export function bridgeRuntimePaths(environment: NodeJS.ProcessEnv): BridgeRuntimePaths {
-  const addon = environment.NAIR_OBS_BRIDGE_ADDON;
-  const backend = environment.NAIR_OBS_BRIDGE_BACKEND;
-  const runtime = environment.NAIR_OBS_BRIDGE_RUNTIME;
-  if (!addon || !backend || !runtime) {
-    throw new BridgeError('invalid_runtime', 'Bridge selection requires explicit addon, backend and runtime paths');
-  }
-  return { addon, backend, runtime };
 }
 
 /** No mixed fallback: a selected bridge either owns every API or fails explicitly. */
@@ -27,8 +18,11 @@ export function loadProductObs(options: ProductBridgeOptions): object {
   const selection = options.environment.NAIR_OBS_BACKEND;
   if (selection && selection !== 'bridge') throw new BridgeError('invalid_backend', 'Unknown OBS backend selection: only the official bridge is supported');
   if (!options.mainWindow) return options.createChildRpc();
-  const paths = bridgeRuntimePaths(options.environment);
-  const owner = createRuntimeOwner(paths, options.loadAddon, options.callbackError, options.environment);
+  const startup = options.getStartupBridge();
+  if (!startup || 'error' in startup) {
+    throw new BridgeError('invalid_runtime', startup?.error ?? 'Bridge startup validation by main is required');
+  }
+  const owner = createRuntimeOwner(startup, options.loadAddon, options.callbackError, options.environment, startup);
   options.installOwnerRpc(() => owner.facade);
   // Module exports are read during import, before app.ts hosts the backend.
   const facadeNames = ['NodeObs', 'InputFactory', 'FilterFactory', 'SceneFactory', 'TransitionFactory',

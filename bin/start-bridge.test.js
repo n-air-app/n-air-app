@@ -28,9 +28,9 @@ test('unsupported execution Node fails with the shared policy before staging or 
 
 test('default startup launches Electron directly with literal arguments and holds the lease until exit', () => {
   let leased = false;
-  const stageEnvironment = { NAIR_OBS_BRIDGE_RUNTIME: 'verified-stage', NAIR_WINDOWS_ADDON: 'verified-stage-addon' };
+  const stageEnvironment = { NAIR_OBS_BRIDGE_ADDON: 'staged-addon', NAIR_OBS_BRIDGE_PACKAGE_SHA256: 'a'.repeat(64) };
   withDevelopmentStage.mockImplementation((options, action) => {
-    expect(options).toEqual({ reuseExisting: true, requireSelection: true });
+    expect(options).toEqual({ reuseExisting: true, requireSelection: true, verifyInElectron: true });
     leased = true;
     try { return action({ environment: stageEnvironment }); } finally { leased = false; }
   });
@@ -106,7 +106,8 @@ test.each([
 
 test('check-only verifies with refresh and selected build without launching or creating a profile', () => {
   withDevelopmentStage.mockImplementation((options, action) => {
-    expect(options).toEqual({ reuseExisting: false, requireSelection: true, build: path.resolve('selected build') });
+    expect(options).toEqual({ reuseExisting: false, requireSelection: true, verifyInElectron: false,
+      build: path.resolve('selected build') });
     return action({ environment: {} });
   });
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});

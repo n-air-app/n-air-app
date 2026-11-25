@@ -9,7 +9,8 @@ let options: ProductBridgeOptions;
 beforeEach(() => {
   jest.clearAllMocks();
   options = {
-    environment: {}, mainWindow: true, loadAddon: jest.fn(), callbackError: jest.fn(),
+    environment: {}, mainWindow: true, getStartupBridge: jest.fn(() => null),
+    loadAddon: jest.fn(), callbackError: jest.fn(),
     installOwnerRpc: jest.fn(), createChildRpc: jest.fn(() => ({ child: true })),
   };
 });
@@ -21,8 +22,10 @@ test.each(['osn', 'unknown'])('rejects removed backend selection: %s', selection
   expect(options.installOwnerRpc).not.toHaveBeenCalled();
 });
 
-test('unconfigured runtime requires bridge paths rather than OSN', () => {
-  expect(() => loadProductObs(options)).toThrow('explicit');
+test('environment paths alone do not authorize native loading', () => {
+  options.environment = { NAIR_OBS_BRIDGE_ADDON: 'addon', NAIR_OBS_BRIDGE_BACKEND: 'backend',
+    NAIR_OBS_BRIDGE_RUNTIME: 'runtime', NAIR_OBS_BRIDGE_PACKAGE_SHA256: 'a'.repeat(64) };
+  expect(() => loadProductObs(options)).toThrow('validation by main');
   expect(createOwner).not.toHaveBeenCalled();
 });
 
@@ -30,17 +33,20 @@ test('children use RPC without loading an addon or creating an owner', () => {
   options.environment.NAIR_OBS_BACKEND = 'bridge';
   options.mainWindow = false;
   expect(loadProductObs(options)).toEqual({ child: true });
+  expect(options.getStartupBridge).not.toHaveBeenCalled();
   expect(createOwner).not.toHaveBeenCalled();
 });
 
-test('bridge selection requires all explicit paths and never falls back', () => {
-  options.environment.NAIR_OBS_BACKEND = 'bridge';
-  expect(() => loadProductObs(options)).toThrow('explicit');
+test('fails without loading an addon when main rejects startup verification', () => {
+  options.getStartupBridge = () => ({ error: 'Asset hash mismatch' });
+  expect(() => loadProductObs(options)).toThrow('Asset hash mismatch');
+  expect(createOwner).not.toHaveBeenCalled();
 });
 
 test('exports remain lazy until host and preserve methods and property writes', () => {
-  options.environment = { NAIR_OBS_BACKEND: 'bridge', NAIR_OBS_BRIDGE_ADDON: 'addon',
-    NAIR_OBS_BRIDGE_BACKEND: 'backend', NAIR_OBS_BRIDGE_RUNTIME: 'runtime' };
+  const startup = { addon: 'addon', backend: 'backend', runtime: 'runtime', manifestSha256: 'a'.repeat(64) };
+  options.environment = { NAIR_OBS_BACKEND: 'bridge', NAIR_OBS_BRIDGE_ADDON: 'unverified-addon' };
+  options.getStartupBridge = () => startup;
   const target = { value: 42, get() { return this.value; } };
   const facade = { NodeObs: target, createSources: jest.fn(() => ['source']) };
   let hosted = false;
@@ -50,6 +56,7 @@ test('exports remain lazy until host and preserve methods and property writes', 
   } };
   createOwner.mockReturnValue(owner as unknown as ReturnType<typeof createRuntimeOwner>);
   const api = loadProductObs(options) as any;
+  expect(createOwner).toHaveBeenCalledWith(startup, options.loadAddon, options.callbackError, options.environment, startup);
   expect(api.EVideoCodes.Success).toBe(0);
   expect(api.Video).toBe(api.VideoFactory);
   expect(api.Fader).toBe(api.FaderFactory);

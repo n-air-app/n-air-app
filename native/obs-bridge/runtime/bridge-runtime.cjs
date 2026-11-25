@@ -114,6 +114,26 @@ function configurePackagedBridgeEnvironment(resourcesPath, metadata, environment
   return configureBridgeEnvironment(resourcesPath, metadata, environment);
 }
 
+function verifyDevelopmentBridge(directory, manifestSha256) {
+  const manifest = readBridgeManifest(directory, manifestSha256);
+  if (manifest.development === true && manifest.licenseReview?.releaseReady !== false) {
+    throw new Error('Bridge stage: development publication must remain blocked');
+  }
+  return verifyBridgeAssets(directory, manifest);
+}
+
+function configureDevelopmentBridgeStartup(environment) {
+  const addon = environment.NAIR_OBS_BRIDGE_ADDON;
+  if (!addon || !path.isAbsolute(addon) || path.basename(addon) !== 'obs_bridge.node'
+    || path.basename(path.dirname(addon)) !== 'obs-bridge') {
+    throw new Error('Bridge stage: start requires an official staged addon path');
+  }
+  const directory = path.dirname(addon);
+  const manifestSha256 = environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256;
+  const manifest = verifyDevelopmentBridge(directory, manifestSha256);
+  return configureVerifiedBridgeEnvironment(path.dirname(directory), manifestSha256, manifest, environment);
+}
+
 module.exports = {
   hash,
   requireFile,
@@ -121,6 +141,8 @@ module.exports = {
   safePath,
   requiredBridgeAssets,
   verifyPackagedBridge,
+  verifyDevelopmentBridge,
+  configureDevelopmentBridgeStartup,
   readBridgeManifest,
   verifyBridgeAssets,
   configurePackagedBridgeEnvironment,

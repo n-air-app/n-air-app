@@ -306,6 +306,31 @@ test('revalidates every staged asset and rejects manifest or layout changes', ()
   expect(environment.PATH).toBe('original-path');
 });
 
+test('shares main verification for the first spawn but rejects changed assets on respawn', () => {
+  const manifestSha256 = writePackageManifest(packageManifest());
+  const startup = { ...paths, manifestSha256 };
+  const addon: NativeTransportAddon = { create: jest.fn(() => ({ request: jest.fn(), close: jest.fn() })) };
+  const read = jest.spyOn(require('node:fs'), 'readFileSync');
+  const asset = path.join(directory, 'runtime', 'data', 'libobs', 'default.effect');
+  const owner = (() => {
+    try {
+      const result = createRuntimeOwner(paths, () => addon, jest.fn(), {}, startup);
+      expect(result.IPC.host('main')).toBe(0);
+      expect(read).not.toHaveBeenCalledWith(asset);
+      expect(read).not.toHaveBeenCalledWith(path.join(directory, 'package-manifest.json'));
+      return result;
+    } finally {
+      read.mockRestore();
+    }
+  })();
+  const connection = (addon.create as jest.Mock).mock.results[0].value;
+  connection.request.mockImplementation(() => { throw new Error('connection closed'); });
+  expect(() => owner.IPC.disconnect()).toThrow();
+  writeFileSync(asset, 'changed');
+  expect(() => owner.IPC.host('main')).toThrow('manifest');
+  expect(addon.create).toHaveBeenCalledTimes(1);
+});
+
 test.each([undefined, 'runtime', 'runtime/bin', 'other/bin/64bit'])(
   'rejects missing or obsolete package runtime directory: %s', runtimeDirectory => {
     const hash = writePackageManifest({ ...packageManifest(), runtimeDirectory });

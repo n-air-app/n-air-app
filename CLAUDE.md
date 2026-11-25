@@ -104,7 +104,10 @@ Strict runtime/package preparation remains separate (`OBS_BRIDGE_DEVELOPMENT=OFF
 development build success is not packaging acceptance. Setup/compile never run tests.
 `pnpm run compile` separately builds N Air Webpack assets. There is no `-NativeOnly` mode:
 native compile always builds/stages native products; acquisition belongs to setup.
-Start verifies and reuses the existing stage, never loading from the build directory.
+Start reuses the leased stage, never loading from the build directory. Electron main
+verifies all staged/package assets before loading native code and supplies the verified
+paths to the main renderer. `--check-only` instead verifies in the launcher.
+A backend respawn revalidates the package; the first spawn reuses startup verification.
 Initial startup, a stage without a receipt, or a different selected build directory creates a fresh stage.
 Native build changes in the same directory are applied by `native:compile` or `pnpm start --refresh-stage`.
 `pnpm start --build-directory path` must match the official setup selection;

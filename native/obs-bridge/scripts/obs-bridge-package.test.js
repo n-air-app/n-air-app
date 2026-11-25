@@ -350,8 +350,8 @@ test('packaging includes the runtime module and excludes package-only verificati
   for (const file of buildOnlyFiles) expect(config.files).not.toContain(file);
   const packaged = require(path.join(packagedRoot, 'native', 'obs-bridge', 'runtime', 'bridge-runtime.cjs'));
   expect(typeof packaged.configurePackagedBridgeEnvironment).toBe('function');
-  expect(packaged.verifyDevelopmentBridge).toBeUndefined();
-  expect(packaged.configureDevelopmentBridgeEnvironment).toBeUndefined();
+  expect(packaged.prepareBridgePackage).toBeUndefined();
+  expect(packaged.withDevelopmentStage).toBeUndefined();
 });
 
 test('copies complete assets outside asar and resolves relocated main environment', () => {
@@ -685,6 +685,24 @@ test.each(['missing-runtime', 'linked-runtime', 'missing-marker', 'invalid-marke
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
   files.forEach((file, index) => expect(fs.readFileSync(path.join(directory, file))).toEqual(before[index]));
   expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+});
+
+test('normal launch delegates stage verification to Electron while holding the stage lease', () => {
+  const { configureDevelopmentBridgeStartup } = require('../runtime/bridge-runtime.cjs');
+  const options = { build, resources, reuseExisting: true };
+  withDevelopmentStage(options, () => {});
+  withDevelopmentStage({ ...options, verifyInElectron: true }, ({ directory, environment }) => {
+    expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(true);
+    expect(environment.NAIR_WINDOWS_ADDON).toBeUndefined();
+    const launchEnv = { ...environment, NAIR_WINDOWS_ADDON: 'inherited' };
+    configureDevelopmentBridgeStartup(launchEnv);
+    expect(launchEnv.NAIR_WINDOWS_ADDON).toBe(path.join(directory, 'nair_windows.node'));
+    put(path.join(directory, 'nair_windows.node'), 'changed');
+  });
+  withDevelopmentStage({ ...options, verifyInElectron: true }, ({ environment }) => {
+    expect(() => configureDevelopmentBridgeStartup(environment)).toThrow(/asset hash mismatch/);
+  });
+  expect(() => withDevelopmentStage(options, () => {})).toThrow(/asset hash mismatch/);
 });
 
 test('development reuse rejects publication-ready manifests even with a matching receipt digest', () => {

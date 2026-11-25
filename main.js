@@ -43,11 +43,21 @@ const obsOfficialConfig = require('./native/obs-bridge/official/obs-official-con
 const remote = require('@electron/remote/main');
 const { fetchViaElectronNet } = require('./main-process/fetch');
 
-if (app.isPackaged) {
-  require('./native/obs-bridge/runtime/bridge-runtime.cjs').configurePackagedBridgeEnvironment(
-    process.resourcesPath, pjson, process.env,
-  );
+const bridgeRuntime = require('./native/obs-bridge/runtime/bridge-runtime.cjs');
+function verifyStartupBridge() {
+  if (app.isPackaged) {
+    bridgeRuntime.configurePackagedBridgeEnvironment(process.resourcesPath, pjson, process.env);
+  } else {
+    bridgeRuntime.configureDevelopmentBridgeStartup(process.env);
+  }
+  return {
+    addon: process.env.NAIR_OBS_BRIDGE_ADDON,
+    backend: process.env.NAIR_OBS_BRIDGE_BACKEND,
+    runtime: process.env.NAIR_OBS_BRIDGE_RUNTIME,
+    manifestSha256: process.env.NAIR_OBS_BRIDGE_PACKAGE_SHA256,
+  };
 }
+let verifiedStartupBridge = verifyStartupBridge();
 
 ////////////////////////////////////////////////////////////////////////////////
 // Dev Hosts Configuration
@@ -733,7 +743,21 @@ function initialize() {
 
     childWindow.removeMenu();
 
-    mainWindow.loadURL(`${global.indexUrl}?windowId=main`);
+    const mainWindowUrl = new URL(`${global.indexUrl}?windowId=main`).href;
+    ipcMain.on('obs-bridge-startup-runtime', (event) => {
+      if (event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame
+        || event.senderFrame?.url !== mainWindowUrl) {
+        event.returnValue = null;
+        return;
+      }
+      try {
+        event.returnValue = verifiedStartupBridge ?? verifyStartupBridge();
+        verifiedStartupBridge = undefined;
+      } catch (error) {
+        event.returnValue = { error: error.message };
+      }
+    });
+    mainWindow.loadURL(mainWindowUrl);
 
     // Open DevTools in development mode if configured
     if (process.env.NAIR_PRODUCTION_DEBUG) {

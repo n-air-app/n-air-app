@@ -6,6 +6,7 @@ const obs = loadProductObs({
   get mainWindow() {
     return new URLSearchParams(window.location.search).get('windowId') === 'main';
   },
+  getStartupBridge: () => window['require']('electron').ipcRenderer.sendSync('obs-bridge-startup-runtime'),
   loadAddon: filename => window['require'](filename),
   callbackError: error => console.error('[OBS bridge] Callback failed', error),
   installOwnerRpc: installMainBridgeRpc,

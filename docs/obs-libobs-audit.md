@@ -615,7 +615,7 @@ R06には[Dependabot](../.github/dependabot.yml)の旧OSN前提のElectron更新
 | ID | 区分 | 対象・現状の根拠 | 整理案・影響と前提 |
 | --- | --- | --- | --- |
 | R31 | 製品lifecycleの段階とdispose所有 | [App startup](../app/app.ts)のhost結果判定、working directory、libobs init、App.loadは別々に進み、[通常終了](../app/services/app/app.ts)も大きなtryにまとめられる。[installMainBridgeRpc](../app/obs/product-rpc.ts)は解除関数を返すが[loader](../app/obs/product-loader.ts)は保持しない。callback停止・個別signal解除・owner disconnectが別API | process/session created→libobs initialized→services ready→stopping/closedの明示phaseと、そのphaseに対応した失敗cleanup/disposeへ整理する候補。R17の引数縮小とは別の所有責務。C03/E05と連携し、保存失敗でもnative cleanupを試みる。RPC解除と参照回収をowner寿命へ結ぶが、閉鎖中のcleanup RPC/最終signalを早く拒否しない。自動再起動・配信再開は別機能で勝手に追加しない |
-| R32 | runtime検証契約の重複 | [bridge-runtime](../native/obs-bridge/runtime/bridge-runtime.cjs)と[RuntimeOwner](../app/obs/runtime-owner.ts)がmanifest/path/asset検証を別々に実装する。ownerはimport時とsession生成時にpackage全体/provenanceを再検証し、開発launcherまたはpackaged mainにも検証がある。package validatorの必須asset集合も同一記述ではない | 共通の検証schema・helper・失敗codeに集約し、各trust boundaryの検査目的を明示する候補。起動コストは未計測なので再検証を即削除しない。main/renderer間の変更、fresh spawn、developmentとstrict、mandatory addon、symlink/追加asset拒否を維持。検証済みtokenだけで無条件に省略したりreceiptを書換えたりしない。R18のAPI型統合とは別のruntime契約 |
+| R32 | 起動時の全資産検証の重複を解消 | 開発・配布版とも [Electron main](../main.js) が [bridge-runtime](../native/obs-bridge/runtime/bridge-runtime.cjs) で全件検証し、main window のトップフレームに検証済みパスを渡す。[RuntimeOwner](../app/obs/runtime-owner.ts) は公式 runtime 来歴検証を維持し、初回 backend 起動のみ全件再読込を省く。`--check-only` と backend 再生成では全件検証を残す | 初回起動中に検証後のファイル変更を全件再検出する保証はない。開発ステージの lease は維持。再生成用の validator の実装統合は別課題 |
 
 ### build・検証・登録範囲の追加候補
 
