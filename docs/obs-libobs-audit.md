@@ -617,6 +617,9 @@ R06には[Dependabot](../.github/dependabot.yml)の旧OSN前提のElectron更新
 | R31 | 製品lifecycleの段階とdispose所有 | [App startup](../app/app.ts)のhost結果判定、working directory、libobs init、App.loadは別々に進み、[通常終了](../app/services/app/app.ts)も大きなtryにまとめられる。[installMainBridgeRpc](../app/obs/product-rpc.ts)は解除関数を返すが[loader](../app/obs/product-loader.ts)は保持しない。callback停止・個別signal解除・owner disconnectが別API | process/session created→libobs initialized→services ready→stopping/closedの明示phaseと、そのphaseに対応した失敗cleanup/disposeへ整理する候補。R17の引数縮小とは別の所有責務。C03/E05と連携し、保存失敗でもnative cleanupを試みる。RPC解除と参照回収をowner寿命へ結ぶが、閉鎖中のcleanup RPC/最終signalを早く拒否しない。自動再起動・配信再開は別機能で勝手に追加しない |
 | R32 | 起動時の全資産検証の重複を解消 | 開発・配布版とも [Electron main](../main.js) が [bridge-runtime](../native/obs-bridge/runtime/bridge-runtime.cjs) で全件検証し、main window のトップフレームに検証済みパスを渡す。[RuntimeOwner](../app/obs/runtime-owner.ts) は公式 runtime 来歴検証を維持し、初回 backend 起動のみ全件再読込を省く。`--check-only` と backend 再生成では全件検証を残す | 初回起動中に検証後のファイル変更を全件再検出する保証はない。開発ステージの lease は維持。再生成用の validator の実装統合は別課題 |
 
+シーンコレクションの復元では、[Scene.addSources](../app/services/scenes/scene.ts) が OBS から追加済みの項目を再検索せず、映像コンテキスト設定後の座標と保存属性を一度の state 登録で反映する。旧データで省略された属性の既定値と、属性取得・適用が失敗した場合の既定値での登録・例外伝播は維持する。通常のソース追加、保存形式、フォルダー復元、C10 のロールバック範囲は変更しない。
+2026-11-25、同一開発ビルドで旧経路と実装後の経路を切り替え、25 ソース・2 シーン・4 フォルダーの合成データを隔離プロファイルで各 3 回復元した。中央値は項目登録・属性反映が 177 → 48 ms、復元本体が 610 → 492 ms、コレクション初期化全体が 871 → 761 ms。復元エラーはなく、アプリ状態と OBS の項目順・座標・表示は旧経路と一致した。起動全体やプレビュー描画の計測ではない。
+
 ### build・検証・登録範囲の追加候補
 
 追加読解でR33〜R39を追加し、整理候補は計39件。不具合66件とは別台帳のまま。

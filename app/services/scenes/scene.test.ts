@@ -66,28 +66,69 @@ describe('Scene: nullable OBS additions', () => {
   });
 
   test('addItemsの失敗したスロットを消費して次の成功項目との対応を維持する', () => {
-    setup();
-    const { Scene } = require('./scene');
+    const { scene } = prepare({ itemIds: [], obsItemIds: [] });
     const obs = require('../../../obs-api');
     obs.addItems.mockReturnValue([null, { id: 42, position: { x: 1, y: 2 } }]);
-    const added = jest.fn();
-    const attributes = jest.fn();
-    const context = {
-      id: 'scene',
-      sourcesService: { getSource: (id: string) => ({ sourceId: id }) },
-      getObsScene: () => ({}),
-      ADD_SOURCE_TO_SCENE: added,
-      getItem: () => ({ loadItemAttributes: attributes }),
-      createFolder: jest.fn(),
-      getSelection: () => ({ moveTo: jest.fn() }),
-    };
-    Scene.prototype.addSources.call(context, [
+
+    scene.addSources([
       { sceneNodeType: 'item', id: 'failed', sourceId: 'source1' },
       { sceneNodeType: 'item', id: 'success', sourceId: 'source2' },
     ]);
-    expect(added).toHaveBeenCalledTimes(1);
-    expect(added).toHaveBeenCalledWith('success', 'source2', 42, 'horizontal', { x: 1, y: 2 });
-    expect(attributes).toHaveBeenCalledWith(expect.objectContaining({ id: 'success' }));
+
+    expect(scene.getModel().nodes).toEqual([
+      expect.objectContaining({ id: 'success', sourceId: 'source2', obsSceneItemId: 42 }),
+    ]);
+  });
+});
+
+describe('Scene: restoring item attributes', () => {
+  const item = { sceneNodeType: 'item', id: 'item', sourceId: 'source', x: 12, scaleX: 2, visible: false };
+
+  test('OBSのコンテキスト設定後の位置と、省略された属性の既定値を保持する', () => {
+    const videoContext = { canvasId: 'horizontal' };
+    const { scene, obsScene } = prepare({ itemIds: [], obsItemIds: [], videoContext });
+    const nativeItem = {
+      id: 42,
+      video: null as typeof videoContext | null,
+      get position() {
+        return this.video?.canvasId === 'horizontal' ? { x: 13, y: 4 } : { x: 12, y: 0 };
+      },
+    };
+    require('../../../obs-api').addItems.mockReturnValue([nativeItem]);
+    const findItem = jest.fn(() => nativeItem);
+    Object.assign(obsScene, { findItem });
+
+    scene.addSources([item]);
+
+    expect(nativeItem.video).toEqual(videoContext);
+    expect(findItem).not.toHaveBeenCalled();
+    expect(scene.getModel().nodes).toEqual([
+      expect.objectContaining({
+        obsSceneItemId: 42,
+        position: { x: 13, y: 4 },
+        transform: {
+          position: { x: 12, y: 0 }, scale: { x: 2, y: 1 }, rotation: 0,
+          crop: { top: 0, bottom: 0, left: 0, right: 0 },
+        },
+        visible: false,
+        locked: false,
+      }),
+    ]);
+  });
+
+  test('OBSのコンテキスト設定に失敗しても登録済みの項目は既定値で残し、失敗を伝える', () => {
+    const { scene } = prepare({ itemIds: [], obsItemIds: [], videoContext: {} });
+    const error = new Error('OBS video context failed');
+    require('../../../obs-api').addItems.mockReturnValue([{
+      id: 42,
+      position: { x: 3, y: 4 },
+      set video(_value: unknown) { throw error; },
+    }]);
+
+    expect(() => scene.addSources([item])).toThrow(error);
+    expect(scene.getModel().nodes).toEqual([
+      expect.objectContaining({ id: 'item', obsSceneItemId: 42, position: { x: 3, y: 4 }, visible: true }),
+    ]);
   });
 });
 
@@ -105,9 +146,11 @@ function makeObsScene(items: { id: number }[]) {
 function prepare({
   itemIds,
   obsItemIds,
+  videoContext = null,
 }: {
   itemIds: { sceneItemId: string; sourceId: string; obsSceneItemId: number }[];
   obsItemIds: number[];
+  videoContext?: object | null;
 }) {
   const sceneId = 'scene1';
   const nodes = itemIds.map(({ sceneItemId, sourceId, obsSceneItemId }) => ({
@@ -136,9 +179,10 @@ function prepare({
       },
       SourcesService: {
         state: { sources },
+        getSource: (sourceId: string) => ({ sourceId }),
       },
       SelectionService: {},
-      VideoSettingsService: {},
+      VideoSettingsService: { contexts: { horizontal: videoContext } },
       VideoService: {},
     },
   });

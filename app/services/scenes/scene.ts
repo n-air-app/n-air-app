@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 
+import merge from 'lodash/merge';
 import uniqBy from 'lodash/uniqBy';
 import { filter, startWith } from 'rxjs';
 import { mutation, ServiceHelper } from 'services/core';
@@ -20,6 +21,7 @@ import {
   EBlendingMethod,
   EBlendingMode,
   EScaleType,
+  IPartialSettings,
   IScene,
   ISceneItem,
   ISceneItemFolder,
@@ -424,14 +426,7 @@ export class Scene {
           });
           return;
         }
-        this.ADD_SOURCE_TO_SCENE(
-          itemModel.id,
-          itemModel.sourceId,
-          obsSceneItem.id,
-          display,
-          obsSceneItem.position,
-        );
-        this.getItem(itemModel.id)!.loadItemAttributes(itemModel);
+        this.restoreSourceItem(itemModel, obsSceneItem, display);
       }
     });
 
@@ -440,6 +435,37 @@ export class Scene {
       if (nodeModel.sceneNodeType !== 'folder') return;
       this.getSelection(nodeModel.childrenIds).moveTo(this.id, nodeModel.id);
     });
+  }
+
+  private restoreSourceItem(item: ISceneItemInfo, obsItem: obs.ISceneItem, display: TDisplayType) {
+    const obsId = obsItem.id;
+    const initialPosition = obsItem.position;
+    let position: IVec2;
+    let settings: IPartialSettings;
+    try {
+      const context = this.videoSettingsService.contexts.horizontal;
+      if (context) obsItem.video = context;
+      position = context ? obsItem.position : initialPosition;
+      settings = {
+        transform: {
+          scale: { x: item.scaleX, y: item.scaleY },
+          rotation: item.rotation,
+          position: { x: item.x, y: item.y },
+          crop: item.crop,
+        },
+        visible: item.visible,
+        locked: !!item.locked,
+        scaleFilter: item.scaleFilter,
+        blendingMode: item.blendingMode,
+        blendingMethod: item.blendingMethod,
+        output: context ?? undefined,
+      };
+    } catch (error) {
+      // Keep the already-created item registered, as before, if attribute restoration fails.
+      this.ADD_SOURCE_TO_SCENE(item.id, item.sourceId, obsId, display, initialPosition);
+      throw error;
+    }
+    this.ADD_SOURCE_TO_SCENE(item.id, item.sourceId, obsId, display, position, settings);
   }
 
   canAddSource(sourceId: string): boolean {
@@ -550,8 +576,9 @@ export class Scene {
     obsSceneItemId: number,
     display: TDisplayType,
     position: IVec2,
+    restoredSettings?: IPartialSettings,
   ) {
-    this.state.nodes.unshift({
+    const item: ISceneItem = {
       // This is information that belongs to a scene/source pair
 
       // The id of the source
@@ -588,7 +615,8 @@ export class Scene {
       blendingMethod: EBlendingMethod.Default,
       display,
       position,
-    });
+    };
+    this.state.nodes.unshift(restoredSettings ? merge(item, restoredSettings) : item);
   }
 
   @mutation()

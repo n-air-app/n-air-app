@@ -16,7 +16,6 @@ import {
   IPartialSettings,
   IPartialTransform,
   ISceneItem,
-  ISceneItemInfo,
   ISceneItemSettings,
   ITransform,
   Scene,
@@ -261,35 +260,6 @@ export class SceneItem extends SceneItemNode {
       scaleFilter,
       blendingMode,
       blendingMethod,
-    });
-  }
-
-  loadItemAttributes(customSceneItem: ISceneItemInfo) {
-    const visible = customSceneItem.visible;
-    const position = { x: customSceneItem.x, y: customSceneItem.y };
-    const crop = customSceneItem.crop;
-
-    const display = 'horizontal';
-    const context = this.videoSettingsService.contexts.horizontal;
-    const obsSceneItem = this.getObsSceneItem();
-    if (context) obsSceneItem.video = context;
-
-    this.UPDATE({
-      sceneItemId: this.sceneItemId,
-      transform: {
-        scale: { x: customSceneItem.scaleX, y: customSceneItem.scaleY },
-        rotation: customSceneItem.rotation,
-        position,
-        crop,
-      },
-      visible,
-      locked: !!customSceneItem.locked,
-      scaleFilter: customSceneItem.scaleFilter,
-      blendingMode: customSceneItem.blendingMode,
-      blendingMethod: customSceneItem.blendingMethod,
-      display,
-      output: context ?? undefined,
-      position: obsSceneItem.position,
     });
   }
 
