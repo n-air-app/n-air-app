@@ -189,6 +189,9 @@ test('Simple hardware settings preserve NVENC B-frames and map current QSV witho
       const registered = session.request('substream.enumEncoderTypes', []).encoders.video;
       const id = encoder === 'nvenc' ? 'ffmpeg_nvenc' : encoder;
       let form = settings.OBS_settings_getSettings('Output');
+      const choices = parameter(form, 'StreamEncoder').values.flatMap(Object.values);
+      assert.equal(choices.includes('jim_nvenc'), encoder === 'jim_nvenc' && registered.some(item => item.id === 'jim_nvenc'));
+      assert.equal(choices.includes('nvenc'), registered.some(item => item.id === 'ffmpeg_nvenc'));
       assert.equal(has(form, 'NVENCBFrames'), false);
       settings.OBS_settings_saveSettings('Output', form.data);
       assert.match(readFileSync(config, 'utf8'), /^NVENCBFrames=4\r?$/m);
@@ -250,10 +253,10 @@ test('Simple hardware settings preserve NVENC B-frames and map current QSV witho
       let form = settings.OBS_settings_getSettings('Output');
       const options = parameter(form, 'StreamEncoder').values;
       const values = options.flatMap(item => Object.values(item));
-      assert.equal(values.includes('obs_qsv11'), false);
-      assert.equal(values.includes('obs_qsv11_v2'), false);
+      assert.equal(values.includes('obs_qsv11'), encoder === 'obs_qsv11' && registered.some(item => item.id === 'obs_qsv11'));
+      assert.equal(values.includes('obs_qsv11_v2'), encoder === 'obs_qsv11_v2' && registered.some(item => item.id === 'obs_qsv11_v2'));
       assert.equal(values.filter(value => value === 'qsv').length,
-        registered.some(item => item.id === 'obs_qsv11_v2') ? 1 : 0);
+        encoder !== 'obs_qsv11_v2' && registered.some(item => item.id === 'obs_qsv11_v2') ? 1 : 0);
       assert.equal(parameter(form, 'QSVPreset').currentValue, 'balanced');
       assert.equal(has(form, 'NVENCBFrames'), false);
       parameter(form, 'QSVPreset').currentValue = 'quality';
@@ -264,6 +267,29 @@ test('Simple hardware settings preserve NVENC B-frames and map current QSV witho
       assert.equal(parameter(form, 'StreamEncoder').currentValue, encoder);
       assert.equal(parameter(form, 'QSVPreset').currentValue, 'quality');
       assert.match(readFileSync(config, 'utf8'), /^NVENCBFrames=3\r?$/m);
+      stop();
+    }
+    writeFileSync(config, '[Audio]\nDisableAudioDucking=false\n[Output]\nMode=Advanced\n[AdvOut]\nEncoder=obs_x264\nRecEncoder=none\n');
+    let settings = start();
+    const registered = session.request('substream.enumEncoderTypes', []).encoders.video;
+    let form = settings.OBS_settings_getSettings('Output');
+    const hiddenIds = ['ffmpeg_nvenc', 'obs_qsv11', 'obs_qsv11_soft_v2'];
+    for (const name of ['Encoder', 'RecEncoder']) {
+      const values = parameter(form, name).values.flatMap(Object.values);
+      assert.ok(values.includes('obs_x264'));
+      for (const id of hiddenIds) assert.ok(!values.includes(id), `${id} must be hidden from ${name}`);
+    }
+    stop();
+    const legacy = hiddenIds.find(id => registered.some(item => item.id === id));
+    if (legacy) {
+      writeFileSync(config, `[Audio]\nDisableAudioDucking=false\n[Output]\nMode=Advanced\n[AdvOut]\nEncoder=obs_x264\nRecEncoder=${legacy}\n`);
+      settings = start();
+      form = settings.OBS_settings_getSettings('Output');
+      assert.equal(parameter(form, 'RecEncoder').currentValue, legacy);
+      assert.ok(parameter(form, 'RecEncoder').values.flatMap(Object.values).includes(legacy));
+      assert.ok(!parameter(form, 'Encoder').values.flatMap(Object.values).includes(legacy));
+      settings.OBS_settings_saveSettings('Output', form.data);
+      assert.equal(parameter(settings.OBS_settings_getSettings('Output'), 'RecEncoder').currentValue, legacy);
       stop();
     }
     assert.deepEqual(callbackErrors, []);
@@ -410,15 +436,18 @@ test('Settings preserve General/Audio values across fresh backend processes and 
       session.request('video.set', [secondaryCanvas.id, 'video', { ...canvasSettings, baseWidth: 640, outputWidth: 640 }]);
     }
     const advanced = get('Advanced');
+    assert.ok(!advanced.data.some(group => group.parameters.some(param => param.name === 'ForceGPUAsRenderDevice')));
     parameter(advanced, 'ColorSpace').currentValue = '601';
+    parameter(advanced, 'ColorRange').currentValue = 'Full';
     assert.equal(parameter(advanced, 'DisableAudioDucking').currentValue, false);
     // Avoid changing the shared user's Windows communications preference in this test.
     parameter(advanced, 'DisableAudioDucking').currentValue = false;
     assert.equal(save('Advanced', advanced), undefined);
-    assert.deepEqual(session.request('video.get', [canvas.id, 'video']), { ...canvasSettings, colorspace: 1 });
+    const fullRange = { ...canvasSettings, colorspace: 1, range: 2 };
+    assert.deepEqual(session.request('video.get', [canvas.id, 'video']), fullRange);
     if (secondaryCanvas) {
       assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
-        ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
+        ...fullRange, baseWidth: 640, outputWidth: 640,
       });
     }
     assert.equal(parameter(get('Advanced'), 'ColorSpace').currentValue, '601');
@@ -427,10 +456,11 @@ test('Settings preserve General/Audio values across fresh backend processes and 
       session.request('backend.resetVideoContext', []);
       const main = session.request('backend.contextInfo', []).video;
       assert.equal(main.colorspace, 1);
+      assert.equal(main.range, 2);
       assert.deepEqual(session.request('video.get', [canvas.id, 'video']), main);
       if (secondaryCanvas) {
         assert.deepEqual(session.request('video.get', [secondaryCanvas.id, 'video']), {
-          ...canvasSettings, baseWidth: 640, outputWidth: 640, colorspace: 1,
+          ...fullRange, baseWidth: 640, outputWidth: 640,
         });
       }
       session.request('backend.resetAudioContext', []);
@@ -459,6 +489,24 @@ test('Settings preserve General/Audio values across fresh backend processes and 
     assert.equal(parameter(get('Stream'), 'server').currentValue, 'rtmp://127.0.0.1:1935/unused');
     assert.equal(parameter(get('StreamSecond'), 'server').currentValue, 'rtmp://127.0.0.1:1936/unused');
     assert.equal(parameter(get('Advanced'), 'ColorSpace').currentValue, '601');
+    const restoredAdvanced = get('Advanced');
+    assert.equal(parameter(restoredAdvanced, 'ColorRange').currentValue, 'Full');
+    assert.equal(session.request('backend.contextInfo', []).video.range, 2);
+    parameter(restoredAdvanced, 'ColorRange').currentValue = 'Partial';
+    parameter(restoredAdvanced, 'ColorFormat').currentValue = 'RGB';
+    assert.equal(save('Advanced', restoredAdvanced), undefined);
+    assert.equal(session.request('backend.contextInfo', []).video.range, 1);
+    assert.equal(session.request('backend.contextInfo', []).video.outputFormat, 7);
+    for (const [format, outputFormat] of [['P216', 22], ['P416', 23]]) {
+      const changed = get('Advanced');
+      const colorFormat = parameter(changed, 'ColorFormat');
+      assert.ok(colorFormat.values.flatMap(Object.values).includes(format));
+      colorFormat.currentValue = format;
+      assert.equal(save('Advanced', changed), undefined);
+      assert.equal(session.request('backend.contextInfo', []).video.outputFormat, outputFormat);
+    }
+    session.request('backend.resetVideoContext', []);
+    assert.equal(session.request('backend.contextInfo', []).video.outputFormat, 23);
     assert.equal(parameter(get('Advanced'), 'DisableAudioDucking').currentValue, false);
     assert.equal(callbackErrors.length, 0);
     session.request('backend.destroy', []);

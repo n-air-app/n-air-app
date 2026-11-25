@@ -89,13 +89,22 @@ namespace bridge_video
 
   static const char *VideoFormatName(uint32_t format)
   {
-    static const char *names[] = {"I420", "I420", "NV12", "YVYU", "YUY2", "UYVY", "RGBA", "BGRA", "BGRX",
-                                  "Y800", "I444", "BGR3", "I422", "I40A", "I42A", "YUVA", "AYUV", "I010", "P010"};
-    return format < std::size(names) ? names[format] : "I420";
+    if (format == VIDEO_FORMAT_BGRA)
+      return "RGB"; // Match the OBS config token for BGRA.
+    if ((format > VIDEO_FORMAT_NONE && format <= VIDEO_FORMAT_P010) ||
+        format == VIDEO_FORMAT_P216 || format == VIDEO_FORMAT_P416)
+      return get_video_format_name(static_cast<video_format>(format));
+    return "I420";
   }
   uint32_t ConfigFormat(config_t *config, const char *section)
   {
     const std::string value = config_get_string(config, section, "ColorFormat");
+    if (value == "BGRA")
+      return VIDEO_FORMAT_BGRA;
+    if (value == "P216")
+      return VIDEO_FORMAT_P216;
+    if (value == "P416")
+      return VIDEO_FORMAT_P416;
     for (uint32_t i = 1; i <= VIDEO_FORMAT_P010; ++i)
       if (value == VideoFormatName(i))
         return i;
@@ -117,8 +126,9 @@ namespace bridge_video
   uint32_t ConfigRange(config_t *config, const char *section)
   {
     const std::string value = config_get_string(config, section, "ColorRange");
-    // Preserve the fixed OSN getter's Full -> Partial conversion.
-    return value == "Full" || value == "Partial" ? VIDEO_RANGE_PARTIAL : VIDEO_RANGE_DEFAULT;
+    if (value == "Full")
+      return VIDEO_RANGE_FULL;
+    return value == "Partial" ? VIDEO_RANGE_PARTIAL : VIDEO_RANGE_DEFAULT;
   }
   static const char *ScaleName(uint32_t scale)
   {

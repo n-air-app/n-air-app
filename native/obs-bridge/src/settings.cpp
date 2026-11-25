@@ -686,7 +686,7 @@ namespace bridge_settings
         groups.push_back(Group(group, parameters));
       };
       add("General", global, "General", Json::array({{"ProcessPriority", List, "Process Priority", Json::array({{{"High", "High"}}, {{"Above Normal", "AboveNormal"}}, {{"Normal", "Normal"}}, {{"Below Normal", "BelowNormal"}}, {{"Idle", "Idle"}}})}}));
-      add("Video", basic, "Video", Json::array({{"ColorFormat", List, "Color Format", Json::array({{{"NV12 (8-bit, 4:2:0, 2 planes)", "NV12"}}, {{"I420 (8-bit, 4:2:0, 3 planes)", "I420"}}, {{"I444 (8-bit, 4:4:4, 3 planes)", "I444"}}, {{"P010 (10-bit, 4:2:0, 2 planes)", "P010"}}, {{"I010 (10-bit, 4:2:0, 3 planes)", "I010"}}, {{"RGB (8-bit)", "RGB"}}})}, {"ColorSpace", List, "YUV Color Space", Json::array({{{"sRGB", "sRGB"}}, {{"Rec. 709", "709"}}, {{"Rec. 601", "601"}}, {{"Rec. 2100 (PQ)", "2100PQ"}}, {{"Rec. 2100 (HLG)", "2100HLG"}}})}, {"ColorRange", List, "YUV Color Range", Json::array({{{"Limited", "Partial"}}, {{"Full", "Full"}}})}, {"ForceGPUAsRenderDevice", Bool, "Force GPU as render device"}, {"SdrWhiteLevel", "OBS_PROPERTY_INT", "SDR White Level", Json::array(), 80, 480}, {"HdrNominalPeakLevel", "OBS_PROPERTY_INT", "HDR Nominal Peak Level", Json::array(), 400, 10000}}), context.streamsInactive());
+      add("Video", basic, "Video", Json::array({{"ColorFormat", List, "Color Format", Json::array({{{"NV12 (8-bit, 4:2:0, 2 planes)", "NV12"}}, {{"I420 (8-bit, 4:2:0, 3 planes)", "I420"}}, {{"I444 (8-bit, 4:4:4, 3 planes)", "I444"}}, {{"P010 (10-bit, 4:2:0, 2 planes)", "P010"}}, {{"I010 (10-bit, 4:2:0, 3 planes)", "I010"}}, {{"P216 (16-bit, 4:2:2, 2 planes)", "P216"}}, {{"P416 (16-bit, 4:4:4, 2 planes)", "P416"}}, {{"BGRA (8-bit)", "RGB"}}})}, {"ColorSpace", List, "YUV Color Space", Json::array({{{"sRGB", "sRGB"}}, {{"Rec. 709", "709"}}, {{"Rec. 601", "601"}}, {{"Rec. 2100 (PQ)", "2100PQ"}}, {{"Rec. 2100 (HLG)", "2100HLG"}}})}, {"ColorRange", List, "YUV Color Range", Json::array({{{"Limited", "Partial"}}, {{"Full", "Full"}}})}, {"SdrWhiteLevel", "OBS_PROPERTY_INT", "SDR White Level", Json::array(), 80, 480}, {"HdrNominalPeakLevel", "OBS_PROPERTY_INT", "HDR Nominal Peak Level", Json::array(), 400, 10000}}), context.streamsInactive());
       auto devices = Options({"Default"});
       obs_enum_audio_monitoring_devices([](void *data, const char *name, const char *)
                                         {
@@ -810,19 +810,26 @@ namespace bridge_settings
       for (int i = 1; i <= 6; ++i)
         config_set_default_string(config, "AdvOut", ("Track" + std::to_string(i) + "Bitrate").c_str(), "160");
     }
-    Json EncoderOptions(bool audio, bool simple = false, bool recording = false)
+    Json EncoderOptions(const std::string &selected, bool audio, bool simple = false, bool recording = false)
     {
       auto result = Json::array();
       const char *id;
       if (recording && !simple && !audio)
         result.push_back({{"(Use stream encoder)", "none"}});
+      const auto savedId = simple && !audio ? bridge_encoder::VideoCandidates(selected, false).front() : selected;
+      const char *savedLabel = nullptr;
+      bool selectedListed = false;
       for (size_t i = 0; obs_enum_encoder_types(i, &id); ++i)
       {
         if (obs_get_encoder_type(id) != (audio ? OBS_ENCODER_AUDIO : OBS_ENCODER_VIDEO))
           continue;
-        if (obs_get_encoder_caps(id) & OBS_ENCODER_CAP_DEPRECATED)
-          continue;
         const auto *label = obs_encoder_get_display_name(id);
+        if (savedId == id)
+          savedLabel = label ? label : id;
+        const auto caps = obs_get_encoder_caps(id);
+        if (caps & OBS_ENCODER_CAP_DEPRECATED ||
+            ((!simple || audio) && (caps & OBS_ENCODER_CAP_INTERNAL)))
+          continue;
         std::string value = id;
         if (simple)
         {
@@ -841,14 +848,24 @@ namespace bridge_settings
             value = "qsv";
           else if (value == "ffmpeg_nvenc")
             value = "nvenc";
-          else if (value == "jim_nvenc")
-            value = "jim_nvenc";
           else if (value == "h264_texture_amf")
             value = "amd";
           else
             continue;
         }
+        if (simple && !audio && savedId == id &&
+            (value == "x264" || value == "qsv" || value == "amd"))
+          value = selected;
+        selectedListed |= value == selected;
         result.push_back({{label ? label : id, value}});
+      }
+      // Like OBS, retain the current choice even when it is hidden from new selections.
+      if (savedLabel && !selectedListed)
+      {
+        std::string label = savedLabel;
+        if (std::any_of(result.begin(), result.end(), [&](const auto &option) { return option.contains(label); }))
+          label += " (" + selected + ")";
+        result.insert(result.begin(), Json{{label, selected}});
       }
       if (result.empty())
         throw Failure("settings_dependency_unavailable", "No compatible encoder is registered");
@@ -937,7 +954,7 @@ namespace bridge_settings
       if (!advanced)
       {
         add(streaming, "VBitrate", "OBS_PROPERTY_INT", "Video Bitrate", Json::array(), 0, 1000000);
-        add(streaming, "StreamEncoder", List, "Encoder", EncoderOptions(false, true));
+        add(streaming, "StreamEncoder", List, "Encoder", EncoderOptions(ConfigText(config, section, "StreamEncoder"), false, true));
         add(streaming, "ABitrate", List, "Audio Bitrate", bitrates);
         add(streaming, "UseAdvanced", Bool, "Enable Advanced Encoder Settings");
         if (config_get_bool(config, section, "UseAdvanced"))
@@ -984,8 +1001,8 @@ namespace bridge_settings
         add(recording, "RecFormat", List, "Recording Format", formats);
         const auto quality = ConfigText(config, section, "RecQuality");
         if (quality == "Small" || quality == "HQ")
-          add(recording, "RecEncoder", List, "Encoder", EncoderOptions(false, true, true));
-        add(recording, "RecAEncoder", List, "Audio Encoder", EncoderOptions(true, true, true));
+          add(recording, "RecEncoder", List, "Encoder", EncoderOptions(ConfigText(config, section, "RecEncoder"), false, true, true));
+        add(recording, "RecAEncoder", List, "Audio Encoder", EncoderOptions(ConfigText(config, section, "RecAEncoder"), true, true, true));
         add(recording, "MuxerCustom", "OBS_PROPERTY_EDIT_TEXT", "Custom Muxer Settings");
       }
       else
@@ -1001,7 +1018,7 @@ namespace bridge_settings
           if (config_get_bool(config, section, "VodTrackEnabled"))
             add(streaming, "VodTrackIndex", List, "Twitch VOD Track", tracks);
         }
-        add(streaming, "Encoder", List, "Encoder", EncoderOptions(false));
+        add(streaming, "Encoder", List, "Encoder", EncoderOptions(ConfigText(config, section, "Encoder"), false));
         add(streaming, "ApplyServiceSettings", Bool, "Enforce streaming service encoder settings");
         add(streaming, "Rescale", Bool, "Rescale Output");
         streaming.back()["visible"] = ConfigText(config, section, "Encoder") != "jim_nvenc";
@@ -1022,8 +1039,8 @@ namespace bridge_settings
         const bool multitrack = ConfigText(config, section, "RecFormat") != "flv";
         add(recording, "RecTracks", "OBS_PROPERTY_BITMASK", multitrack ? "Audio Track" : "Audio Track (Format FLV does not support multiple audio tracks per recording)");
         recording.back()["enabled"] = multitrack;
-        add(recording, "RecEncoder", List, "Encoder", EncoderOptions(false, false, true));
-        add(recording, "RecAEncoder", List, "Audio Encoder", EncoderOptions(true));
+        add(recording, "RecEncoder", List, "Encoder", EncoderOptions(ConfigText(config, section, "RecEncoder"), false, false, true));
+        add(recording, "RecAEncoder", List, "Audio Encoder", EncoderOptions(ConfigText(config, section, "RecAEncoder"), true));
         add(recording, "RecRescale", Bool, "Rescale Output");
         if (config_get_bool(config, section, "RecRescale"))
         {

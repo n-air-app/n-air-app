@@ -204,7 +204,7 @@ test('Video legacy config survives a fresh backend and AdvVideo controls canvas 
       '[Audio]\nDisableAudioDucking=false\n\n[AdvVideo]\nColorFormat=I420\nColorSpace=601\nColorRange=Full\n');
     const first = start();
     first.canvas.video = { ...settings, outputFormat: 2, colorspace: 2, range: 0 };
-    const configuredVideo = { ...normalized(settings), outputFormat: 1, colorspace: 1, range: 1 };
+    const configuredVideo = { ...normalized(settings), outputFormat: 1, colorspace: 1, range: 2 };
     assert.deepEqual(first.canvas.video, configuredVideo);
 
     const legacy = {
@@ -218,7 +218,7 @@ test('Video legacy config survives a fresh backend and AdvVideo controls canvas 
         new RegExp(`^ColorSpace=${name}\\r?$`, 'm'));
     }
     first.canvas.legacySettings = { ...legacy, range: 2 };
-    assert.deepEqual(first.canvas.legacySettings, legacy);
+    assert.deepEqual(first.canvas.legacySettings, { ...legacy, range: 2 });
     assert.match(readFileSync(path.join(directory, 'basic.ini'), 'utf8'), /^ColorRange=Full\r?$/m);
 
     first.canvas.legacySettings = { ...legacy, fpsNum: 48, fpsDen: 5, fpsType: 1 };
@@ -249,7 +249,7 @@ test('Video legacy config survives a fresh backend and AdvVideo controls canvas 
       ...legacy, fpsNum: 60000, outputFormat: 18, colorspace: 5, scaleType: 4, range: 2,
     };
     first.canvas.legacySettings = persisted;
-    const restored = { ...persisted, range: 1 };
+    const restored = persisted;
     assert.deepEqual(first.canvas.legacySettings, restored);
     // Legacy writes [Video]; the pre-existing [AdvVideo] settings remain independent.
     first.canvas.video = settings;
@@ -308,7 +308,12 @@ test('Upstream video facade supports main canvas lifecycle and rejects independe
       assert.equal(info[key], settings[key], key);
     }
     main.legacySettings = settings;
-    assert.deepEqual(main.legacySettings, { ...settings, range: 1 });
+    assert.deepEqual(main.legacySettings, settings);
+    for (const [outputFormat, token] of [[7, 'RGB'], [22, 'P216'], [23, 'P416']]) {
+      main.legacySettings = { ...settings, outputFormat };
+      assert.equal(main.legacySettings.outputFormat, outputFormat);
+      assert.ok(readFileSync(path.join(directory, 'basic.ini'), 'utf8').split(/\r?\n/).includes(`ColorFormat=${token}`));
+    }
     main.destroy();
     assert.throws(() => session.request('video.get', [id, 'video']), { code: 'invalid_reference' });
     const replacement = VideoFactory.create();
