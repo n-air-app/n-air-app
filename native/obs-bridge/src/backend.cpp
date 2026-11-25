@@ -5,6 +5,9 @@
 #include "replay-output.hpp"
 #include "runtime-layout.hpp"
 #include "qt-host.hpp"
+#if NAIR_OBS_QT_HOST
+#include "obs-ui-tasks.hpp"
+#endif
 #include <windows.h>
 #include <obs.h>
 #include "audio-meters.hpp"
@@ -33,6 +36,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -49,6 +53,9 @@ namespace
   class Backend
   {
     bridge_qt::Host qtHost;
+#if NAIR_OBS_QT_HOST
+    std::optional<bridge_qt::ObsUiTasks> obsUiTasks;
+#endif
     bool initialized = false;
     bool stopped = false;
     std::string moduleDirectory;
@@ -941,6 +948,9 @@ namespace
     {
       if (!initialized)
         return;
+#if NAIR_OBS_QT_HOST
+      obsUiTasks.reset();
+#endif
       const auto shutdownDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
       sourceEvents.reset();
       performance.reset();
@@ -1025,6 +1035,9 @@ namespace
       if (!obs_startup(locale.c_str(), config.c_str(), nullptr))
         throw Error("init_failed", "Cannot initialize OBS");
       initialized = true;
+#if NAIR_OBS_QT_HOST
+      obsUiTasks.emplace();
+#endif
       displays = std::make_unique<Displays>(Utf8(runtime / "resources"));
       config_t *basic = nullptr;
       const auto basicPath = Utf8(std::filesystem::u8path(config) / "basic.ini");

@@ -30,7 +30,7 @@
 
 | ID | 分類 | 所見・影響条件 | 根拠 | 必要な検証・対応 |
 | --- | --- | --- | --- | --- |
-| H01 | 確認 | `obs_set_ui_task_handler` の登録がない。公式 WASAPI が既定再生 endpoint 変更時に投入する `OBS_TASK_UI` の音声モニタリング reset は、handler 不在では libobs に破棄される。全 WASAPI キャプチャの切替不良と一般化しない | [Qt host](../native/obs-bridge/src/qt-host.hpp)、[backend](../native/obs-bridge/src/backend.cpp)。OBS 原典 `plugins/win-wasapi/plugin-main.cpp`、`libobs/obs.c` | UI task の実行・寿命・終了時 drain を確認し、既定再生先切替のモニタリング試験を追加 |
+| H01 | 修正済み（実機切替未検証） | 公式 WASAPI が既定再生先変更時に投入する音声モニタリングの再設定タスクが、handler 不在で破棄されていた。libobs の UI タスクをバックエンドの Qt 所有スレッドへ配送するよう変更。明示指定したモニタリング先や WASAPI キャプチャの動作はこの修正の対象外 | [UI タスク配送](../native/obs-bridge/src/obs-ui-tasks.hpp)、[backend](../native/obs-bridge/src/backend.cpp)、[Qt プロトコル試験](../native/obs-bridge/tests/qt-protocol.cpp)。OBS 原典 `plugins/win-wasapi/plugin-main.cpp`、`libobs/obs.c` | 再生先 2 件を利用できる Windows セッションで A→B の実通知と切替後の出力を確認 |
 | H02 | 確認 | `video.set` が `SetVideo` の失敗を応答へ反映せず、`invalid_argument` も無視する。GPU/reset 失敗でも通常応答となる。libobs の reset 失敗時に旧コンテキストが残る保証はない | [VideoOperation](../native/obs-bridge/src/backend.cpp)、[ResetVideo](../native/obs-bridge/src/obs-adapter.hpp)、[facade](../app/obs/video-facade.ts) | 互換テストを見直し、不正設定と初期化失敗を区別して通知する試験 |
 | H03 | 表示修正済み | 描画に反映されなかった `ForceGPUAsRenderDevice` を詳細映像設定から削除。既存の保存値と描画アダプターの選択処理は変更しない | [Advanced](../native/obs-bridge/src/settings.cpp)、[backend](../native/obs-bridge/src/backend.cpp) | iGPU/dGPU と capture/encoder の組合せの実機検証は別件 |
 | H04 | 修正済み | 旧実装では Full と Partial の両方を部分レンジとして扱っていた。現在は保存値に従って Full をフルレンジとして返し、映像処理にも適用する | [ConfigRange](../native/obs-bridge/src/video-settings.cpp)、[映像設定試験](../native/obs-bridge/tests/video-facade.test.cjs)、[保存・再起動試験](../native/obs-bridge/tests/settings.test.cjs) | 画素レベルの比較は未実施 |
@@ -43,6 +43,12 @@
 | H11 | 確認 | 配信設定の保存は先に runtime の service を置換し、次に service.json を保存する。ファイル保存失敗でも旧 service を戻さず、操作は失敗応答なのに次の配信には新設定、再起動後には旧設定が使われ得る | [SaveStream](../native/obs-bridge/src/settings.cpp)、[SetService](../native/obs-bridge/src/outputs.cpp) | 保存失敗時の service identity・保存値・再起動後の復元を確認。H10 の複数ファイル問題とは別 |
 | H12 | 確認 | `refrectLegacy` は video setter の例外を warning にした後も frontend を要求した safeSettings へ更新する。`output_active` 等で適用が拒否された場合でも、UI の解像度・FPS と実 context が一致しない。H02 の native 正常応答化とは別に、例外が届いた経路にも不整合がある | [refrectLegacy](../app/services/settings-v2/video.ts)、[setSettings](../app/services/settings/settings.ts)、[RootNode.load](../app/services/scene-collections/nodes/root.ts) | setter 拒否後の実 context・UI・collection の baseResolution とレイアウトを確認。warning を出すこと自体を無通知と扱わない |
 | H13 | 確認 | VideoContext.video は最初の native reply を instance ごとに cache するが、Advanced 保存・backend.resetVideoContext・別 wrapper の video.set で同じ main canvas を変更しても他 instance を invalidate しない。native の mainVideo が更新済みでも frontend getter は旧寸法・形式・FPS を返し得る | [VideoContext](../app/obs/video-facade.ts)、[ApplyAdvancedVideo / resetVideoContext](../native/obs-bridge/src/backend.cpp)、[ResetVideo](../native/obs-bridge/src/obs-adapter.hpp) | 複数 wrapper と Advanced/context reset の後、backend.contextInfo と全 getter を比較。互換 cache と製品の同期契約を分離 |
+
+### H01 の確認範囲
+
+- 修正後、公式 libobs を使う `qt-official-protocol` で、Qt 所有スレッドからの同期呼び出し、別スレッドからの同期・非同期配送、配送停止時の保留タスク破棄と停止後に到着した呼び出しの終了を確認。`audio-facade-libobs`、`vst-official-runtime`、`product-rpc-electron` も合格。
+- 修正前の公式 OBS 30.2.3 の開発ランタイムで `OBS_TASK_UI` に合成タスクを非同期投入し、handler 未登録ではエラーログが出てコールバックが 0 回、対照用 handler を登録した場合は 1 回実行された。これはタスク破棄の確認であり、Windows のデバイス変更通知を起こした試験ではない。
+- 隔離設定の実バックエンドでモニタリング先を `default` にして合成 WAV を再生し、WASAPI のバックエンド PID 専用セッションで 8 回とも非ゼロのピークを観測。RDP セッションの Core Audio からはリモート音声の再生先 1 件のみ利用でき、レジストリ上で有効な他の 3 件は同セッションから取得できなかった。既定先は変更していない。実通知と切替後の音声ルーティングは、2 つの再生先が使えるセッションで未検証。
 
 ## 音声・デバイス
 
