@@ -101,7 +101,7 @@ test('OSN is rejected without running tests or preparing a stage', () => {
   expect(spawnSync).not.toHaveBeenCalled();
 });
 
-test('default E2E entry point forwards CI shards under the stage lease', () => {
+test('default E2E entry point forwards CI shards with the staged environment', () => {
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
   const previousExit = process.exitCode;
   let leased = false;

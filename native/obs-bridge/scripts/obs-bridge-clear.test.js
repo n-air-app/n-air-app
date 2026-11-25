@@ -34,19 +34,26 @@ test('deletes current generated paths and can be repeated', () => {
 });
 
 test('dry-run leaves all files unchanged', () => {
+  put('.local/obs-bridge-stage/resources/.obs-bridge-lease');
   const before = common.inventory(root);
   clearNative({ root, dryRun: true });
   expect(common.inventory(root)).toEqual(before);
 });
 
-test.each([
-  '.local/obs-bridge-stage/resources/.obs-bridge-lease',
-  '.local/obs-bridge-e2e/resources/.obs-bridge-lease',
-])('refuses cleanup with lease %s', file => {
-  put(file);
-  const before = common.inventory(root);
-  expect(() => clearNative({ root })).toThrow(/lease/);
-  expect(common.inventory(root)).toEqual(before);
+test('clears generated stages even with old corrupt leases and interrupted staging', () => {
+  for (const name of ['obs-bridge-stage', 'obs-bridge-e2e']) {
+    const lease = `.local/${name}/resources/.obs-bridge-lease`;
+    put(lease);
+    fs.writeFileSync(path.join(root, lease), Buffer.alloc(13));
+    put(`.local/${name}/resources/.obs-bridge-pending/file`);
+  }
+  const scenes = 'profile/SceneCollections/manifest.json';
+  put(scenes);
+  clearNative({ root });
+  for (const file of targets) expect(fs.existsSync(path.join(root, file))).toBe(false);
+  expect(fs.existsSync(path.join(root, '.local/obs-bridge-stage'))).toBe(false);
+  expect(fs.existsSync(path.join(root, '.local/obs-bridge-e2e'))).toBe(false);
+  expect(fs.readFileSync(path.join(root, scenes), 'utf8')).toBe('fixture');
 });
 
 test('rejects a linked target before deleting anything', () => {

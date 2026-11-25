@@ -135,7 +135,7 @@ OSN を復元することや OSN を既定に戻すことは、source supplier �
 
 ### 再導入版で必要な確認
 
-- unit：setup 失敗時の selection 保存、missing/obsolete/mismatched selection、改変・欠損・混入、stage lease と失敗時保持。
+- unit：setup 失敗時の selection 保存、missing/obsolete/mismatched selection、改変・欠損・混入、stage 更新の再試行。
 - native：transport/protocol、source/filter/scene、browser/画像/media の実フレーム・音声、encoder/録画/配信、preview/RTVC、Qt/VST と追加 plugin。
 - 実機：画面・window・camera・mic/loopback、hardware encoder、実 VST editor、Spout/NDI の受信・再接続、Motion の描画。
 - 配布物：実際の packaged Electron から asset inventory と runtime を検証し、開発環境の DLL/path に頼らず起動・終了できること。

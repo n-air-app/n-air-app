@@ -1,6 +1,5 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { verifyOfficialRuntime, matchesManifestHash, assertPlain } = require('../official/obs-bridge-official');
 const config = require('../official/obs-official-config.cjs');
 const bridgeRuntime = require('../runtime/bridge-runtime.cjs');
@@ -290,55 +289,18 @@ function copyDevelopmentPackage(plan, directory) {
     if (!names.has(file)) throw new Error(`Bridge stage: missing development asset ${file}; run pnpm run native:compile`);
   }
   const manifestFile = path.join(directory, 'package-manifest.json');
-  const previous = fs.existsSync(manifestFile) ? readJson(requireFile(manifestFile)) : { files: [] };
-  if (!Array.isArray(previous.files)) throw new Error('Bridge stage: invalid existing manifest');
-  const previousHashes = new Map(previous.files.map(file => [file.path, file.sha256]));
+  const existing = fs.existsSync(directory) ? new Set(walk(directory)) : new Set();
   fs.mkdirSync(directory, { recursive: true });
   for (const asset of plan.assets) {
     const target = safePath(directory, asset.path);
-    if (previousHashes.get(asset.path) === asset.sha256 && fs.existsSync(target)) continue;
+    if (existing.has(asset.path) && hash(fs.readFileSync(target)) === asset.sha256) continue;
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(requireFile(asset.from), target);
   }
-  for (const file of previous.files) {
-    if (!names.has(file.path)) fs.rmSync(safePath(directory, file.path), { force: true });
+  for (const file of existing) {
+    if (file !== 'package-manifest.json' && !names.has(file)) fs.unlinkSync(safePath(directory, file));
   }
-  // Commit the manifest last. A failed copy leaves a mismatching stage which
-  // startup rejects, rather than accepting partially updated runtime bytes.
   fs.writeFileSync(manifestFile, plan.manifestBytes);
-  // No second input hash pass. Startup/configuration still verifies all staged
-  // bytes against this manifest, including when reusing an existing stage.
-  for (const file of requiredBridgeAssets(plan.manifest.runtimeDirectory)) requireFile(safePath(directory, file));
-  return directory;
-}
-
-function acquireStageLease(resources, candidate) {
-  const lock = path.join(resources, '.obs-bridge-lease');
-  try {
-    fs.linkSync(candidate, lock);
-    return false;
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-  }
-  if (process.platform !== 'win32') {
-    throw new Error(`Bridge stage: lease already exists; inspect the owner before removing ${lock}`);
-  }
-  const result = spawnSync('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', path.join(__dirname, 'recover-stage-lease.ps1'),
-    '-Resources', resources, '-Electron', require('electron'),
-  ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
-  if (result.error) throw new Error(`Bridge stage: cannot inspect the existing lease: ${result.error.message}`, { cause: result.error });
-  if (result.status !== 0) {
-    throw new Error(`Bridge stage: cannot recover the existing lease: ${(result.stderr || result.stdout).trim()}`);
-  }
-  try {
-    fs.linkSync(candidate, lock);
-    return true;
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    throw new Error('Bridge stage: another process acquired the stage; close it before retrying.', { cause: error });
-  }
 }
 
 function withDevelopmentStage(options, action) {
@@ -351,17 +313,15 @@ function withDevelopmentStage(options, action) {
     if (path.dirname(ancestor) === ancestor) break;
   }
   fs.mkdirSync(resources, { recursive: true });
-  const lock = path.join(resources, '.obs-bridge-lease');
-  let acquired = false;
   const directory = path.join(resources, 'obs-bridge');
-  const pending = path.join(resources, '.obs-bridge-pending');
-  const previous = path.join(resources, '.obs-bridge-previous');
-  const useStage = manifestSha256 => {
+  const useStage = (manifestSha256, manifest) => {
     const environment = {};
     if (options.verifyInElectron) {
       // These are inputs to verification, not a claim that the stage is verified.
       environment.NAIR_OBS_BRIDGE_ADDON = path.join(directory, 'obs_bridge.node');
       environment.NAIR_OBS_BRIDGE_PACKAGE_SHA256 = manifestSha256;
+    } else if (manifest) {
+      bridgeRuntime.configureVerifiedBridgeEnvironment(resources, manifestSha256, manifest, environment);
     } else {
       configureDevelopmentBridgeEnvironment(resources, {
         nairObsBackend: 'bridge', nairObsBridge: { directory: 'obs-bridge', manifestSha256 },
@@ -369,43 +329,34 @@ function withDevelopmentStage(options, action) {
     }
     return action({ directory, environment, manifestSha256 });
   };
-  try {
-    // Publish the flushed owner record atomically without replacing an existing lease.
-    const candidateDirectory = fs.mkdtempSync(path.join(resources, '.obs-bridge-lease-'));
-    let recovered;
+  const receiptPath = path.join(resources, '.obs-bridge-stage.json');
+  if (options.reuseExisting && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
+    const receipt = readJson(requireFile(receiptPath));
+    if (receipt.version !== 1 || typeof receipt.build !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.manifestSha256)) {
+      throw new Error('Bridge stage: invalid stage receipt; run pnpm run native:compile or pnpm start --refresh-stage');
+    }
+    if (receipt.build === options.build) return useStage(receipt.manifestSha256);
+  }
+  const plan = prepareDevelopmentPackage(options);
+  if (options.reuseMatchingBuild && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
+    let manifest;
     try {
-      const candidate = path.join(candidateDirectory, 'owner');
-      fs.writeFileSync(candidate, JSON.stringify({ pid: process.pid }), { flag: 'wx', flush: true });
-      recovered = acquireStageLease(resources, candidate);
-      acquired = true;
-    } finally {
-      fs.rmSync(candidateDirectory, { recursive: true, force: true });
-    }
-    if (recovered) console.warn('Bridge stage: recovered an abandoned lease; startup can continue.');
-    if (fs.existsSync(pending) || fs.existsSync(previous)) throw new Error('Bridge stage: incomplete previous update; inspect staging directories');
-    const receiptPath = path.join(resources, '.obs-bridge-stage.json');
-    if (options.reuseExisting && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
-      const receipt = readJson(requireFile(receiptPath));
-      if (receipt.version !== 1 || typeof receipt.build !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.manifestSha256)) {
-        throw new Error('Bridge stage: invalid stage receipt; refresh the stage before launching');
-      }
-      if (receipt.build === path.resolve(options.build)) return useStage(receipt.manifestSha256);
-    }
-    const plan = prepareDevelopmentPackage(options);
-    // Compile-time reuse compares the CURRENT development assets, not just their path.
-    // Keep startup's receipt-only reuse separate: it intentionally needs no build.
-    if (options.reuseMatchingBuild && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
       const receipt = readJson(requireFile(receiptPath));
       if (receipt.version === 1 && receipt.build === options.build && receipt.manifestSha256 === plan.manifestSha256) {
-        return useStage(plan.manifestSha256);
+        manifest = verifyDevelopmentBridge(directory, plan.manifestSha256);
       }
+    } catch (error) {
+      if (error.code && !['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+      // Rebuild invalid or incomplete generated stage contents below.
     }
-    copyDevelopmentPackage(plan, directory);
-    fs.writeFileSync(receiptPath, JSON.stringify({ version: 1, build: options.build, manifestSha256: plan.manifestSha256 }));
-    return useStage(plan.manifestSha256);
-  } finally {
-    if (acquired) fs.unlinkSync(lock);
+    if (manifest) return useStage(plan.manifestSha256, manifest);
   }
+  // An interrupted update must not leave a receipt pointing to a partial stage.
+  if (fs.existsSync(receiptPath)) fs.unlinkSync(requireFile(receiptPath));
+  copyDevelopmentPackage(plan, directory);
+  const manifest = verifyDevelopmentBridge(directory, plan.manifestSha256);
+  fs.writeFileSync(receiptPath, JSON.stringify({ version: 1, build: options.build, manifestSha256: plan.manifestSha256 }));
+  return useStage(plan.manifestSha256, manifest);
 }
 
 function assertPublicationReady(plan = prepareBridgePackage()) {

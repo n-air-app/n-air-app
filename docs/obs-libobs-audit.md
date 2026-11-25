@@ -195,10 +195,7 @@ display/module/event/manager生成全体に局所rollbackがないことだけ�
 通常のunwindと別で、失敗注入による終了保証は未検証。[Qt host](../native/obs-bridge/src/qt-host.hpp)の
 application所有もlibobs initialized flagだけで判断しない。
 
-[lease recovery](../native/obs-bridge/scripts/recover-stage-lease.ps1)はlauncher PID生存、同一Electron
-実行ファイル、stage内の実行ファイル、検査不能な関連processがあれば拒否し、mutexで復旧を直列化する。
-これは放置leaseの安全な復旧であり、app.relaunchがlauncherを経由しない新processの利用中leaseを
-引き継ぐ仕組みではない。継承環境・旧launcher終了・新process開始の順序は動的受入に残す。
+監査時点の Windows lease 回収は開発 stage のロック廃止に伴い削除済み。現在は起動・更新・clear を並行実行しない。
 [webpack](../webpack.config.js)はdev server HMRを有効にするが、obs-api/ownerには明示的なhot disposeが
 見つからない。Vue SFC更新とowner module再評価は同じ経路ではないため、listener重複を実証済みとしない。
 01の入口・正常終了・例外unwindの静的接続は確認した。残りは再起動/HMRの実到達と失敗注入であり、
@@ -385,7 +382,7 @@ R12/R26の新descriptor設計ではこの区別とplugin callbackの副作用を
 | setup/compile/test/clear | [scripts](../native/obs-bridge/scripts)、[package入口](../package.json)、[development runtime](../native/obs-bridge/official/prepare-obs-development-runtime.cjs) | setupがselection生成、compileが既存入力でbuild/stage、testは既存build、clearは明示reset。旧generation拒否・historical receipt保全は必要。clear:cache/clear-pluginsの残骸とwebpack targetはR33。今回はどの削除scriptも実行していない |
 | stage/package/release | [package plan](../native/obs-bridge/scripts/obs-bridge-package.js)、[stable config](../electron-builder/stable.config.js)、[local config](../electron-builder/local.config.js) | prepareはplan返却か例外で、bridgePackageのtruthy条件は旧optional選択の形。R37。OSN等node_modules除外はdirty install混入防止guardでもあるため不要と断定しない。public strict許可とlocal非公開は維持 |
 | 診断 | [IPC判定](../app/util/obs-ipc-error.ts)、[健康通知](../app/services/obs-ipc-health/obs-ipc-health.ts)、[noise filter](../app/util/sentry-noise-filter.ts)、[local crash](../main-process/bridge-crash.js) | code付きRPC errorと旧文字列の二重契約はR11。diagnostic tag/一回通知/poll停止は必要。backend raw log/dumpを外部送信しない。通知後「いいえ」と通常復旧は別の製品仕様 |
-| test/CI | [app Jest](../jest.config.js)、[bin Jest](../jest.bin-config.js)、[E2E](../bin/test-e2e.js)、[isolated環境](../bin/e2e-environment.js)、[screentest](../test/screentest/runner.js)、[CI](../.github/workflows/test.yml) | E2E/screentestはverified stage leaseを使用。mock/testを読んだことと実製品受入を分離。Node .test.cjs suiteとCTestが標準test/CIに接続されない範囲はR34。screentestのcheckout/依存更新に加えbranchごとのnative生成物整合は未確認で、今回は実行しない |
+| test/CI | [app Jest](../jest.config.js)、[bin Jest](../jest.bin-config.js)、[E2E](../bin/test-e2e.js)、[isolated環境](../bin/e2e-environment.js)、[screentest](../test/screentest/runner.js)、[CI](../.github/workflows/test.yml) | E2E/screentestはverified stageを使用。mock/testを読んだことと実製品受入を分離。Node .test.cjs suiteとCTestが標準test/CIに接続されない範囲はR34。screentestのcheckout/依存更新に加えbranchごとのnative生成物整合は未確認で、今回は実行しない |
 | docs/i18n/assets | [source型](../app/services/sources/sources-api.ts)、[source whitelist](../app/services/sources/sources.ts)、[filter whitelist](../app/services/source-filters.ts)、[公式除外module](../native/obs-bridge/official/obs-official-inputs.json)、[日本語locale](../app/i18n/ja-JP/source-props.json)、[英語locale](../app/i18n/en-US/source-props.json)、package assetsを逆引き | 型/localeにliv/ovrstream/decklink等が残ることと現runtimeの登録を分離しR36。旧filter IDはrestore用なので削らない。gamecapture rule/画像はR22。license/原典locale/保存互換/復元文書は未使用扱いしない。全locale key・assetファイルの個別逆引きは未完了 |
 
 10/11のscripts直下はJS/CJS/PowerShell全16fileを入口/内部helper/testへ分類した。
@@ -397,7 +394,6 @@ manifestのobs-bridge-setup-inputs.jsonは別に共通helper/Node policyが読�
 | compile-obs-bridge.cjs / test-obs-bridge.cjs | root native:compile/native:test、testはcompileのexecution helperを再利用 | compileはdevelopment runtime準備→configure/build→stage、testは既存buildのみ。helperの名前がcompileでもtestがbuildする意味ではない |
 | clear-obs-bridge.cjs | root native:clear、6つの固定targetとstage/E2E lease検査 | 明示resetは証拠保全の例外。旧clear-plugins/clear:cacheと別契約。R33 |
 | obs-bridge-package-cli.js / obs-bridge-package.js | compileのdevelopment-stage、[bin scripts](../bin/package.json)のverify/stage、launcher/E2E/builderからpackage module参照 | development-start/checkと通常launcherの複数CLI入口は同じverified stage helperへ接続する。別CLI存在だけで未使用扱いしない |
-| recover-stage-lease.ps1 | package moduleのWindows abandoned lease回収 | PID/実exe/inspection/mutex検査は現役。Node setup内PowerShell禁止とこのCIM検査の許可は別範囲 |
 | obs-bridge-setup-common.cjs / obs-bridge-selection.cjs / node-runtime-policy.cjs | setup/official setup/clear、compile/start/package、recipeにも参照 | schema/ownershipとfilesystem guard重複はR32。旧selection読解はsetup置換に限定しexecutorへ返さない |
 | obs-bridge-package.test.js / obs-bridge-package-cli.test.js / obs-bridge-clear.test.js | bin Jestのroots/testMatch | 標準検証に接続済み。test専用fixtureと実setup/runtime受入を分離 |
 | native-setup.test.cjs / native-execution.test.cjs / node-runtime-policy.test.cjs | node:test形式。標準script/CIの入口なし | R34。official/obs-bridge-official.test.jsは別にJest形式で標準roots外。extension追加だけで両runnerを混ぜない |
@@ -434,7 +430,7 @@ OBS API宣言ではdestroyOBS_API/getLastRecording/splitFile/dayTheme等がコ�
 「宣言にない」と「実装なし」、未使用と終了処理欠落を同一視しない。
 [E2E runner](../bin/test-e2e.js)と[E2E環境](../bin/e2e-environment.js)にはbackendをbridgeへ固定・検査した後の
 if(backend === 'bridge')が残るが、
-mandatory package planと同じR37の縮小対象へまとめる。旧値拒否、stage lease、profile隔離、環境検証は残す。
+mandatory package planと同じR37の縮小対象へまとめる。旧値拒否、profile隔離、環境検証は残す。
 
 12の製品assetはファイル一覧を固定して逆引きした。media65fileのうち57はbasenameのliteral参照があり、
 残る8fileは生成bundle/依存を除くtracked textでも参照が見つからない（R39）。literal一致は実consumerの
@@ -621,7 +617,7 @@ R06には[Dependabot](../.github/dependabot.yml)の旧OSN前提のElectron更新
 | ID | 区分 | 対象・現状の根拠 | 整理案・影響と前提 |
 | --- | --- | --- | --- |
 | R31 | 製品lifecycleの段階とdispose所有 | [App startup](../app/app.ts)のhost結果判定、working directory、libobs init、App.loadは別々に進み、[通常終了](../app/services/app/app.ts)も大きなtryにまとめられる。[installMainBridgeRpc](../app/obs/product-rpc.ts)は解除関数を返すが[loader](../app/obs/product-loader.ts)は保持しない。callback停止・個別signal解除・owner disconnectが別API | process/session created→libobs initialized→services ready→stopping/closedの明示phaseと、そのphaseに対応した失敗cleanup/disposeへ整理する候補。R17の引数縮小とは別の所有責務。C03/E05と連携し、保存失敗でもnative cleanupを試みる。RPC解除と参照回収をowner寿命へ結ぶが、閉鎖中のcleanup RPC/最終signalを早く拒否しない。自動再起動・配信再開は別機能で勝手に追加しない |
-| R32 | 起動時の全資産検証の重複を解消 | 開発・配布版とも [Electron main](../main.js) が [bridge-runtime](../native/obs-bridge/runtime/bridge-runtime.cjs) で全件検証し、main window のトップフレームに検証済みパスを渡す。[RuntimeOwner](../app/obs/runtime-owner.ts) は公式 runtime 来歴検証を維持し、初回 backend 起動のみ全件再読込を省く。`--check-only` と backend 再生成では全件検証を残す | 初回起動中に検証後のファイル変更を全件再検出する保証はない。開発ステージの lease は維持。再生成用の validator の実装統合は別課題 |
+| R32 | 起動時の全資産検証の重複を解消 | 開発・配布版とも [Electron main](../main.js) が [bridge-runtime](../native/obs-bridge/runtime/bridge-runtime.cjs) で全件検証し、main window のトップフレームに検証済みパスを渡す。[RuntimeOwner](../app/obs/runtime-owner.ts) は公式 runtime 来歴検証を維持し、初回 backend 起動のみ全件再読込を省く。`--check-only` と backend 再生成では全件検証を残す | 初回起動中に検証後のファイル変更を全件再検出する保証はない。開発ステージの更新はアプリを停止して行う。再生成用の validator の実装統合は別課題 |
 
 シーンコレクションの復元では、[Scene.addSources](../app/services/scenes/scene.ts) が OBS から追加済みの項目を再検索せず、映像コンテキスト設定後の座標と保存属性を一度の state 登録で反映する。旧データで省略された属性の既定値と、属性取得・適用が失敗した場合の既定値での登録・例外伝播は維持する。通常のソース追加、保存形式、フォルダー復元、C10 のロールバック範囲は変更しない。
 2026-11-25、同一開発ビルドで旧経路と実装後の経路を切り替え、25 ソース・2 シーン・4 フォルダーの合成データを隔離プロファイルで各 3 回復元した。中央値は項目登録・属性反映が 177 → 48 ms、復元本体が 610 → 492 ms、コレクション初期化全体が 871 → 761 ms。復元エラーはなく、アプリ状態と OBS の項目順・座標・表示は旧経路と一致した。起動全体やプレビュー描画の計測ではない。

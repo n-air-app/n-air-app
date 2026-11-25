@@ -64,8 +64,7 @@ generation paths, acquires inputs/SDKs and produces binaries again.
 Clear deletes those paths, including receipts, stage/E2E contents and the entire
 generated `CMakeUserPresets.json`; it does not archive or interpret their contents.
 This explicit reset is an exception to normal evidence preservation.
-Stop N Air, setup, builds and tests first; runtime stage/E2E leases block clear.
-Setup does not create file locks; do not run setup concurrently.
+Stop N Air, setup, builds and tests first. Do not run start/setup/build/test/clear concurrently.
 Legacy/custom generation paths are not handled. `node_modules`, `bundles`,
 `dist` and normal N Air user data are outside the targets.
 See [target details](docs/obs-bridge-packaging.md#native生成物のクリア).
@@ -104,7 +103,7 @@ Strict runtime/package preparation remains separate (`OBS_BRIDGE_DEVELOPMENT=OFF
 development build success is not packaging acceptance. Setup/compile never run tests.
 `pnpm run compile` separately builds N Air Webpack assets. There is no `-NativeOnly` mode:
 native compile always builds/stages native products; acquisition belongs to setup.
-Start reuses the leased stage, never loading from the build directory. Electron main
+Start reuses the development stage, never loading from the build directory. Electron main
 verifies all staged/package assets before loading native code and supplies the verified
 paths to the main renderer. `--check-only` instead verifies in the launcher.
 A backend respawn revalidates the package; the first spawn reuses startup verification.
@@ -114,12 +113,9 @@ Native build changes in the same directory are applied by `native:compile` or `p
 `pnpm start --check-only` verifies without launching or creating a profile.
 `pnpm start --node-directory path` selects the directory containing the supported Windows x64 Node executable.
 Startup options use kebab-case flags in `bin/start-bridge.js`; the old PowerShell startup scripts and `native:start` entry are removed.
-A lease prevents stage replacement during `pnpm start`; failed staging/verification never falls back.
-On Windows, startup recovers an abandoned stage lease after checking that its PID
-has exited and neither the same Electron executable nor any executable in that
-stage is running, using Windows PowerShell/CIM. Concurrent recovery is serialized.
-Live/uninspectable processes and invalid leases block recovery with an explicit error.
-Interrupted pending/previous staging directories still require manual inspection.
+Development staging has no persistent lock. Stop N Air and tests before refreshing or clearing the stage.
+If stage verification fails or an update is interrupted, rerun `pnpm run native:compile` to repair generated stage files.
+No previous runtime is used as a fallback.
 Compile/start/test require a valid official selection; there is no missing-selection or old-supplier fallback.
 Missing selections and obsolete `current`/`streamlabs`/`upstream` selections require successful `native:setup` first.
 Bridge E2E and packaging also use the official runtime only; an explicit packaging build path does not restore old suppliers.

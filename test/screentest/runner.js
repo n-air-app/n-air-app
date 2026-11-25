@@ -18,7 +18,6 @@ function screenshotCommand(root = path.resolve(__dirname, '../..')) {
 
 function runScreenshots(root, spawn = spawnSync) {
   const { executable, args, options } = screenshotCommand(root);
-  // The wrapper holds the verified stage lease until its synchronous test child exits.
   const result = spawn(executable, args, options);
   if (result.error) throw result.error;
   return result.status ?? 1;

@@ -12,15 +12,7 @@ const targets = [
   '.local/obs-bridge-selection.json',
   'native/obs-bridge/CMakeUserPresets.json',
 ];
-const leases = [
-  '.local/obs-bridge-stage/resources/.obs-bridge-lease',
-  '.local/obs-bridge-e2e/resources/.obs-bridge-lease',
-];
-
 function clearNative({ root = common.root, dryRun = false } = {}) {
-  for (const file of leases) {
-    if (fs.existsSync(path.join(root, file))) throw new Error(`Stop native processes and inspect lease: ${file}`);
-  }
   const remove = targets.map(file => path.join(root, file));
   for (const file of remove) common.assertNoLinks(file);
   for (const file of remove) {

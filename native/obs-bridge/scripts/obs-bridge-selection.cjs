@@ -56,7 +56,7 @@ function readSelectionRecord(root) {
     content = fs.readFileSync(file, 'utf8');
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    throw new Error('Bridge selection is missing. Run pnpm run native:setup first; no portable fallback is permitted.', { cause: error });
+    throw new Error('ネイティブ環境が未セットアップです（初回または native:clear 実行後）。pnpm run native:setup を実行してから、やり直してください。', { cause: error });
   }
   let selection;
   try {

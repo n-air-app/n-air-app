@@ -83,7 +83,6 @@ function startBridge(args = [], environment = process.env, channel) {
   const stageOptions = { reuseExisting: !options['refresh-stage'], requireSelection: true,
     verifyInElectron: !options['check-only'] };
   if (options['build-directory']) stageOptions.build = options['build-directory'];
-  // spawnSync keeps the stage lease until Electron exits; no pnpm start recursion.
   return withDevelopmentStage(stageOptions, stage => {
     if (options['check-only']) {
       console.log('Startup prerequisites verified; Electron was not launched.');

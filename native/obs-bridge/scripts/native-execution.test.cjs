@@ -193,7 +193,7 @@ test('validation order is selection before Node before preset/toolchain, with no
   const f = fixture(t);
   f.deps.runtime.version = '22.0.0';
   fs.unlinkSync(f.selectionFile);
-  assert.throws(() => execution.invokeCompile({ root: f.root }, f.deps), /selection is missing/);
+  assert.throws(() => execution.invokeCompile({ root: f.root }, f.deps), /ネイティブ環境が未セットアップ.*pnpm run native:setup/u);
   f.json(f.selectionFile, f.selection);
   fs.unlinkSync(f.presetFile);
   assert.throws(() => execution.invokeCompile({ root: f.root }, f.deps), /Windows x64 Node/);

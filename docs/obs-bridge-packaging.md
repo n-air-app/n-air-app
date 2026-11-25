@@ -669,7 +669,7 @@ unit の成功は実際の libobs / UI を使う検証の代わりにはなり�
 
 bridge は setup で選択したビルド済み構成を使用し、取得・native ビルドは行いません。
 通常起動の stage とは別の `.local\obs-bridge-e2e\resources` へ検証済み資産を配置し、
-テスト終了まで lease を保持します。配置・検証が失敗した場合は OSN へフォールバックしません。
+テスト中は別の E2E や native:clear を実行しないでください。配置・検証が失敗した場合は OSN へフォールバックしません。
 ChromeDriver へは bridge の明示的なパスと manifest ハッシュに加え、同じ検証済み E2E stage の
 `nair_windows.node` の絶対パスを `NAIR_WINDOWS_ADDON` として渡し、
 通常プロファイルや認証用環境変数は引き継ぎません。プロファイルは従来どおりテスト専用です。
@@ -717,15 +717,10 @@ hostはVS 2026（18.x）、Windows SDKは10.0.26100.0、CMakeはVS付属の4.1.0
   初回、receipt がない stage、ビルド先変更時は新規配置します。同じビルド先の更新は
   `native:compile` または `pnpm start --refresh-stage` で反映します。
   検証失敗時に旧 stage、ビルド直下、別供給元へフォールバックしません。
-  起動中は lease が stage 更新を防ぎます。Windows では異常終了後も `pnpm start` を再実行できます。
-  lease の PID が終了済みで、同じ Electron と stage 内の実行ファイルが動いていないことを
-  Windows PowerShell/CIM で確認してから、残った lease だけを自動回収します。
-  PID は一時ファイルに書き込み、フラッシュしてから、同じボリューム内のハードリンクで既存 lease を上書きせずに公開します。
-  使用中・確認失敗・不正な lease は削除せず、理由を表示して停止します。
-  空や NUL で埋まった lease は所有者を判定できません。N Air と関連するビルド・起動・テストを停止し、
-  同じ Electron や stage 内の実行ファイルが残っていないことを確認できた場合に限り、
-  `.obs-bridge-lease` だけを stage 外に退避して元のコマンドを再実行してください。
-  更新途中の `.obs-bridge-pending` / `.obs-bridge-previous` は自動削除しません。
+  開発 stage はロックを作りません。起動・ビルド・テスト・clear は並行実行しないでください。
+  配置が中断されたり stage が壊れたりした場合は、N Air と関連プロセスを終了して
+  `pnpm run native:compile` を再実行すると、現在のビルド成果物から stage を修復します。
+  旧版への自動切り替えは行わず、起動時の検証は維持します。
 - `pnpm start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
   隔離には `pnpm start --profile-path .local\nair-obs\manual-profile` を使います（保存先はその `nair-client` 配下）。
   `NAIR_CACHE_DIR` は `--profile-path` なしでは無視します。`pnpm start --check-only` は起動・プロファイル作成なしの検証です。
@@ -773,7 +768,8 @@ strict/development build・E2E・ローカル配布物の限定受入が成功�
 
 `pnpm run native:clear` → `pnpm run native:setup` → `pnpm run native:compile` で、
 現行の標準native生成先をclone直後の状態に戻し、必要なファイル・SDKを取得して
-バイナリを再生成します。clearは次の固定パスをそのまま削除します。
+バイナリを再生成します。setup前に `native:compile` を実行すると、日本語でsetupの実行を案内します。
+clearは次の固定パスをそのまま削除します。
 
 - `.local/obs-official-node-30.2.3-inputs`
 - `.local/obs-official-node-build`
@@ -788,8 +784,9 @@ strict/development build・E2E・ローカル配布物の限定受入が成功�
 通常の証跡保全方針に対し、明示的なclearは削除の例外です。
 `node_modules`・`bundles`・`dist`・通常のN Airユーザーデータは対象外です。
 
-実行前にN Air・setup・ビルド・テストを停止してください。runtime stage/E2Eのleaseがあれば停止します。
-`pnpm run native:clear --dry-run` で削除対象だけを確認できます。
+実行前に N Air・setup・ビルド・テストを停止し、clear が終わるまで起動しないでください。
+旧方式の lease が残っていても、生成先ごと削除できます。
+`pnpm run native:clear --dry-run` は削除対象を表示するだけで、変更は行いません。
 
 ### 起動時のカメラ設定補完
 
@@ -985,7 +982,7 @@ package manifest の SHA256 を package metadata と照合し、全資産の has
 検証済み配布先の絶対パスで上書きします。子 window は main の環境を継承します。
 bridge metadata のない package や `osn` 指定は拒否します。
 通常起動の全件検証は、開発ステージ・配布版とも Electron の main process で行います。
-開発ランチャーは stage の選択と起動中の lease を担当し、`--check-only` の場合だけランチャー自身で検証します。
+開発ランチャーは stage の選択を担当し、`--check-only` の場合だけランチャー自身で検証します。
 main window は main process から検証済みパスを取得し、初回の backend 起動では全件を再読込しません。
 公式 runtime の来歴確認は残し、backend を同じ起動中に再生成するときは全件を再検証します。
 起動時の検証後から初回読込までの外部変更を検出する仕組みではありません。

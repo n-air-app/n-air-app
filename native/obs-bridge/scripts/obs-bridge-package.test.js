@@ -1,7 +1,6 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const childProcess = require('node:child_process');
 
 jest.mock('../official/obs-bridge-official', () => ({
   ...jest.requireActual('../official/obs-bridge-official'),
@@ -159,7 +158,6 @@ test('development refresh does not interpret configured inputs; strict packaging
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
   expect(fs.readFileSync(addon)).toEqual(before);
   expect(fs.readFileSync(cache, 'utf8')).toBe('OBS_BRIDGE_INPUTS_FILE:FILEPATH=relative/inputs.cmake');
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
 test('setup-only resolution uses matching preset, toolchain and generated inputs', () => {
@@ -684,15 +682,13 @@ test.each(['missing-runtime', 'linked-runtime', 'missing-marker', 'invalid-marke
   expect(launch).not.toHaveBeenCalled();
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
   files.forEach((file, index) => expect(fs.readFileSync(path.join(directory, file))).toEqual(before[index]));
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
-test('normal launch delegates stage verification to Electron while holding the stage lease', () => {
+test('normal launch delegates stage verification to Electron', () => {
   const { configureDevelopmentBridgeStartup } = require('../runtime/bridge-runtime.cjs');
   const options = { build, resources, reuseExisting: true };
   withDevelopmentStage(options, () => {});
   withDevelopmentStage({ ...options, verifyInElectron: true }, ({ directory, environment }) => {
-    expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(true);
     expect(environment.NAIR_WINDOWS_ADDON).toBeUndefined();
     const launchEnv = { ...environment, NAIR_WINDOWS_ADDON: 'inherited' };
     configureDevelopmentBridgeStartup(launchEnv);
@@ -718,15 +714,13 @@ test('development reuse rejects publication-ready manifests even with a matching
   expect(() => withDevelopmentStage(options, launch)).toThrow(/development publication must remain blocked/);
   expect(launch).not.toHaveBeenCalled();
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
-test('development stage refreshes assets, removes obsolete files and leases during launch', () => {
+test('development stage refreshes assets, removes obsolete files', () => {
   const options = { build, runtime, source, resources };
   put(path.join(developmentRuntime, 'obsolete.dll'), 'obsolete');
   withDevelopmentStage(options, result => {
     expect(result.environment.NAIR_OBS_BRIDGE_BACKEND).toBe(path.join(result.directory, 'runtime', 'bin', '64bit', 'obs_backend.exe'));
-    expect(() => withDevelopmentStage(options, () => {})).toThrow();
     expect(fs.readFileSync(path.join(result.environment.NAIR_OBS_BRIDGE_RUNTIME, 'obsolete.dll'), 'utf8')).toBe('obsolete');
   });
   fs.unlinkSync(path.join(developmentRuntime, 'obsolete.dll'));
@@ -735,160 +729,6 @@ test('development stage refreshes assets, removes obsolete files and leases duri
     expect(fs.existsSync(path.join(result.environment.NAIR_OBS_BRIDGE_RUNTIME, 'obsolete.dll'))).toBe(false);
     expect(fs.readFileSync(path.join(result.directory, 'nair_windows.node'), 'utf8')).toBe('windows addon');
   });
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
-});
-
-test('a failed owner record write never publishes a lease', () => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  const launch = jest.fn();
-  const write = fs.writeFileSync;
-  const spy = jest.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
-    if (data !== JSON.stringify({ pid: process.pid })) return write(file, data, options);
-    write(file, Buffer.alloc(data.length), options);
-    expect(fs.existsSync(lease)).toBe(false);
-    throw new Error('owner record write interrupted');
-  });
-  try {
-    expect(() => withDevelopmentStage({ build, resources }, launch)).toThrow('owner record write interrupted');
-    expect(launch).not.toHaveBeenCalled();
-    expect(fs.readdirSync(resources)).toEqual([]);
-  } finally { spy.mockRestore(); }
-});
-
-const windowsTest = process.platform === 'win32' ? test : test.skip;
-
-function exitedPid() {
-  const result = childProcess.spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' });
-  expect(result.status).toBe(0);
-  return Number(result.stdout.trim());
-}
-
-function recoverLease(electron = path.join(fixture, 'unused-electron.exe')) {
-  return childProcess.spawnSync('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', path.join(__dirname, 'recover-stage-lease.ps1'),
-    '-Resources', resources, '-Electron', electron,
-  ], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
-}
-
-windowsTest('startup recovers an abandoned lease, verifies the stage and releases the new lease', () => {
-  const options = { build, resources, reuseExisting: true };
-  withDevelopmentStage(options, () => {});
-  const lease = path.join(resources, '.obs-bridge-lease');
-  put(lease, JSON.stringify({ pid: exitedPid() }));
-  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
-  const launch = jest.fn(() => {
-    expect(JSON.parse(fs.readFileSync(lease, 'utf8')).pid).toBe(process.pid);
-    expect(() => withDevelopmentStage(options, jest.fn())).toThrow(/in use by launcher PID/);
-    return 7;
-  });
-  try {
-    expect(withDevelopmentStage(options, launch)).toBe(7);
-    expect(launch).toHaveBeenCalledTimes(1);
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('recovered an abandoned lease'));
-    expect(fs.existsSync(lease)).toBe(false);
-  } finally { warning.mockRestore(); }
-});
-
-windowsTest('recovery refuses a live lease owner without changing its lease', () => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  const bytes = JSON.stringify({ pid: process.pid });
-  put(lease, bytes);
-  const result = recoverLease();
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toMatch(/in use by launcher PID/);
-  expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
-});
-
-windowsTest('recovery refuses a surviving application even when the launcher has exited', () => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  const bytes = JSON.stringify({ pid: exitedPid() });
-  put(lease, bytes);
-  const result = recoverLease(process.execPath);
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toMatch(/Stage may still be in use/);
-  expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
-});
-
-windowsTest('recovery refuses a surviving executable inside the stage', async () => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  const bytes = JSON.stringify({ pid: exitedPid() });
-  put(lease, bytes);
-  const executable = path.join(resources, 'obs-bridge', 'runtime', 'obs_backend.exe');
-  fs.mkdirSync(path.dirname(executable), { recursive: true });
-  fs.copyFileSync(process.execPath, executable);
-  const child = childProcess.spawn(executable, ['-e', 'console.log("ready"); setTimeout(() => {}, 60000)'], {
-    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-  });
-  const closed = new Promise(resolve => child.once('close', resolve));
-  try {
-    await new Promise((resolve, reject) => {
-      child.stdout.once('data', resolve);
-      child.once('error', reject);
-      child.once('exit', () => reject(new Error('Stage fixture exited before readiness')));
-    });
-    const result = await new Promise(resolve => {
-      childProcess.execFile('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-        '-File', path.join(__dirname, 'recover-stage-lease.ps1'),
-        '-Resources', resources, '-Electron', path.join(fixture, 'unused-electron.exe'),
-      ], { encoding: 'utf8', windowsHide: true, timeout: 30000 }, (error, stdout, stderr) => {
-        resolve({ status: error ? error.code : 0, stdout, stderr });
-      });
-    });
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toMatch(/Stage may still be in use by obs_backend.exe/);
-    expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
-  } finally {
-    child.kill();
-    await closed;
-  }
-}, 35000);
-
-windowsTest.each(['', '{', '\0'.repeat(13), '{}', '{"pid":0}', '{"pid":"123"}'])('recovery preserves an invalid lease: %j', bytes => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  put(lease, bytes);
-  const launch = jest.fn();
-  expect(() => withDevelopmentStage({ build, resources }, launch)).toThrow(/cannot recover the existing lease: Invalid lease/);
-  expect(launch).not.toHaveBeenCalled();
-  expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
-});
-
-windowsTest('failed process inspection preserves the lease and prevents launch', () => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  const bytes = JSON.stringify({ pid: exitedPid() });
-  put(lease, bytes);
-  const spawn = jest.spyOn(childProcess, 'spawnSync').mockReturnValue({ status: 1, stderr: 'CIM access denied' });
-  // Reload to capture the mocked inspection call without altering real filesystem verification.
-  const launch = jest.fn();
-  try {
-    jest.isolateModules(() => {
-      const isolated = require('./obs-bridge-package');
-      expect(() => isolated.withDevelopmentStage({ build, resources }, launch)).toThrow(/CIM access denied/);
-    });
-    expect(launch).not.toHaveBeenCalled();
-    expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
-  } finally { spawn.mockRestore(); }
-});
-
-windowsTest('a competing launcher acquiring the recovered lease is never overwritten', () => {
-  const lease = path.join(resources, '.obs-bridge-lease');
-  put(lease, JSON.stringify({ pid: exitedPid() }));
-  const competitor = JSON.stringify({ pid: process.pid });
-  const spawn = jest.spyOn(childProcess, 'spawnSync').mockImplementation(() => {
-    fs.unlinkSync(lease);
-    fs.writeFileSync(lease, competitor, { flag: 'wx' });
-    return { status: 0 };
-  });
-  const launch = jest.fn();
-  try {
-    jest.isolateModules(() => {
-      const isolated = require('./obs-bridge-package');
-      expect(() => isolated.withDevelopmentStage({ build, resources }, launch)).toThrow(/another process acquired/);
-    });
-    expect(launch).not.toHaveBeenCalled();
-    expect(fs.readFileSync(lease, 'utf8')).toBe(competitor);
-  } finally { spawn.mockRestore(); }
 });
 
 test('development compile reuses matching current build without copying or replacing stage', () => {
@@ -916,15 +756,13 @@ test('development compile deploys changed current build in the same directory', 
   });
 });
 
-test.each(['damaged stage', 'invalid build'])('development compile matching reuse rejects %s without launch', mode => {
+test('development compile rejects an invalid build without launch', () => {
   const options = { build, runtime, source, resources, reuseMatchingBuild: true };
   withDevelopmentStage(options, () => {});
-  if (mode === 'damaged stage') put(path.join(resources, 'obs-bridge', 'obs_bridge.node'), 'modified');
-  else put(path.join(developmentRuntime, 'official-runtime-provenance.json'), JSON.stringify({ supplier: 'upstream', version: '30.2.3' }));
+  put(path.join(developmentRuntime, 'official-runtime-provenance.json'), JSON.stringify({ supplier: 'upstream', version: '30.2.3' }));
   const launch = jest.fn();
   expect(() => withDevelopmentStage(options, launch)).toThrow();
   expect(launch).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
 test('development startup reuses verified stage without reading or copying build products', () => {
@@ -939,22 +777,18 @@ test('development startup reuses verified stage without reading or copying build
     expect(result.environment.NAIR_OBS_BRIDGE_ADDON).toBe(addon);
     expect(result.environment.NAIR_WINDOWS_ADDON).toBe(windowsAddon);
     expect(fs.statSync(addon).mtimeMs).toBe(before);
-    expect(() => withDevelopmentStage(options, jest.fn())).toThrow();
   });
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
-test.each(['asset', 'manifest', 'receipt', 'pending'])('reuse fails closed for damaged stage %s', mode => {
+test.each(['asset', 'manifest', 'receipt'])('reuse fails closed for damaged stage %s', mode => {
   const options = { build, runtime, source, resources, reuseExisting: true };
   withDevelopmentStage(options, () => {});
   if (mode === 'asset') put(path.join(resources, 'obs-bridge', 'obs_bridge.node'), 'modified');
   if (mode === 'manifest') put(path.join(resources, 'obs-bridge', 'package-manifest.json'), '{}');
   if (mode === 'receipt') put(path.join(resources, '.obs-bridge-stage.json'), '{}');
-  if (mode === 'pending') put(path.join(resources, '.obs-bridge-pending', 'partial'), 'partial');
   const launch = jest.fn();
   expect(() => withDevelopmentStage(options, launch)).toThrow();
   expect(launch).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
 test('reuse restages when the selected build directory changes', () => {
@@ -1003,7 +837,6 @@ test.each(['streamlabs', 'upstream', 'missing-supplier', 'missing-marker', 'flat
   expect(() => withDevelopmentStage({ build, resources, reuseExisting: true }, launch)).toThrow();
   expect(launch).not.toHaveBeenCalled();
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
 test.each([undefined, 'current', 'streamlabs', 'upstream', 'invalid', 'official-incomplete', 'old-owner', 'official'])('selection is validated before staging: %s', supplier => {
@@ -1061,13 +894,37 @@ test('explicit environment paths cannot bypass official runtime provenance', () 
   }
 });
 
-test('stage interruption leaves launch disabled and requires inspection before retry', () => {
-  const options = { build, runtime, source, resources };
-  const launch = jest.fn();
+test.each(['asset', 'manifest', 'receipt'])('compile repairs damaged stage %s without manual cleanup', mode => {
+  const options = { build, resources, reuseMatchingBuild: true };
+  withDevelopmentStage(options, () => {});
+  const damaged = {
+    asset: 'obs-bridge/obs_bridge.node',
+    manifest: 'obs-bridge/package-manifest.json',
+    receipt: '.obs-bridge-stage.json',
+  }[mode];
+  put(path.join(resources, damaged), Buffer.alloc(13));
+  put(path.join(resources, '.obs-bridge-lease'), Buffer.alloc(13));
   put(path.join(resources, '.obs-bridge-pending', 'partial'), 'partial');
-  expect(() => withDevelopmentStage(options, launch)).toThrow(/incomplete/);
-  expect(launch).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
+  const launch = jest.fn();
+  withDevelopmentStage(options, launch);
+  expect(launch).toHaveBeenCalledTimes(1);
+  withDevelopmentStage({ build, resources, reuseExisting: true }, launch);
+  expect(launch).toHaveBeenCalledTimes(2);
+});
+
+test('a failed refresh can be retried without cleanup', () => {
+  const options = { build, resources, reuseMatchingBuild: true };
+  withDevelopmentStage(options, () => {});
+  put(path.join(build, 'obs_backend.exe'), 'changed backend');
+  const launch = jest.fn();
+  const copy = jest.spyOn(fs, 'copyFileSync').mockImplementationOnce(() => { throw new Error('copy interrupted'); });
+  try {
+    expect(() => withDevelopmentStage(options, launch)).toThrow('copy interrupted');
+    expect(launch).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(resources, '.obs-bridge-stage.json'))).toBe(false);
+  } finally { copy.mockRestore(); }
+  withDevelopmentStage(options, launch);
+  expect(launch).toHaveBeenCalledTimes(1);
 });
 
 test.each([undefined, '', '0', 'build-path-override'])('Windows addon is mandatory regardless of inherited toggle %s', inherited => {
@@ -1103,7 +960,6 @@ test.each(['missing', 'modified', 'unlisted', 'omitted'])('Windows addon fails c
   expect(() => withDevelopmentStage({ build, resources, reuseExisting: true }, launch)).toThrow(/nair_windows\.node/);
   expect(launch).not.toHaveBeenCalled();
   expect(verifyOfficialRuntime).not.toHaveBeenCalled();
-  expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
 test('stage refuses junction roots rather than replacing files outside the stage', () => {

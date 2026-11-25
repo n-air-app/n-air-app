@@ -25,7 +25,7 @@ function selectionFixture(directory) {
 }
 test('Node selection API reports missing selection and prepares without committing or building', () => fixture(directory => {
   const { file, stage, selection, request } = selectionFixture(directory);
-  assert.throws(() => selectionApi.readSelection(directory), /selection is missing/);
+  assert.throws(() => selectionApi.readSelection(directory), /ネイティブ環境が未セットアップ.*pnpm run native:setup/u);
   assert.equal(selectionApi.getSelectionHash(directory), '');
   assert.deepEqual(selectionApi.prepareSelectionWrite(request), { path: file, stage });
   assert.deepEqual(JSON.parse(fs.readFileSync(stage, 'utf8')), selection);
