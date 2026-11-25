@@ -738,6 +738,23 @@ test('development stage refreshes assets, removes obsolete files and leases duri
   expect(fs.existsSync(path.join(resources, '.obs-bridge-lease'))).toBe(false);
 });
 
+test('a failed owner record write never publishes a lease', () => {
+  const lease = path.join(resources, '.obs-bridge-lease');
+  const launch = jest.fn();
+  const write = fs.writeFileSync;
+  const spy = jest.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+    if (data !== JSON.stringify({ pid: process.pid })) return write(file, data, options);
+    write(file, Buffer.alloc(data.length), options);
+    expect(fs.existsSync(lease)).toBe(false);
+    throw new Error('owner record write interrupted');
+  });
+  try {
+    expect(() => withDevelopmentStage({ build, resources }, launch)).toThrow('owner record write interrupted');
+    expect(launch).not.toHaveBeenCalled();
+    expect(fs.readdirSync(resources)).toEqual([]);
+  } finally { spy.mockRestore(); }
+});
+
 const windowsTest = process.platform === 'win32' ? test : test.skip;
 
 function exitedPid() {
@@ -828,11 +845,11 @@ windowsTest('recovery refuses a surviving executable inside the stage', async ()
   }
 }, 35000);
 
-windowsTest.each(['', '{', '{}', '{"pid":0}', '{"pid":"123"}'])('recovery preserves an invalid lease: %j', bytes => {
+windowsTest.each(['', '{', '\0'.repeat(13), '{}', '{"pid":0}', '{"pid":"123"}'])('recovery preserves an invalid lease: %j', bytes => {
   const lease = path.join(resources, '.obs-bridge-lease');
   put(lease, bytes);
   const launch = jest.fn();
-  expect(() => withDevelopmentStage({ build, resources }, launch)).toThrow(/cannot recover the existing lease/);
+  expect(() => withDevelopmentStage({ build, resources }, launch)).toThrow(/cannot recover the existing lease: Invalid lease/);
   expect(launch).not.toHaveBeenCalled();
   expect(fs.readFileSync(lease, 'utf8')).toBe(bytes);
 });

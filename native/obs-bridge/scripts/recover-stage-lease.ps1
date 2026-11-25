@@ -32,6 +32,8 @@ try {
   $reader = [IO.StreamReader]::new($stream)
   try {
     $lease = $reader.ReadToEnd() | ConvertFrom-Json
+  } catch {
+    throw "Invalid lease JSON at '$leasePath'; stop N Air and native build/start/test processes before inspecting it manually."
   } finally {
     $reader.Dispose()
   }

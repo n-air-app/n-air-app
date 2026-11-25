@@ -720,7 +720,11 @@ hostはVS 2026（18.x）、Windows SDKは10.0.26100.0、CMakeはVS付属の4.1.0
   起動中は lease が stage 更新を防ぎます。Windows では異常終了後も `pnpm start` を再実行できます。
   lease の PID が終了済みで、同じ Electron と stage 内の実行ファイルが動いていないことを
   Windows PowerShell/CIM で確認してから、残った lease だけを自動回収します。
+  PID は一時ファイルに書き込み、フラッシュしてから、同じボリューム内のハードリンクで既存 lease を上書きせずに公開します。
   使用中・確認失敗・不正な lease は削除せず、理由を表示して停止します。
+  空や NUL で埋まった lease は所有者を判定できません。N Air と関連するビルド・起動・テストを停止し、
+  同じ Electron や stage 内の実行ファイルが残っていないことを確認できた場合に限り、
+  `.obs-bridge-lease` だけを stage 外に退避して元のコマンドを再実行してください。
   更新途中の `.obs-bridge-pending` / `.obs-bridge-previous` は自動削除しません。
 - `pnpm start` は既定で普段の N Air 保存データを使用し、変更も書き込みます。
   隔離には `pnpm start --profile-path .local\nair-obs\manual-profile` を使います（保存先はその `nair-client` 配下）。

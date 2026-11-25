@@ -312,10 +312,11 @@ function copyDevelopmentPackage(plan, directory) {
   return directory;
 }
 
-function acquireStageLease(resources) {
+function acquireStageLease(resources, candidate) {
   const lock = path.join(resources, '.obs-bridge-lease');
   try {
-    return fs.openSync(lock, 'wx');
+    fs.linkSync(candidate, lock);
+    return false;
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
@@ -332,9 +333,8 @@ function acquireStageLease(resources) {
     throw new Error(`Bridge stage: cannot recover the existing lease: ${(result.stderr || result.stdout).trim()}`);
   }
   try {
-    const descriptor = fs.openSync(lock, 'wx');
-    console.warn('Bridge stage: recovered an abandoned lease; startup can continue.');
-    return descriptor;
+    fs.linkSync(candidate, lock);
+    return true;
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     throw new Error('Bridge stage: another process acquired the stage; close it before retrying.', { cause: error });
@@ -352,7 +352,7 @@ function withDevelopmentStage(options, action) {
   }
   fs.mkdirSync(resources, { recursive: true });
   const lock = path.join(resources, '.obs-bridge-lease');
-  const descriptor = acquireStageLease(resources);
+  let acquired = false;
   const directory = path.join(resources, 'obs-bridge');
   const pending = path.join(resources, '.obs-bridge-pending');
   const previous = path.join(resources, '.obs-bridge-previous');
@@ -370,7 +370,18 @@ function withDevelopmentStage(options, action) {
     return action({ directory, environment, manifestSha256 });
   };
   try {
-    fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid }));
+    // Publish the flushed owner record atomically without replacing an existing lease.
+    const candidateDirectory = fs.mkdtempSync(path.join(resources, '.obs-bridge-lease-'));
+    let recovered;
+    try {
+      const candidate = path.join(candidateDirectory, 'owner');
+      fs.writeFileSync(candidate, JSON.stringify({ pid: process.pid }), { flag: 'wx', flush: true });
+      recovered = acquireStageLease(resources, candidate);
+      acquired = true;
+    } finally {
+      fs.rmSync(candidateDirectory, { recursive: true, force: true });
+    }
+    if (recovered) console.warn('Bridge stage: recovered an abandoned lease; startup can continue.');
     if (fs.existsSync(pending) || fs.existsSync(previous)) throw new Error('Bridge stage: incomplete previous update; inspect staging directories');
     const receiptPath = path.join(resources, '.obs-bridge-stage.json');
     if (options.reuseExisting && fs.existsSync(directory) && fs.existsSync(receiptPath)) {
@@ -393,8 +404,7 @@ function withDevelopmentStage(options, action) {
     fs.writeFileSync(receiptPath, JSON.stringify({ version: 1, build: options.build, manifestSha256: plan.manifestSha256 }));
     return useStage(plan.manifestSha256);
   } finally {
-    fs.closeSync(descriptor);
-    fs.unlinkSync(lock);
+    if (acquired) fs.unlinkSync(lock);
   }
 }
 
