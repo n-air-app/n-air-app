@@ -113,7 +113,7 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     });
 
     this.sourcesService.sourceRemoved.subscribe((source) => {
-      if (source.audio) this.removeAudioSource(source.sourceId);
+      this.removeAudioSource(source.sourceId);
     });
     this.scenesService.sceneSwitched.subscribe(() => {
       // 最初にシーンがアクティブになったときに音声ソースが有効になる
@@ -334,8 +334,8 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   setFader(sourceId: string, patch: Partial<IFader>) {
     const obsFader = this.sourceData[sourceId]!.fader!;
 
-    if (patch.deflection) obsFader.deflection = patch.deflection;
-    if (patch.mul) obsFader.mul = patch.mul;
+    if (patch.deflection || patch.deflection === 0) obsFader.deflection = patch.deflection;
+    if (patch.mul || patch.mul === 0) obsFader.mul = patch.mul;
     // We never set db directly
 
     const fader = this.fetchFaderDetails(sourceId);
@@ -346,28 +346,46 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   }
 
   private createAudioSource(source: Source) {
-    this.sourceData[source.sourceId] = {};
-    const sourceData = this.sourceData[source.sourceId]!;
+    const { sourceId } = source;
+    if (this.sourceData[sourceId]) return;
 
-    const obsVolmeter = obs.VolmeterFactory.create(obs.EFaderType.IEC);
-    obsVolmeter.attach(source.getObsInput());
-    sourceData.volmeter = obsVolmeter;
-
-    const obsFader = obs.FaderFactory.create(obs.EFaderType.IEC);
-    obsFader.attach(source.getObsInput());
-    sourceData.fader = obsFader;
-
-    sourceData.stream = new Subject<IVolmeter>();
-    this.ADD_AUDIO_SOURCE(this.generateAudioSourceData(source.sourceId));
+    const sourceData: IAudioSourceData = {};
+    this.sourceData[sourceId] = sourceData;
+    try {
+      const input = source.getObsInput();
+      sourceData.volmeter = obs.VolmeterFactory.create(obs.EFaderType.IEC);
+      sourceData.volmeter.attach(input);
+      sourceData.fader = obs.FaderFactory.create(obs.EFaderType.IEC);
+      sourceData.fader.attach(input);
+      sourceData.stream = new Subject<IVolmeter>();
+      this.ADD_AUDIO_SOURCE(this.generateAudioSourceData(sourceId));
+    } catch (error) {
+      delete this.sourceData[sourceId];
+      this.disposeAudioSourceData(sourceData);
+      throw error;
+    }
     this.audioSourcesChanged.next();
   }
 
   private removeAudioSource(sourceId: string) {
-    if (this.sourceData[sourceId]) {
-      delete this.sourceData[sourceId];
-      this.REMOVE_AUDIO_SOURCE(sourceId);
-      this.audioSourcesChanged.next();
+    const sourceData = this.sourceData[sourceId];
+    if (!sourceData) return;
+
+    delete this.sourceData[sourceId];
+    this.REMOVE_AUDIO_SOURCE(sourceId);
+    this.disposeAudioSourceData(sourceData);
+    this.audioSourcesChanged.next();
+  }
+
+  private disposeAudioSourceData({ volmeter, fader, stream }: IAudioSourceData) {
+    for (const resource of [volmeter, fader]) {
+      try {
+        resource?.destroy();
+      } catch (error) {
+        console.warn('Failed to destroy an audio source resource', error);
+      }
     }
+    stream?.complete();
   }
 
   @mutation()

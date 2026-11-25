@@ -543,6 +543,20 @@ test('OSN source, filter and scene facades run synchronously against the real li
     assert.equal(cut.getActiveSource().name, scene.name);
     cut.clear();
     assert.throws(() => cut.getActiveSource(), { code: 'invalid_reference' });
+    if (TransitionFactory.types().includes('obs_stinger_transition')) {
+      const stinger = TransitionFactory.createPrivate('obs_stinger_transition', 'checkable group facade', {
+        track_matte_enabled: false,
+      });
+      try {
+        const group = stinger.properties.get('track_matte_enabled');
+        assert.equal(group.type, 1);
+        assert.equal(group.value, false);
+        assert.equal(typeof group.longDescription, 'string');
+        assert.equal(cut.name, 'cut renamed');
+      } finally {
+        if (!session.isClosed) stinger.release();
+      }
+    }
     const fade = TransitionFactory.createPrivate('fade_transition', 'private facade fade');
     assert.equal(TransitionFactory.fromName(fade.name), null);
     fade.set(scene.source);

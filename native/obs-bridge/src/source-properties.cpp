@@ -45,6 +45,7 @@ namespace bridge_source_properties
         {
           result.push_back({{"name", String(obs_property_name(property))},
                             {"description", String(obs_property_description(property))},
+                            {"longDescription", String(obs_property_long_description(property))},
                             {"enabled", obs_property_enabled(property)},
                             {"visible", obs_property_visible(property)},
                             {"type", OBS_PROPERTY_BOOL},
