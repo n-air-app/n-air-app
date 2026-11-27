@@ -40,7 +40,7 @@ Streamlabs portable／mux／full SDK と source-built upstream は削除済み�
 ソース経路を将来再導入するための参考資料は [本家 OBS ソースビルド経路の再導入ガイド](obs-source-build.md) にあります（現行で実行できる手順ではありません）。
 旧 OSN の型・実行・資産を一体として再導入する歴史的参照は [OSN 復元ガイド](obs-osn-restore.md) にあります。
 `native:setup` は公式入力を準備・選択する唯一の入口です。
-選択なし／旧 `current`・`streamlabs`・`upstream` 選択は setup 成功が必要です。
+ローカルビルドを使う場合、選択なし／旧 `current`・`streamlabs`・`upstream` 選択は setup 成功が必要です。
 compile/start/test/E2E/配布に旧 supplier や OSN への暗黙の fallback はありません。
 
 キー監視とデスクトップ採色は自前の `nair_windows.node` を全起動モードで必須とし、main／renderer は
@@ -103,12 +103,16 @@ compile は `<build>/development-runtime` を初回だけ `official-runtime` か
 stage 更新は変更資産だけをコピーし、起動時に配置済み資産を hash 検証します。
 配布用 API はこの manifest を拒否します。
 
-配布用の構成は `OBS_BRIDGE_DEVELOPMENT=OFF` で従来の厳密な検証・runtime 記録を行います。
+共用 ZIP を使わずローカルのビルド成果物を直接パッケージにする場合（CI など）は、`OBS_BRIDGE_DEVELOPMENT=OFF` の構成で厳密な検証・runtime 記録を行います。
 現在の recipe と一致しない取得物は配布検証で拒否されます。開発ビルドの成功は配布受入ではありません。
 strict構成はsetupで生成したpresetをCMake Toolsでconfigure/buildし、キャッシュ変数を
 `OBS_BRIDGE_DEVELOPMENT=OFF` にします。配布前には `compile:production` も別途必要です。
-`native:compile` は開発用 `ON` に構成するため、strict buildの代用にはなりません。
+直接パッケージにする場合は、そのビルドディレクトリを `NAIR_OBS_BRIDGE_BUILD` に指定します。通常の `native:compile` の成果物は、下記の `native:upload` 経由でパッケージに使えます。
 同じbuild先を再び開発用に使うと構成が変わります。既に生成した配布物の検証とbuild先の状態を混同しないでください。
+
+### ビルド済み ZIP の取得と共有
+
+通常の開発起動とローカル・公開・社内パッケージは、同じ配布検証済み ZIP を使用できます。`native:upload` は通常の `native:compile` のバイナリを再利用するので、ZIP を作るための strict ビルドは不要です。取得・アップロード手順は[OBS Bridge のビルド済み ZIP ガイド](obs-bridge-prebuilt.md)を参照してください。
 
 ## N Air 配置時の不要資産除外
 
@@ -631,7 +635,7 @@ Streamlabs portable／muxとソースビルドupstreamのbridge構成は削除�
 
 ## OBS bridge の既定配布資産
 
-electron-builder の構成は未指定でも公式 bridge の既存 build 済み資産を検証してコピーします。
+パッケージコマンドは既定で固定済みの共用 ZIP を用意し、electron-builder がステージの資産を検証してコピーします。`NAIR_OBS_BRIDGE_BUILD` を明示した場合は、代わりにローカルの strict ビルドを検証してコピーします。
 `NAIR_OBS_BACKEND=bridge` の opt-in は不要で、それ以外の指定は拒否します。
 OSN／crash-handler の node_modules は配布対象から除外します。
 `nair_windows.node` は必須資産として asar 外の `resources/obs-bridge/` に配置し、

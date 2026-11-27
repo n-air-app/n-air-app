@@ -379,7 +379,10 @@ jobs:
           node -e "const native = require('./native/obs-bridge/scripts/compile-obs-bridge.cjs'); const path = require('node:path'); const { root, presetName, toolchain } = native.prepareExecution(process.cwd()); const cwd = path.join(root, 'native', 'obs-bridge'); native.invokeCommand(toolchain.cmake, ['--preset', presetName, '-DOBS_BRIDGE_DEVELOPMENT=OFF'], cwd, 'Strict native configure'); native.invokeCommand(toolchain.cmake, ['--build', '--preset', presetName], cwd, 'Strict native build');"
 
       - name: Package local
-        run: pnpm run package:local -- --publish never
+        shell: pwsh
+        run: |
+          $env:NAIR_OBS_BRIDGE_BUILD = (Get-Content -Raw .local/obs-bridge-selection.json | ConvertFrom-Json).binaryDirectory
+          pnpm run package:local -- --publish never
 
       - name: Check installer size
         shell: pwsh

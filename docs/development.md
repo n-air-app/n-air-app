@@ -18,18 +18,18 @@ OSN／crash-handler 依存、旧 `postinstall` と additional の2ファイル�
 アプリ側で所有します。start／stable／unstable／dev の bridge launcher と test の公式 E2E
 stage への接続は実装済みです。これはコードの状態であり、クリーンインストール・native 受入の証明ではありません。
 
-Windows x64、Node.js 24（既定24.22.1）または26、pnpm、Git、
-MSVC v143 14.44.35207 x64/x86、Windows SDK 10.0.26100.0、VS 2026（18.x）付属の
-CMake 4.1.0 以上とNinjaが必要です。ルートと bin の依存を準備後、
-`pnpm run native:setup` → `pnpm run native:compile` → `pnpm run compile` → `pnpm start` の順に実行します。
-setup は入力準備・成功時のみの選択更新、native:compile は native のビルド・stage 更新、
-compile は N Air の画面側資産のビルド、
-start は検証済み stage の起動です。未選択・不整合時に OSN や旧 runtime へ戻りません。
-`compile`／`compile:production` 単独は native をビルドしません。
+通常の開発起動は、Windows x64、Node.js 24（既定24.22.1）または26、pnpm、Git を用意し、
+ルートと bin の依存を準備してから `pnpm run compile` → `pnpm start` の順に実行します。
+`compile` はローカルビルドのステージを優先し、なければ[共用 ZIP](obs-bridge-prebuilt.md)を用意します。
+`compile`／`compile:production` はネイティブをビルドしません。
 
-start／stable／unstable／dev は `bin/start-bridge.js` で公式選択に対応する stage を検証・再利用します。
+ネイティブをローカルでビルドする場合は、MSVC v143 14.44.35207 x64/x86、Windows SDK 10.0.26100.0、
+VS 2026（18.x）付属の CMake 4.1.0 以上と Ninja も必要です。
+`pnpm run native:setup` で入力と選択を準備し、`pnpm run native:compile` でビルドとステージ更新を行います。
+
+start／stable／unstable／dev は `bin/start-bridge.js` で、共用 ZIP または公式選択に対応するステージを検証・再利用します。起動時のダウンロードや OSN へのフォールバックはありません。
 `pnpm test` と `native:test:e2e` は同じ `bin/test-e2e.js` で公式 E2E stage を検証・配置します。
-いずれも準備済み native・アプリ資産が必要で、取得・native build は行いません。
+パッケージには準備済みのアプリ資産が必要です。ネイティブは固定済みの strict ZIP を取得・検証して使い、ビルドは行いません。
 通常起動は普段のデータに書き込みます。隔離には `pnpm start --profile-path path` を使います。
 `pnpm start --check-only` は起動・プロファイル作成なしの検証、`pnpm start --refresh-stage` は
 同じ build の更新を stage に反映します。`--build-directory path` は公式 setup の選択と一致させ、
@@ -50,7 +50,7 @@ receipt を書き換えず、開発用 runtime の配布禁止と厳密な来歴
 
 ## ビルド・起動・検証の手順
 
-以下はリポジトリルートで実行します。`bin` は独立した pnpm プロジェクトなので、
+以下はネイティブもローカルでビルドする場合の手順です。共用 ZIP を使う場合は `native:setup` と `native:compile` を省きます。リポジトリルートで実行してください。`bin` は独立した pnpm プロジェクトなので、
 依存準備には `--ignore-workspace` を指定します。認証の準備は [README](../README.md#インストール-1) を参照してください。
 
 ```powershell
@@ -72,7 +72,8 @@ setup は同時実行しないでください。nativeビルド・stage更新も
 | --- | --- | --- |
 | 入力準備 | `pnpm run native:setup` | 固定入力を取得・検証しpresetと選択を生成。native・アプリのbuildやtestはしない |
 | native全体 | `pnpm run native:compile` | 必要時にconfigureし差分build、開発runtime・stageを更新。取得・アプリbuild・testはしない |
-| アプリのみ | `pnpm run compile` | Webpack開発資産を生成。nativeは変更しない |
+| 共用 ZIP 更新 | `pnpm run native:upload` | 通常の native ビルド成果物を配布検証してアップロードし、成功時に取得設定を更新。再ビルドはしない |
+| アプリのみ | `pnpm run compile` | ネイティブの開発ステージまたは固定済み prebuilt を用意し、Webpack 開発資産を生成。native の再ビルドはしない |
 | アプリの継続開発 | `pnpm dev` / `pnpm run watch` | HMR付き起動／Webpack監視。nativeの自動buildはしない |
 | 起動前検証 | `pnpm start --check-only` | stage検証のみ。アプリ起動・profile作成はしない |
 | native検証 | `pnpm run native:test` | 既存buildのCTestを直列実行。取得・buildはしない |
@@ -80,9 +81,9 @@ setup は同時実行しないでください。nativeビルド・stage更新も
 | bin検証 | `pnpm run test:unit:bin` | bin依存install＋型検査＋Jest＋統合テスト |
 | E2E/API | `pnpm test` | i18n＋テストTS生成＋検証済みE2E stageで実行。アプリ・nativeのbuildはしない |
 | 配布用アプリ | `pnpm run compile:production` | Webpack本番資産を生成。native strict buildはしない |
-| ローカル包装 | `pnpm run package:local` | bin依存install、既存strict native検証・配置、installer生成。`dist`を削除する。アプリ・nativeのbuildはしない |
+| ローカル包装 | `pnpm run package:local` | 固定済み strict ZIP の取得・検証、bin依存install、installer生成。`dist`を削除する。アプリ・nativeのbuildはしない |
 
-通常の全体ビルドは `native:compile` → `compile` です。取得も必要な初回は、その前に `native:setup` を行います。
+ネイティブもローカルで更新する場合は `native:compile` → `compile` です。入力準備が必要な初回は、その前に `native:setup` を行います。
 現状、これらをまとめる全体ビルド専用スクリプトや、プラグイン別のpnpmビルド入口はありません。
 個別nativeターゲットは、setup済みの `obs-bridge-official` presetをVS Code CMake Toolsで選択してビルドできます。
 ただし個別buildだけでは通常起動stageの更新を保証しません。アプリで確認する前に `native:compile` を実行してください。
@@ -295,7 +296,7 @@ pnpm run native:test:e2e --test-name-pattern '^A native hotkey switches to the b
 
 ### パッケージビルド
 
-公式 bridge の既存 build が前提です。追加入力の取得・native build は配布処理では行いません。
+[ビルド済み ZIP](obs-bridge-prebuilt.md) を使います。CI などでは `NAIR_OBS_BRIDGE_BUILD` で既存の strict ビルドを明示できます。配布処理ではネイティブのビルドは行いません。
 `NAIR_OBS_BACKEND=bridge` の opt-in は不要で、OSN／crash-handler は配布対象から除外します。
 厳密検証済みの公式配布 manifest は `licenseReview.releaseReady: true` となり、
 公開版・社内版の構成と release script を利用できます。開発用 runtime は配布できません。

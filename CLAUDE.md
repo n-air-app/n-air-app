@@ -99,11 +99,14 @@ The development runtime is initialized from the prepared official runtime once; 
 builds copy changed plugin DLLs and repository-owned plugin locales/source/license
 assets, without full external input scans or receipt updates.
 Development manifests use `development: true` and are rejected by packaged/public APIs.
-Strict runtime/package preparation remains separate (`OBS_BRIDGE_DEVELOPMENT=OFF`);
-development build success is not packaging acceptance. Setup/compile never run tests.
-`pnpm run compile` separately builds N Air Webpack assets. There is no `-NativeOnly` mode:
-native compile always builds/stages native products; acquisition belongs to setup.
-Start reuses the development stage, never loading from the build directory. Electron main
+Direct packaging from a local build requires `OBS_BRIDGE_DEVELOPMENT=OFF`.
+The normal upload workflow instead verifies the existing development build outputs as described below. Setup/compile never run tests.
+`pnpm run compile` first reuses the local development stage or installs the pinned prebuilt into that stage
+before building N Air Webpack assets. Until a prebuilt is pinned, run `native:setup` → `native:compile`.
+`native:upload` reuses the selected `native:compile` outputs, assembles a strict runtime in a temporary directory and verifies it without recompiling or changing saved receipts;
+successful upload updates the download settings; `--dry-run` creates and verifies the archive without uploading or changing the pin. See
+[prebuilt distribution](docs/obs-bridge-prebuilt.md).
+Start uses the same stage without downloading, never loading from the build directory. Electron main
 verifies all staged/package assets before loading native code and supplies the verified
 paths to the main renderer. `--check-only` instead verifies in the launcher.
 A backend respawn revalidates the package; the first spawn reuses startup verification.
@@ -116,11 +119,10 @@ Startup options use kebab-case flags in `bin/start-bridge.js`; the old PowerShel
 Development staging has no persistent lock. Stop N Air and tests before refreshing or clearing the stage.
 If stage verification fails or an update is interrupted, rerun `pnpm run native:compile` to repair generated stage files.
 No previous runtime is used as a fallback.
-Compile/start/test require a valid official selection; there is no missing-selection or old-supplier fallback.
-Missing selections and obsolete `current`/`streamlabs`/`upstream` selections require successful `native:setup` first.
+A staged, pinned prebuilt can be used for app startup without local setup; no old supplier is supported.
 Bridge E2E and packaging also use the official runtime only; an explicit packaging build path does not restore old suppliers.
-An explicit packaging/E2E build path can be verified independently of the selection file;
-compile/start/test still require the official setup selection and matching paths/presets.
+An explicit packaging/E2E build path can be verified independently of the selection file.
+Local native compile/test and startup using a local build require a valid official selection and matching paths/presets.
 Official parity and full runtime acceptance remain incomplete; publication permission does not establish runtime acceptance.
 Changed hashed recipes/verifiers can invalidate existing provenance. Preserve inputs/build trees before fresh setup;
 never rewrite ownership receipts or repair runtime bytes to bypass verification.
@@ -155,7 +157,7 @@ After compiling, `native:test` runs all CTest tests serially
 with failure output and fails if no tests are found, without downloading or building.
 Use `--test-regex '^transport$'` to select tests; `--preset-name` must match the official setup selection.
 For individual rebuilds/tests, VS Code CMake Tools is also available.
-`compile` builds only Webpack assets.
+`compile` prepares the development runtime and builds Webpack assets without compiling native code.
 The official bridge build requires the separately installed
 MSVC v143 14.44.35207 (VS 2022 17.14 family) toolset on a VS 2026 (18.x) host,
 Windows SDK 10.0.26100.0 and VS-bundled CMake >= 4.1.0.
@@ -169,8 +171,8 @@ Setup-generated inputs and local presets are not committed. See [docs/obs-bridge
 
 ```bash
 pnpm run compile:production     # Production build
-pnpm run package:local          # Local package verification from an existing official build
-pnpm run package                # Stable distribution from a verified strict official build
+pnpm run package:local          # Local package using the pinned strict ZIP
+pnpm run package                # Stable distribution using the same pinned strict ZIP
 pnpm run package:public-unstable  # Unstable distribution from a verified strict official build
 pnpm run install:dist            # Install + launch whatever installer is already in dist/ unattended (any package:* output)
 pnpm run package:local:install   # compile:production + package:local + install:dist chained
@@ -178,8 +180,8 @@ pnpm run package:local:install   # compile:production + package:local + install:
 
 > **Note:** `install:dist` and `package:local:install` show a UAC elevation prompt once (the NSIS installer requires `perMachine: true`), so they cannot run fully unattended in CI or a background agent session — only run them when a human is present to click through the UAC prompt.
 
-Packaging always verifies/stages the official bridge; `NAIR_OBS_BACKEND=bridge`
-is no longer an opt-in requirement. It does not acquire inputs or build native products.
+Packaging verifies and stages the pinned strict ZIP shared with development, without building native products.
+Set `NAIR_OBS_BRIDGE_BUILD` to explicitly package a verified local strict build (for example, in CI).
 Public and internal configurations and the release script require a strict official
 package with `licenseReview.releaseReady: true`; development packages remain rejected.
 Local packaging never enables publication. Input/component receipts are unchanged.

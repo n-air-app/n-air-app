@@ -3,10 +3,11 @@
 const fs = require('fs');
 const path = require('path');
 const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../native/obs-bridge/scripts/obs-bridge-package');
+const { preparePrebuiltPackage } = require('../native/obs-bridge/scripts/obs-bridge-prebuilt.cjs');
 
 const backend = process.env.NAIR_OBS_BACKEND;
 if (backend && backend !== 'bridge') throw new Error('Only the official OBS bridge is supported');
-const bridgePackage = prepareBridgePackage();
+const bridgePackage = process.env.NAIR_OBS_BRIDGE_BUILD ? prepareBridgePackage() : preparePrebuiltPackage();
 
 /** @type {import('electron-builder').Configuration} */
 const config = {

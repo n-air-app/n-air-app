@@ -534,6 +534,11 @@ test('rejects runtime directory junctions before following them', () => {
   expect(() => prepareBridgePackage({ build, runtime: linked, source })).toThrow(/invalid official runtime layout/);
 });
 
+test('explains how to select a strict build when the configured runtime is for development', () => {
+  put(path.join(build, 'bridge-runtime-path.txt'), developmentRuntime);
+  expect(() => prepareBridgePackage({ build, source })).toThrow(/for development.*OBS_BRIDGE_DEVELOPMENT=OFF.*NAIR_OBS_BRIDGE_BUILD/);
+});
+
 test('rejects stale official owner and propagates full runtime verification failure', () => {
   put(path.join(build, 'obs-official-build-owner.txt'), 'wrong');
   expect(prepare).toThrow(/ownership mismatch/);
@@ -575,10 +580,13 @@ test('rejects escaping manifest paths even when its digest is supplied', () => {
 test('official builder channels retain their publishers; local packaging never publishes', async () => {
   const previous = process.env.NAIR_OBS_BACKEND;
   const previousPublish = process.env.INTERNAL_PUBLISH_URL;
+  const previousBuild = process.env.NAIR_OBS_BRIDGE_BUILD;
   const plan = prepare();
   try {
     delete process.env.NAIR_OBS_BACKEND;
+    delete process.env.NAIR_OBS_BRIDGE_BUILD;
     jest.doMock('./obs-bridge-package', () => ({ prepareBridgePackage: () => plan, assertPublicationReady, copyBridgePackage }));
+    jest.doMock('./obs-bridge-prebuilt.cjs', () => ({ preparePrebuiltPackage: () => plan }));
     for (const name of ['stable', 'unstable', 'local', 'internal-stable', 'internal-unstable']) {
       process.env.INTERNAL_PUBLISH_URL = 'https://example.invalid';
       let config;
@@ -617,7 +625,10 @@ test('official builder channels retain their publishers; local packaging never p
     else process.env.NAIR_OBS_BACKEND = previous;
     if (previousPublish === undefined) delete process.env.INTERNAL_PUBLISH_URL;
     else process.env.INTERNAL_PUBLISH_URL = previousPublish;
+    if (previousBuild === undefined) delete process.env.NAIR_OBS_BRIDGE_BUILD;
+    else process.env.NAIR_OBS_BRIDGE_BUILD = previousBuild;
     jest.dontMock('./obs-bridge-package');
+    jest.dontMock('./obs-bridge-prebuilt.cjs');
   }
 });
 

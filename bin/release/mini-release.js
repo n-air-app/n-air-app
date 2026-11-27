@@ -19,7 +19,12 @@ const {
 } = require('./scripts/patchNote');
 const { uploadS3File, uploadToGithub } = require('./scripts/uploadArtifacts');
 const { addReleaseNotesToLatestYml } = require('./scripts/latestYml');
-const { assertPublicationReady } = require('../../native/obs-bridge/scripts/obs-bridge-package');
+const { assertPublicationReady, prepareBridgePackage } = require('../../native/obs-bridge/scripts/obs-bridge-package');
+const { preparePrebuiltPackage } = require('../../native/obs-bridge/scripts/obs-bridge-prebuilt.cjs');
+
+function verifyReleaseBridge() {
+  assertPublicationReady(process.env.NAIR_OBS_BRIDGE_BUILD ? prepareBridgePackage() : preparePrebuiltPackage());
+}
 
 const projectRoot = path.resolve(__dirname, '..', '..');
 sh.cd(projectRoot);
@@ -135,7 +140,7 @@ async function runScript({
   enableUploadToGitHub,
 }) {
   // Fail before version/tag edits, uploads or any network operation, including skipBuild retries.
-  assertPublicationReady();
+  verifyReleaseBridge();
   const newVersion = patchNote.version;
   const newTag = `v${newVersion}`;
 
@@ -412,7 +417,8 @@ async function runScript({
 }
 
 async function releaseRoutine() {
-  assertPublicationReady();
+  executeCmd('pnpm run package:ensure-bridge');
+  verifyReleaseBridge();
   info(colors.magenta('|----------------------------------|'));
   info(colors.magenta('| N Air Interactive Release Script |'));
   info(colors.magenta('|----------------------------------|'));
