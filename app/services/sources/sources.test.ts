@@ -90,7 +90,6 @@ const setup = createSetupFunction({
       getSource: jest.fn(),
       getVisibleSourcesForCurrentScene: () => [],
     },
-    UserService: {},
     RtvcStateService: {
       didAddSource: jest.fn(),
       didRemoveSource: jest.fn(),

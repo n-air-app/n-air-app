@@ -5,10 +5,8 @@ import * as remote from '@electron/remote';
 import { IObsListInput, TObsFormData, TObsValue } from 'components/obs/inputs/ObsInput';
 import { EFontStyle } from 'obs/compatibility-values';
 import { Inject } from 'services/core/injector';
-import { CustomizationService } from 'services/customization';
 import { FontLibraryService } from 'services/font-library';
 import { $t } from 'services/i18n';
-import { UserService } from 'services/user';
 import * as fi from 'util/font-info';
 
 import { PropertiesManager } from './properties-manager';
@@ -27,8 +25,6 @@ export interface IDefaultManagerSettings {
  */
 export class DefaultManager extends PropertiesManager {
   @Inject() fontLibraryService: FontLibraryService;
-  @Inject() userService: UserService;
-  @Inject() customizationService: CustomizationService;
 
   settings: IDefaultManagerSettings;
 
