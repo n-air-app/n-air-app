@@ -62,6 +62,22 @@ describe('groupRequestErrorEvent', () => {
     expect(a.fingerprint).not.toEqual(b.fingerprint);
   });
 
+  test('呼び出し側が明示した fingerprint は上書きせず、タグだけ付ける', () => {
+    const event = makeErrorEvent({
+      fingerprint: ['StreamingService', 'toggleStreamingAsync', 'niconico', 'exception'],
+    });
+    const result = groupRequestErrorEvent(event, {
+      originalException: new RequestError(500, RSS_URL),
+    });
+    expect(result.fingerprint).toEqual([
+      'StreamingService',
+      'toggleStreamingAsync',
+      'niconico',
+      'exception',
+    ]);
+    expect(result.tags?.['request.status']).toBe('500');
+  });
+
   test('RequestError 以外のイベントは変更しない', () => {
     const event = makeErrorEvent({ message: 'other' });
     const result = groupRequestErrorEvent(event, { originalException: new Error('other') });

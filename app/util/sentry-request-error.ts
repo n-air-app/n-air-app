@@ -16,7 +16,10 @@ export function groupRequestErrorEvent(event: ErrorEvent, hint?: EventHint): Err
 
   const urlLabel = requestUrlLabel(error.url);
   const status = String(error.status);
-  event.fingerprint = ['RequestError', error.method ?? 'GET', status, urlLabel];
+  // SentryReport 等で呼び出し側が明示した fingerprint (scope 経由で beforeSend 前に適用済み) は尊重する
+  if (!event.fingerprint?.length) {
+    event.fingerprint = ['RequestError', error.method ?? 'GET', status, urlLabel];
+  }
   event.tags = {
     ...event.tags,
     'request.status': status,
