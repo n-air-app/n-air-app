@@ -3,7 +3,7 @@ import { SceneCollectionsService } from 'services/scene-collections';
 
 import { sleep } from '../../app/util/sleep';
 import { getApiClient } from '../helpers/api-client';
-import { click, focusMain, isDisplayed, waitForDisplayed } from '../helpers/modules/core';
+import { click, focusMain, isDisplayed, selectElements, waitForDisplayed } from '../helpers/modules/core';
 import { test, TExecutionContext, useWebdriver } from '../helpers/webdriver/index';
 
 useWebdriver();
@@ -40,9 +40,12 @@ test('Popper basic functionality', async (t: TExecutionContext) => {
   await sleep(1000); // クリック後、nextTick待ち（CI環境では長めに）
   await waitForDisplayed('.scene-collections-menu');
   t.true(await isDisplayed('.scene-collections-menu'));
-  t.true(await isDisplayed('.scene-collections-menu__item'));
+  // 項目は複数あるので、先頭の項目を対象にする
+  const menuItems = await selectElements('.scene-collections-menu__item');
+  t.true(menuItems.length > 0);
+  t.true(await isDisplayed(menuItems[0]));
 
-  await click('.scene-collections-menu__item');
+  await click(menuItems[0]);
   await sleep(100);
   t.false(await isDisplayed('.scene-collections-menu'));
 

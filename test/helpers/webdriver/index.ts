@@ -184,8 +184,6 @@ export function useWebdriver(options: ITestRunnerOptions = {}) {
     app = t.context.app = new Application({
       port: CHROMEDRIVER_PORT,
       logLevel: CHROMEDRIVER_DEBUG ? 'debug' : 'silent',
-      // TEMP: webdriverio 10 の strict セレクタを一時的に無効化して切り分ける
-      strictSelectors: false,
       capabilities: {
         browserName: 'chrome',
         // Electron 29's ChromeDriver does not provide a stable WebDriver BiDi

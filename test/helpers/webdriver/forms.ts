@@ -1,6 +1,6 @@
 // Tools for dealing with forms in webdriver
 
-import { getClient, waitForDisplayed } from '../modules/core';
+import { getClient } from '../modules/core';
 
 import { TExecutionContext } from './index';
 
@@ -37,8 +37,8 @@ export async function clickFormInput(t: TExecutionContext, label: string, index 
 }
 
 export async function setFormDropdown(label: string, value: string, index = 0) {
-  await waitForDisplayed('label');
   const $el = getClient().$$(label)[index];
+  await $el.waitForDisplayed();
   const $dropdown = $el.$('../..').$('.dropdown');
   await $dropdown.click();
 
