@@ -140,7 +140,7 @@
     "vue-eslint-parser": "^10.4.2",
     "vue-loader": "17.4.2",
     "vue-tsc": "^3.3.14",
-    "webdriverio": "9.33.1",
+    "webdriverio": "10.2.0",
     "webpack": "^5.112.2",
     "webpack-cli": "^7.3.1",
     "webpack-dev-server": "^6.1.0"
