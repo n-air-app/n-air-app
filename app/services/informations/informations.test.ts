@@ -167,6 +167,60 @@ test('updateInformations:失敗', async () => {
   expect((instance as any).SET_INFORMATIONS).not.toHaveBeenCalled();
 });
 
+describe('updateInformations: Sentry 送信 (console.error) の有無', () => {
+  let errorSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    errorSpy.mockRestore();
+    warnSpy.mockRestore();
+  });
+
+  function setupInstance(rejection: unknown) {
+    setup();
+    const m = require('./informations');
+    m.InformationsService.prototype.afterInit = jest.fn();
+    const instance = m.InformationsService.instance();
+    (instance as any).fetchFeed = jest.fn().mockRejectedValue(rejection);
+    (instance as any).SET_HAS_ERROR = jest.fn();
+    (instance as any).SET_INFORMATIONS = jest.fn();
+    return instance;
+  }
+
+  test('5xx はサーバー障害として console.warn のみ (Sentry に送らない)', async () => {
+    const { RequestError } = require('util/RequestError');
+    const instance = setupInstance(new RequestError(503, dummyURL));
+
+    await instance.updateInformations();
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect((instance as any).SET_HAS_ERROR).toHaveBeenLastCalledWith(true);
+  });
+
+  test('4xx は console.error で Sentry に送る', async () => {
+    const { RequestError } = require('util/RequestError');
+    const instance = setupInstance(new RequestError(404, dummyURL));
+
+    await instance.updateInformations();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect((instance as any).SET_HAS_ERROR).toHaveBeenLastCalledWith(true);
+  });
+
+  test('RequestError 以外 (パース失敗等) は console.error で Sentry に送る', async () => {
+    const instance = setupInstance(new Error('parse error'));
+
+    await instance.updateInformations();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+});
+
 test('updateInformations:item欠落（空フィード）', async () => {
   setup();
   const m = require('./informations');
