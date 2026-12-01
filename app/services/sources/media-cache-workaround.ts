@@ -32,38 +32,50 @@ export const RESTORE_DELAY_MS = 250;
 
 /** obs-ffmpeg-source.c と同じ正規化 (範囲外は 100 扱い) */
 function effectiveSpeedPercent(value: unknown): number {
-  if (typeof value !== 'number' || value < 1 || value > 200) return DEFAULT_SPEED_PERCENT;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > 200) {
+    return DEFAULT_SPEED_PERCENT;
+  }
   return Math.trunc(value);
 }
 
 /**
  * 繰り返し OFF なのに OSN のファイルキャッシュが残っていたら解除し、メディアを開き直す。
  * 再生速度は RESTORE_DELAY_MS 後に元の値へ戻し、そのあと onRestored を呼ぶ。
+ *
+ * ベストエフォートの回避策なので例外は投げない (呼び出し元のプロパティ適用処理を妨げないため)。
  * @returns 回避策を適用したら true
  */
 export function releaseStaleMediaCache(source: TMediaSource, onRestored?: () => void): boolean {
-  if (source.id !== 'ffmpeg_source') return false;
-
-  const settings = source.settings;
-  if (settings.looping || !settings.caching) return false;
-
-  // 既定値のままの項目は settings に含まれないことがあるので、その場合は既定値で戻す
-  const originalSpeed = settings.speed_percent ?? DEFAULT_SPEED_PERCENT;
-  const temporarySpeed =
-    effectiveSpeedPercent(originalSpeed) === DEFAULT_SPEED_PERCENT ? DEFAULT_SPEED_PERCENT - 1 : DEFAULT_SPEED_PERCENT;
-  const restore = () => source.update({ speed_percent: originalSpeed });
-
+  let restore: (() => void) | undefined;
   try {
+    if (source.id !== 'ffmpeg_source') return false;
+
+    const settings = source.settings;
+    if (settings.looping || !settings.caching) return false;
+
+    // 既定値のままの項目は settings に含まれないことがあるので、その場合は既定値で戻す
+    const originalSpeed = settings.speed_percent ?? DEFAULT_SPEED_PERCENT;
+    const temporarySpeed =
+      effectiveSpeedPercent(originalSpeed) === DEFAULT_SPEED_PERCENT
+        ? DEFAULT_SPEED_PERCENT - 1
+        : DEFAULT_SPEED_PERCENT;
+    restore = () => source.update({ speed_percent: originalSpeed });
+
     source.update({ caching: false, speed_percent: temporarySpeed });
   } catch (e) {
-    // 一時的な再生速度が残らないよう、失敗時も元に戻す
-    restore();
-    throw e;
+    console.warn('releaseStaleMediaCache: failed to release media cache', e);
+    try {
+      // 一時的な再生速度が残らないよう、失敗時も元に戻す
+      restore?.();
+    } catch {
+      // 戻せなかった場合も、呼び出し元の処理は続けさせる
+    }
+    return false;
   }
 
   setTimeout(() => {
     try {
-      restore();
+      restore?.();
       onRestored?.();
     } catch (e) {
       // 待っている間にソースが削除された場合など

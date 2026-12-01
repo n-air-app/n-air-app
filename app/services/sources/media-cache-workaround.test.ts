@@ -67,8 +67,16 @@ test('範囲外の再生速度は100%扱いなので、一時値は99にして�
   expect(source.updates).toEqual([{ caching: false, speed_percent: 99 }, { speed_percent: 0 }]);
 });
 
-test('一時的な更新が失敗したら、すぐに再生速度を元に戻して例外を投げる', () => {
+test('NaN の再生速度は100%扱いにする', () => {
+  const source = createSource('ffmpeg_source', { looping: false, caching: true, speed_percent: NaN });
+
+  releaseStaleMediaCache(source);
+  expect(source.updates[0]).toEqual({ caching: false, speed_percent: 99 });
+});
+
+test('一時的な更新が失敗したら、すぐに再生速度を元に戻し、例外は投げない', () => {
   const source = createSource('ffmpeg_source', { looping: false, caching: true, speed_percent: 50 });
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const originalUpdate = source.update.bind(source);
   let first = true;
   source.update = (patch: Dictionary<any>) => {
@@ -79,10 +87,27 @@ test('一時的な更新が失敗したら、すぐに再生速度を元に戻�
     originalUpdate(patch);
   };
 
-  expect(() => releaseStaleMediaCache(source)).toThrow('ipc failed');
+  expect(releaseStaleMediaCache(source)).toBe(false);
   expect(source.updates).toEqual([{ speed_percent: 50 }]);
+  expect(warn).toHaveBeenCalled();
   clock.tick(RESTORE_DELAY_MS);
   expect(source.updates).toEqual([{ speed_percent: 50 }]);
+  warn.mockRestore();
+});
+
+test('settings の取得に失敗しても例外は投げない', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const source = {
+    id: 'ffmpeg_source',
+    get settings(): Dictionary<any> {
+      throw new Error('ipc failed');
+    },
+    update: jest.fn(),
+  };
+
+  expect(releaseStaleMediaCache(source)).toBe(false);
+  expect(source.update).not.toHaveBeenCalled();
+  warn.mockRestore();
 });
 
 test('待っている間にソースが消えて戻せなくても例外にしない', () => {
