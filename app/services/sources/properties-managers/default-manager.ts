@@ -8,7 +8,6 @@ import { EFontStyle } from 'obs-studio-node';
 import { Inject } from 'services/core/injector';
 import { FontLibraryService } from 'services/font-library';
 import { $t } from 'services/i18n';
-import { releaseStaleMediaCache } from 'services/sources/media-cache-workaround';
 
 import { PropertiesManager } from './properties-manager';
 
@@ -45,7 +44,6 @@ export class DefaultManager extends PropertiesManager {
 
   setPropertiesFormData(properties: TObsFormData) {
     super.setPropertiesFormData(properties);
-    releaseStaleMediaCache(this.obsSource);
     if (this.obsSource.settings[this.mediaBackupFileSetting] !== this.currentMediaPath) {
       this.currentMediaPath = this.obsSource.settings[this.mediaBackupFileSetting];
     }

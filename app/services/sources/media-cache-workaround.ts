@@ -23,6 +23,13 @@ type TMediaSource = {
 
 const DEFAULT_SPEED_PERCENT = 100;
 
+/**
+ * 映像ソースの obs_source_update は次の描画フレームでまとめて1回だけ反映されるため、
+ * 一時的な値を同じフレーム内で戻すと打ち消し合ってメディアが開き直されない。
+ * 低フレームレート設定でも1フレーム以上空くように、戻すまでの待ち時間をとる。
+ */
+export const RESTORE_DELAY_MS = 250;
+
 /** obs-ffmpeg-source.c と同じ正規化 (範囲外は 100 扱い) */
 function effectiveSpeedPercent(value: unknown): number {
   if (typeof value !== 'number' || value < 1 || value > 200) return DEFAULT_SPEED_PERCENT;
@@ -31,9 +38,10 @@ function effectiveSpeedPercent(value: unknown): number {
 
 /**
  * 繰り返し OFF なのに OSN のファイルキャッシュが残っていたら解除し、メディアを開き直す。
+ * 再生速度は RESTORE_DELAY_MS 後に元の値へ戻し、そのあと onRestored を呼ぶ。
  * @returns 回避策を適用したら true
  */
-export function releaseStaleMediaCache(source: TMediaSource): boolean {
+export function releaseStaleMediaCache(source: TMediaSource, onRestored?: () => void): boolean {
   if (source.id !== 'ffmpeg_source') return false;
 
   const settings = source.settings;
@@ -43,12 +51,24 @@ export function releaseStaleMediaCache(source: TMediaSource): boolean {
   const originalSpeed = settings.speed_percent ?? DEFAULT_SPEED_PERCENT;
   const temporarySpeed =
     effectiveSpeedPercent(originalSpeed) === DEFAULT_SPEED_PERCENT ? DEFAULT_SPEED_PERCENT - 1 : DEFAULT_SPEED_PERCENT;
+  const restore = () => source.update({ speed_percent: originalSpeed });
 
   try {
     source.update({ caching: false, speed_percent: temporarySpeed });
-  } finally {
+  } catch (e) {
     // 一時的な再生速度が残らないよう、失敗時も元に戻す
-    source.update({ speed_percent: originalSpeed });
+    restore();
+    throw e;
   }
+
+  setTimeout(() => {
+    try {
+      restore();
+      onRestored?.();
+    } catch (e) {
+      // 待っている間にソースが削除された場合など
+      console.warn('releaseStaleMediaCache: failed to restore speed_percent', e);
+    }
+  }, RESTORE_DELAY_MS);
   return true;
 }

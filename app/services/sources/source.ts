@@ -17,6 +17,7 @@ import {
   TPropertiesManager,
   TSourceType,
 } from './index';
+import { releaseStaleMediaCache } from './media-cache-workaround';
 
 @ServiceHelper()
 export class Source implements ISourceApi {
@@ -126,6 +127,11 @@ export class Source implements ISourceApi {
   setPropertiesFormData(properties: TObsFormData) {
     const manager = this.sourcesService.propertiesManagers[this.sourceId].manager;
     manager.setPropertiesFormData(properties);
+    releaseStaleMediaCache(this.getObsInput(), () => {
+      // 一時的に変えた再生速度を戻したことをプロパティ画面などに反映させる
+      const source = this.sourcesService.getSource(this.sourceId);
+      if (source) this.sourcesService.sourceUpdated.next(source.getModel());
+    });
     this.sourcesService.sourceUpdated.next(this.state);
   }
 
