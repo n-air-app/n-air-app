@@ -1,3 +1,4 @@
+// TODO(#1579): OSN 専用の暫定回避策のテスト。media-cache-workaround.ts とあわせて削除する
 import * as FakeTimers from '@sinonjs/fake-timers';
 
 import { releaseStaleMediaCache, RESTORE_DELAY_MS } from './media-cache-workaround';

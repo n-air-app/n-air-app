@@ -17,7 +17,7 @@ import {
   TPropertiesManager,
   TSourceType,
 } from './index';
-import { releaseStaleMediaCache } from './media-cache-workaround';
+import { releaseStaleMediaCache } from './media-cache-workaround'; // TODO(#1579): 回避策の削除時にあわせて消す
 
 @ServiceHelper()
 export class Source implements ISourceApi {
@@ -127,6 +127,7 @@ export class Source implements ISourceApi {
   setPropertiesFormData(properties: TObsFormData) {
     const manager = this.sourcesService.propertiesManagers[this.sourceId].manager;
     manager.setPropertiesFormData(properties);
+    // TODO(#1579): OSN 専用の暫定回避策 (issue #1574)。公式 OBS ベースのブリッジを取り込むときに削除する
     releaseStaleMediaCache(this.getObsInput(), () => {
       // 一時的に変えた再生速度を戻したことをプロパティ画面などに反映させる
       const source = this.sourcesService.getSource(this.sourceId);
