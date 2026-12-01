@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 N Air is an Electron-based desktop streaming application for niconico live streaming, forked from Streamlabs OBS. It combines Vue.js frontend with native OBS streaming capabilities, specifically tailored for Japanese live streaming needs.
 
-**Tech Stack:** Electron 44.10.2, Vue.js 3.5.42, TypeScript 6.0.3, official OBS 30.2.3 bridge, Webpack 5
+**Tech Stack:** Electron 44.11.5, Vue.js 3.5.45, TypeScript 6.0.3, official OBS 30.2.3 bridge, Webpack 5
 
 **OSN removal status:** The working tree uses the official-only bridge for product
 loading, startup, E2E and packaging. `package.json` / `pnpm-lock.yaml` no longer
@@ -381,7 +381,7 @@ the replacement policy removes those dependencies. WPF/JS replaces font-manager/
 OSN/crash-handler dependencies and legacy additional processing are removed; neither is a supported runtime path.
 **Package Manager:** Must use pnpm (managed via Corepack), lockfiles committed (pnpm-lock.yaml at root and bin/)
 **Node Version:** Build tooling accepts Node.js 24 (>=24.14.0) or 26. Node.js 24.22.1 remains the default pinned in `.node-version` and used by CI (`actions/setup-node`'s `node-version-file`). Bridge setup downloads the fixed Node.js 24.22.1 SDK independently of the executing Node version; Electron's bundled runtime and `@types/node` remain on Node.js 24. Node.js 26 validation does not replace full build/package acceptance on the default version.
-**`@types/node` version:** Intentionally pinned to the Node.js 24 major (see `.github/dependabot.yml` ignore rule), independent of the tooling Node version above. `app/` code runs inside Electron's bundled Node.js runtime, not the tooling Node — Electron 44.10.2 bundles Node.js 24.22.2, so `@types/node` must track that major to avoid type-checking against Node APIs that don't actually exist in the running Electron process. Bump this only alongside an Electron major upgrade that changes the bundled Node version.
+**`@types/node` version:** Intentionally pinned to the Node.js 24 major (see `.github/dependabot.yml` ignore rule), independent of the tooling Node version above. `app/` code runs inside Electron's bundled Node.js runtime, not the tooling Node — Electron 44.11.5 bundles Node.js 24.22.3, so `@types/node` must track that major to avoid type-checking against Node APIs that don't actually exist in the running Electron process. Bump this only alongside an Electron major upgrade that changes the bundled Node version.
 **Manually-managed dependencies:** `electron`, `electron-chromedriver`, `electron-builder`, `electron-updater`, `@sentry/electron`, and `@sentry/vue` are excluded from Dependabot (see `.github/dependabot.yml` ignore rule) and must be updated manually, each for a different reason:
 
 - `electron`: verify the bridge Node-API addon, separate backend, main/child RPC and remaining native addons against the actual bundled runtime. Historical OSN binary-load checks are not acceptance of the official-only migration. Manually verify startup, sources, recording/streaming, shutdown, and packaged output before releasing an Electron upgrade.

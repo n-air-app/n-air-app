@@ -21,6 +21,7 @@ import { setupGlobalContextMenuForEditableElement } from 'util/menus/GlobalMenu'
 import { filterNoiseErrorEvent } from 'util/sentry-noise-filter';
 import { markObsOp } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
+import { groupRequestErrorEvent } from 'util/sentry-request-error';
 import { createApp } from 'vue';
 import { createI18n, type Locale, type Path } from 'vue-i18n';
 
@@ -89,7 +90,7 @@ if ((isProduction || process.env.NAIR_REPORT_TO_SENTRY) && !remote.process.env.N
   Sentry.init(
     {
       sampleRate: /* isPreview ? */ 1.0 /* : 0.1 */,
-      beforeSend: filterNoiseErrorEvent,
+      beforeSend: (event, hint) => filterNoiseErrorEvent(groupRequestErrorEvent(event, hint)),
     },
   );
 
