@@ -1,0 +1,54 @@
+/**
+ * obs-studio-node 0.25.56 同梱のメディアソースで、繰り返しを OFF にしても
+ * 繰り返し再生が止まらない問題 (issue #1574) の暫定回避策。
+ *
+ * 原因はネイティブ側にあり、アプリからは直せない:
+ * - OSN の MemoryManager は繰り返し ON で `caching: true` をセットするが、
+ *   繰り返し OFF になっても解除しない
+ * - Streamlabs 版 media-playback のキャッシュ再生は終端で looping を見ずに先頭へ戻る。
+ *   また、キャッシュの有効/無効はメディア生成時にしか反映されない
+ *
+ * そのため「繰り返し OFF なのに caching が残っている」状態を見つけたら、
+ * caching を解除したうえで、再生成の条件になる speed_percent を一時的に変えて
+ * メディアを開き直させる。開き直すので再生は先頭に戻る。
+ *
+ * 公式 OBS ベースへの移行 (#1579) 後は不要になるため、その時点で削除する。
+ */
+
+type TMediaSource = {
+  readonly id: string;
+  readonly settings: Dictionary<any>;
+  update(settings: Dictionary<any>): void;
+};
+
+const DEFAULT_SPEED_PERCENT = 100;
+
+/** obs-ffmpeg-source.c と同じ正規化 (範囲外は 100 扱い) */
+function effectiveSpeedPercent(value: unknown): number {
+  if (typeof value !== 'number' || value < 1 || value > 200) return DEFAULT_SPEED_PERCENT;
+  return Math.trunc(value);
+}
+
+/**
+ * 繰り返し OFF なのに OSN のファイルキャッシュが残っていたら解除し、メディアを開き直す。
+ * @returns 回避策を適用したら true
+ */
+export function releaseStaleMediaCache(source: TMediaSource): boolean {
+  if (source.id !== 'ffmpeg_source') return false;
+
+  const settings = source.settings;
+  if (settings.looping || !settings.caching) return false;
+
+  // 既定値のままの項目は settings に含まれないことがあるので、その場合は既定値で戻す
+  const originalSpeed = settings.speed_percent ?? DEFAULT_SPEED_PERCENT;
+  const temporarySpeed =
+    effectiveSpeedPercent(originalSpeed) === DEFAULT_SPEED_PERCENT ? DEFAULT_SPEED_PERCENT - 1 : DEFAULT_SPEED_PERCENT;
+
+  try {
+    source.update({ caching: false, speed_percent: temporarySpeed });
+  } finally {
+    // 一時的な再生速度が残らないよう、失敗時も元に戻す
+    source.update({ speed_percent: originalSpeed });
+  }
+  return true;
+}
