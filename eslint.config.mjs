@@ -67,6 +67,7 @@ const COMMON_RULES = {
 
 export default defineConfig([
   globalIgnores([
+    '.local/',
     'dist/',
     'bundles/',
     'test-dist/',

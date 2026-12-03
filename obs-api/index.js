@@ -1,7 +1,19 @@
 exports.__esModule = true;
-const obs = window['require']('obs-studio-node');
+const { loadProductObs } = require('../app/obs/product-loader');
+const { installMainBridgeRpc, createChildBridgeRpc } = require('../app/obs/product-rpc');
+const obs = loadProductObs({
+  environment: window['require']('process').env,
+  get mainWindow() {
+    return new URLSearchParams(window.location.search).get('windowId') === 'main';
+  },
+  getStartupBridge: () => window['require']('electron').ipcRenderer.sendSync('obs-bridge-startup-runtime'),
+  loadAddon: filename => window['require'](filename),
+  callbackError: error => console.error('[OBS bridge] Callback failed', error),
+  installOwnerRpc: installMainBridgeRpc,
+  createChildRpc: createChildBridgeRpc,
+});
 
-/* Use for...in operator to perfectly mirror the osn module */
+/* Export the bridge compatibility surface. */
 for (const entry in obs) {
   exports[entry] = obs[entry];
 }

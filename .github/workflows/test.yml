@@ -19,7 +19,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true') }}
+      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true' || steps.filter.outputs.runtime == 'true') }}
       bin: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.common == 'true' || steps.filter.outputs.bin == 'true' }}
     steps:
       - name: Checkout if push
@@ -61,6 +61,17 @@ jobs:
               - 'bin/**/*.d.ts'
               - 'electron-builder/**'
               - 'jest.bin-config.js'
+            runtime:
+              - 'main-process/**'
+              - 'electron-builder/**'
+              - 'native/obs-bridge/**'
+              - 'native/windows-addon/**'
+              - 'native/common/**'
+              - 'scripts/*obs*'
+              - 'bin/obs-bridge*.js'
+              - 'bin/start*.js'
+              - 'bin/e2e-environment*.js'
+              - 'bin/test-e2e*.js'
 
   setup-app:
     name: setup(app)
@@ -80,20 +91,21 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         run: corepack enable pnpm
 
       - name: Get pnpm store directory
+        id: pnpm-store
         shell: bash
         run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+          echo "path=$(pnpm store path --silent)" >> $GITHUB_OUTPUT
 
       - name: cache pnpm store
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.STORE_PATH }}
+          path: ${{ steps.pnpm-store.outputs.path }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('.node-version') }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-store-${{ hashFiles('.node-version') }}-
@@ -103,7 +115,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       - name: npm login
         run: echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> $env:USERPROFILE\.npmrc
@@ -129,7 +141,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         run: corepack enable pnpm
@@ -161,7 +173,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         run: corepack enable pnpm
@@ -171,7 +183,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       - name: Run unit tests(app)
         timeout-minutes: 20
@@ -198,7 +210,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         run: corepack enable pnpm
@@ -208,7 +220,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       - name: Run lint
         run: pnpm run lint
@@ -229,7 +241,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         run: corepack enable pnpm
@@ -239,7 +251,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       - name: cache node modules(bin)
         id: cache-node-modules-bin
@@ -254,7 +266,7 @@ jobs:
   e2e_test:
     name: e2e tests
     needs: [changes, setup-app]
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     permissions:
       contents: read
       packages: read
@@ -271,7 +283,7 @@ jobs:
         if: ${{ needs.changes.outputs.app == 'true' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         if: ${{ needs.changes.outputs.app == 'true' }}
@@ -283,21 +295,31 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       - name: Compile
         if: ${{ needs.changes.outputs.app == 'true' }}
         run: pnpm run compile:ci
 
+      # Setup validates the exact toolchain pinned in obs-official-inputs.json.
+      # A runner without that toolchain must fail, not use OSN or a newer MSVC.
+      - name: Prepare verified official OBS bridge (no toolset fallback)
+        if: ${{ needs.changes.outputs.app == 'true' }}
+        run: pnpm run native:setup
+
+      - name: Build selected official OBS bridge
+        if: ${{ needs.changes.outputs.app == 'true' }}
+        run: pnpm run native:compile
+
       - name: Run e2e tests
         if: ${{ needs.changes.outputs.app == 'true' }}
-        run: node bin/i18n-early-check.js && pnpm run compile-tests && node --test --test-force-exit --test-concurrency=1 --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} test-dist/test/e2e/*.js test-dist/test/api/*.js
+        run: node bin/i18n-early-check.js && pnpm run compile-tests && node bin/test-e2e.js --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   build_check:
     name: build check
     needs: [changes, setup-app]
     if: ${{ needs.changes.outputs.app == 'true' }}
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     permissions:
       contents: read
       packages: read
@@ -311,7 +333,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: '.node-version'
+          node-version-file: ".node-version"
 
       - name: Install pnpm
         run: corepack enable pnpm
@@ -321,7 +343,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       - name: cache node modules(bin)
         if: ${{ needs.changes.outputs.bin == 'true' }}
@@ -346,8 +368,21 @@ jobs:
       - name: Compile production
         run: pnpm run compile:production
 
+      # The VS2026 image includes the v143 14.44 component and SDK 26100.
+      # Setup still validates the exact pinned versions; no toolset fallback.
+      - name: Prepare verified official OBS bridge (no toolset fallback)
+        run: pnpm run native:setup
+
+      # native:compile creates a development runtime, which packaging rejects.
+      - name: Build selected strict official OBS bridge
+        run: |
+          node -e "const native = require('./native/obs-bridge/scripts/compile-obs-bridge.cjs'); const path = require('node:path'); const { root, presetName, toolchain } = native.prepareExecution(process.cwd()); const cwd = path.join(root, 'native', 'obs-bridge'); native.invokeCommand(toolchain.cmake, ['--preset', presetName, '-DOBS_BRIDGE_DEVELOPMENT=OFF'], cwd, 'Strict native configure'); native.invokeCommand(toolchain.cmake, ['--build', '--preset', presetName], cwd, 'Strict native build');"
+
       - name: Package local
-        run: pnpm run package:local -- --publish never
+        shell: pwsh
+        run: |
+          $env:NAIR_OBS_BRIDGE_BUILD = (Get-Content -Raw .local/obs-bridge-selection.json | ConvertFrom-Json).binaryDirectory
+          pnpm run package:local -- --publish never
 
       - name: Check installer size
         shell: pwsh

@@ -2,6 +2,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../native/obs-bridge/scripts/obs-bridge-package');
+const { preparePrebuiltPackage } = require('../native/obs-bridge/scripts/obs-bridge-prebuilt.cjs');
+
+const backend = process.env.NAIR_OBS_BACKEND;
+if (backend && backend !== 'bridge') throw new Error('Only the official OBS bridge is supported');
+const bridgePackage = process.env.NAIR_OBS_BRIDGE_BUILD ? prepareBridgePackage() : preparePrebuiltPackage();
 
 /** @type {import('electron-builder').Configuration} */
 const config = {
@@ -11,6 +17,10 @@ const config = {
   files: [
     'bundles',
     'node_modules',
+    '!node_modules/obs-studio-node/**',
+    '!node_modules/crash-handler/**',
+    '!node_modules/color-picker/**',
+    '!node_modules/node-libuiohook/**',
     'vendor',
     'app/i18n',
     'updater/index.html',
@@ -21,6 +31,10 @@ const config = {
     'main.js',
     'main-process/*.js',
     'obs-api',
+    // Product runtime only; package verification and development tooling stay in scripts/.
+    'native/obs-bridge/runtime/bridge-runtime.cjs',
+    'native/obs-bridge/official/obs-official-config.cjs',
+    'native/obs-bridge/official/obs-official-inputs.json',
   ],
   extraFiles: [
     'scene-presets',
@@ -31,7 +45,14 @@ const config = {
   ],
   detectUpdateChannel: false,
   compression: 'store', // NSIS圧縮を無効化（ASARは既に圧縮済みのためサイズ影響なし、ビルド高速化）
+  beforePack: async () => { assertPublicationReady(bridgePackage); },
   afterPack: async (context) => {
+    if (bridgePackage) {
+      if (context.electronPlatformName !== 'win32' || context.arch !== 1) {
+        throw new Error('Bridge packaging requires Windows x64');
+      }
+      copyBridgePackage(bridgePackage, path.join(context.appOutDir, 'resources'));
+    }
     const localesDir = path.join(context.appOutDir, 'locales');
     if (fs.existsSync(localesDir)) {
       const files = fs.readdirSync(localesDir);
@@ -80,6 +101,14 @@ const config = {
     env: 'production',
   },
 };
+
+if (bridgePackage) {
+  config.extraMetadata.nairObsBackend = 'bridge';
+  config.extraMetadata.nairObsBridge = {
+    directory: 'obs-bridge',
+    manifestSha256: bridgePackage.manifestSha256,
+  };
+}
 
 if (process.env.CERTIFICATE_SUBJECT_NAME) {
   // @ts-expect-error - signtoolOptions は型定義上 readonly だが、動的に設定する必要がある

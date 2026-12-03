@@ -397,12 +397,14 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
     // シーンプリセットや別環境から読み込まれた dshow_input は video_device_id が
     // 空/未設定のままのことがあり、その場合デバイスが選択されず映像が表示されない。
     // 有効な device_id が設定されているソースには一切手を加えない。
-    const webcams = this.getSourcesByType('dshow_input');
+    const webcams = this.getSourcesByType('dshow_input').filter((webcam) => {
+      const deviceId = webcam.getSettings().video_device_id;
+      return deviceId === undefined || deviceId === '';
+    });
     if (webcams.length === 0) return;
     const devices = obs.NodeObs.OBS_settings_getVideoDevices();
     webcams.forEach((webcam) => {
-      const deviceId = webcam.getSettings().video_device_id;
-      if ((deviceId === undefined || deviceId === '') && devices.length > 0) {
+      if (devices.length > 0) {
         webcam.updateSettings({ video_device_id: devices[0].id });
       }
       webcam.getPropertiesFormData();
@@ -462,7 +464,11 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
       const audioDevices = this.audioService
         .getVisibleSourcesForCurrentScene()
         .map((source) => source.name);
-      const obsLog: { filename: string; data: string } = IPCWrapper.getLatestObsLog();
+      const latestObsLog = IPCWrapper.getLatestObsLog();
+      const obsLog = {
+        filename: latestObsLog?.filename ?? 'no log file found',
+        data: latestObsLog?.data ?? '',
+      };
       const re = /([^/']*\.dll)' not loaded/g;
       const notLoadedDlls = [...obsLog.data.matchAll(re)].map((m) => m[1]);
       const obsPluginFiles = IPCWrapper.getObsPluginFilesList();

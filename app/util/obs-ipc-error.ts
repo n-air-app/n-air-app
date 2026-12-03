@@ -8,6 +8,7 @@ import { IpcRequestError } from './ipc-request-error';
 const OBS_BACKEND_IPC_LOST_PATTERNS = [
   /Failed to make IPC call, verify IPC status\./,
   /Lost IPC Connection/,
+  /^(?:Backend session is closed|Backend owner is not connected|Backend disconnected|Transport is not connected)$/,
 ];
 
 export function isObsBackendIpcLostMessage(message: string | undefined | null): boolean {

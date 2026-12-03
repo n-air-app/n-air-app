@@ -1,5 +1,4 @@
 import * as Sentry from '@sentry/vue';
-import * as fi from 'node-fontinfo';
 import { AudioService, DEFAULT_AUDIO_MIXERS } from 'services/audio';
 import { $t } from 'services/i18n';
 import { ScenesService } from 'services/scenes';
@@ -10,6 +9,7 @@ import {
   TSourceType,
 } from 'services/sources';
 import Utils from 'services/utils';
+import * as fi from 'util/font-info';
 
 import * as obs from '../../../../obs-api';
 import { Inject } from '../../core/injector';
@@ -237,6 +237,8 @@ export class SourcesNode extends Node<ISchema, {}> {
       try {
         const settings = applyPathConvertForPreset(sourceInfo.type, sourceInfo.settings);
         obsInput = obs.InputFactory.create(sourceInfo.type, sourceInfo.id, settings);
+        if (!obsInput) throw new Error(`Failed to create OBS input: ${sourceInfo.id} (${sourceInfo.type})`);
+        const input = obsInput;
 
         // Apply basic source properties (equivalent to createSources lines 1563-1570)
         if (obsInput.audioMixers) {
@@ -257,9 +259,11 @@ export class SourcesNode extends Node<ISchema, {}> {
                 filterInfo.name,
                 filterInfo.settings,
               );
-              if (obsFilter) {
+              if (!obsFilter) throw new Error(`Failed to create OBS filter: ${filterInfo.name} (${filterInfo.type})`);
+              try {
                 obsFilter.enabled = filterInfo.enabled === undefined ? true : filterInfo.enabled;
-                obsInput!.addFilter(obsFilter);
+                input.addFilter(obsFilter);
+              } finally {
                 obsFilter.release();
               }
             } catch (filterError) {
@@ -267,11 +271,16 @@ export class SourcesNode extends Node<ISchema, {}> {
                 `Failed to create filter "${filterInfo.name}" for source "${sourceInfo.name}":`,
                 filterError,
               );
-              // Note: filter errors are not added to loadErrors as they are less critical
+              this.addLoadError({
+                type: 'filter', id: sourceInfo.id,
+                name: `${sourceInfo.name}: ${filterInfo.name} [${filterInfo.type}]`,
+                error: filterError instanceof Error ? filterError : new Error(String(filterError)),
+              });
             }
           });
         }
       } catch (e) {
+        obsInput?.release();
         console.warn(`Failed to create input for source "${sourceInfo.name}":`, e);
         this.addLoadError({
           type: 'source',

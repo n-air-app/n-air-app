@@ -27,6 +27,7 @@ interface ISceneCollection {
 
 interface IOBSConfigFilter {
   id: TSourceFilterType;
+  versioned_id?: TSourceFilterType;
   name: string;
   enabled: boolean;
   settings: Dictionary<any>;
@@ -55,6 +56,7 @@ interface IOBSConfigSceneItem {
 
 interface IOBSConfigSource {
   id: TSourceType;
+  versioned_id?: TSourceType;
   name: string;
   settings: {
     shutdown?: boolean;
@@ -77,6 +79,7 @@ interface IOBSConfigTransition {
 
 interface IOBSAudioSourceConfigJSON {
   id: TSourceType;
+  versioned_id?: TSourceType;
   muted: boolean;
   volume: number;
 }
@@ -161,14 +164,16 @@ export class ObsImporterService extends Service {
   importFilters(filtersJSON: IOBSConfigFilter[], source: Source) {
     if (Array.isArray(filtersJSON)) {
       filtersJSON.forEach((filterJSON) => {
-        const isFilterAvailable = this.filtersService.getTypes().find((availableFilter) => {
-          return availableFilter.type === filterJSON.id;
-        });
+        const type = filterJSON.versioned_id || filterJSON.id;
+        const isFilterAvailable = this.filtersService.getRestorableTypes().includes(type);
 
         if (isFilterAvailable) {
           const sourceId = this.sourcesService.getSourcesByName(source.name!)[0]!.sourceId;
 
-          const filter = this.filtersService.add(sourceId, filterJSON.id, filterJSON.name);
+          const filter = this.filtersService.add(sourceId, type, filterJSON.name);
+          if (!filter) {
+            throw new Error(`Imported filter not found: ${filterJSON.name} (${type})`);
+          }
           filter.enabled = filterJSON.enabled;
 
           // Setting properties
@@ -197,21 +202,22 @@ export class ObsImporterService extends Service {
 
     if (Array.isArray(sourcesJSON)) {
       sourcesJSON.forEach((sourceJSON) => {
+        const type = sourceJSON.versioned_id || sourceJSON.id;
         const isSourceAvailable = this.sourcesService
           .getAvailableSourcesTypes()
-          .includes(sourceJSON.id);
+          .includes(type);
 
         if (isSourceAvailable) {
-          if (sourceJSON.id !== 'scene') {
+          if (type !== 'scene') {
             const propertiesManager: TPropertiesManager = 'default';
-            if (sourceJSON.id === 'browser_source') {
+            if (type === 'browser_source') {
               sourceJSON.settings.shutdown = true;
             }
 
             // Check "Shutdown source when not visible" by default for browser sources
             const source = this.sourcesService.createSource(
               sourceJSON.name,
-              sourceJSON.id,
+              type,
               sourceJSON.settings,
               {
                 propertiesManager,
@@ -258,7 +264,7 @@ export class ObsImporterService extends Service {
     if (Array.isArray(sourcesJSON)) {
       // Create all the scenes
       sourcesJSON.forEach((sourceJSON) => {
-        if (sourceJSON.id === 'scene') {
+        if ((sourceJSON.versioned_id || sourceJSON.id) === 'scene') {
           const scene = this.scenesService.createScene(sourceJSON.name, {
             makeActive: sourceJSON.name === currentScene,
           });
@@ -269,7 +275,7 @@ export class ObsImporterService extends Service {
 
       // Add all the sceneItems to every scene
       sourcesJSON.forEach((sourceJSON) => {
-        if (sourceJSON.id === 'scene') {
+        if ((sourceJSON.versioned_id || sourceJSON.id) === 'scene') {
           const scene = this.scenesService.getScene(nameToIdMap[sourceJSON.name]);
           if (!scene) return;
 
@@ -448,7 +454,7 @@ export class ObsImporterService extends Service {
       if (audioSource) {
         const newSource = this.sourcesService.createSource(
           channelName,
-          audioSource.id,
+          audioSource.versioned_id || audioSource.id,
           {},
           { channel: i + 1 },
         );

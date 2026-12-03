@@ -649,10 +649,32 @@ export class StreamingService
         }
       }
 
-      runObsOp('StreamingService', 'startRecording', () => obs.NodeObs.OBS_service_startRecording(), {
-        fingerprint: ['StreamingService', 'startRecording', 'obs', 'exception'],
-      });
+      this.startLocalOutput(EOBSOutputType.Recording, 'startRecording', () => obs.NodeObs.OBS_service_startRecording());
       return;
+    }
+  }
+
+  private startLocalOutput(type: EOBSOutputType, method: string, start: () => void) {
+    try {
+      runObsOp('StreamingService', method, start, {
+        fingerprint: ['StreamingService', method, 'obs', 'exception'],
+        rethrow: true,
+      });
+    } catch (error) {
+      const errorCode = (error as { code?: unknown } | null)?.code;
+      const bridgeCode = typeof errorCode === 'string' ? errorCode : undefined;
+      // OBS already emits a stop signal when obs_output_start itself fails.
+      if (bridgeCode === 'output_start_failed') return;
+      const code = bridgeCode === 'bad_path'
+        ? obs.EOutputCode.BadPath
+        : bridgeCode === 'encoder_create_failed'
+          ? obs.EOutputCode.EncoderError
+          : bridgeCode?.startsWith('unsupported_')
+            ? obs.EOutputCode.Unsupported
+            : obs.EOutputCode.Error;
+      // Failures before signal connection have no native stop event. Use the
+      // same offline/error handling, without displaying potentially secret text.
+      this.handleOBSOutputSignal({ type, signal: EOBSOutputSignal.Stop, code, error: '' });
     }
   }
 
@@ -661,9 +683,7 @@ export class StreamingService
 
     this.windowsService.closeChildWindow();
 
-    runObsOp('StreamingService', 'startReplayBuffer', () => obs.NodeObs.OBS_service_startReplayBuffer(), {
-      fingerprint: ['StreamingService', 'startReplayBuffer', 'obs', 'exception'],
-    });
+    this.startLocalOutput(EOBSOutputType.ReplayBuffer, 'startReplayBuffer', () => obs.NodeObs.OBS_service_startReplayBuffer());
   }
 
   stopReplayBuffer() {

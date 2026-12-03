@@ -28,6 +28,12 @@ const {
 } = require('./scripts/patchNote');
 const { uploadS3File, uploadToGithub } = require('./scripts/uploadArtifacts');
 const { addReleaseNotesToLatestYml } = require('./scripts/latestYml');
+const { assertPublicationReady, prepareBridgePackage } = require('../../native/obs-bridge/scripts/obs-bridge-package');
+const { preparePrebuiltPackage } = require('../../native/obs-bridge/scripts/obs-bridge-prebuilt.cjs');
+
+function verifyReleaseBridge() {
+  assertPublicationReady(process.env.NAIR_OBS_BRIDGE_BUILD ? prepareBridgePackage() : preparePrebuiltPackage());
+}
 
 const projectRoot = path.resolve(__dirname, '..', '..');
 sh.cd(projectRoot);
@@ -134,7 +140,6 @@ async function runScript({
   releaseChannel,
   target,
   upload,
-  sentry,
   patchNote,
 
   skipLocalModificationCheck, // for DEBUG
@@ -143,6 +148,8 @@ async function runScript({
   enableUploadToS3,
   enableUploadToGitHub,
 }) {
+  // Fail before version/tag edits, uploads or any network operation, including skipBuild retries.
+  verifyReleaseBridge();
   const newVersion = patchNote.version;
   const newTag = `v${newVersion}`;
 
@@ -278,22 +285,6 @@ async function runScript({
     info('Making the package...');
     executeCmd(`pnpm run package:${releaseEnvironment}-${releaseChannel}`);
     endPhase('electron-builder package');
-  }
-
-  if (!skipBuild) {
-    startPhase('Sentry debug-files upload');
-    info('Uploading debug symbols to Sentry...');
-    // Upload PDB files for native modules so that native crash stack traces can be symbolicated.
-    // node_modules/ contains PDB files built with RelWithDebInfo from the native-deps release.
-    const sentryCliArgs = [
-      `--org ${sentry.organization}`,
-      `--project ${sentry.project}`,
-      'node_modules/node-libuiohook/node_libuiohook.pdb',
-      'node_modules/obs-studio-node/',
-      'node_modules/crash-handler/',
-    ].join(' ');
-    executeCmd(`npx @sentry/cli debug-files upload ${sentryCliArgs}`);
-    endPhase('Sentry debug-files upload');
   }
 
   startPhase('git push');
@@ -450,6 +441,8 @@ async function runScript({
 }
 
 async function releaseRoutine() {
+  executeCmd('pnpm run package:ensure-bridge');
+  verifyReleaseBridge();
   info(colors.magenta('|----------------------------------|'));
   info(colors.magenta('| N Air Interactive Release Script |'));
   info(colors.magenta('|----------------------------------|'));

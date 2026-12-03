@@ -1,4 +1,4 @@
-import { EDeinterlaceFieldOrder, EDeinterlaceMode } from 'obs-studio-node';
+import { EDeinterlaceFieldOrder, EDeinterlaceMode } from 'obs/compatibility-values';
 import { $t } from 'services/i18n';
 import { Source } from 'services/sources';
 

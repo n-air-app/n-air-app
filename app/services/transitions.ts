@@ -132,17 +132,21 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
       return;
     }
 
+    if (!this.studioModeTransition) this.createStudioModeTransition();
+    const studioTransition = this.studioModeTransition;
+    if (!studioTransition) throw new Error('Failed to create studio mode transition');
+    try {
+      const currentScene = activeScene.getObsScene();
+      this.sceneDuplicate = currentScene.duplicate(uuidv4(), obs.ESceneDupType.Copy);
+      // Immediately switch to the duplicated scene
+      this.getCurrentTransition().set(this.sceneDuplicate);
+      studioTransition.set(currentScene);
+    } catch (error) {
+      this.releaseStudioModeObjects();
+      throw error;
+    }
     this.SET_STUDIO_MODE(true);
     this.studioModeChanged.next(true);
-
-    if (!this.studioModeTransition) this.createStudioModeTransition();
-    const currentScene = activeScene.getObsScene();
-    this.sceneDuplicate = currentScene.duplicate(uuidv4(), obs.ESceneDupType.Copy);
-
-    // Immediately switch to the duplicated scene
-    this.getCurrentTransition().set(this.sceneDuplicate);
-
-    this.studioModeTransition!.set(currentScene);
   }
 
   disableStudioMode() {
@@ -171,22 +175,30 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
     if (!this.state.studioMode) return;
     if (this.studioModeLocked) return;
 
-    this.studioModeLocked = true;
-
     const currentScene = this.scenesService.activeScene.getObsScene();
-
-    const oldDuplicate = this.sceneDuplicate;
-    this.sceneDuplicate = currentScene.duplicate(uuidv4(), obs.ESceneDupType.Copy);
-
     // TODO: Make this a dropdown box
-    const transition = this.getDefaultTransition()!;
+    const transition = this.getDefaultTransition();
+    if (!transition) throw new Error('No default transition for studio mode');
     const obsTransition = this.obsTransitions[transition.id];
+    const activeSource = this.getCurrentTransition().getActiveSource();
+    if (!activeSource) throw new Error('No active source for studio mode transition');
+    const duplicate = currentScene.duplicate(uuidv4(), obs.ESceneDupType.Copy);
+    const oldDuplicate = this.sceneDuplicate;
 
-    obsTransition.set(this.getCurrentTransition().getActiveSource());
-    obs.Global.setOutputSource(0, obsTransition);
-    obsTransition.start(transition.duration, this.sceneDuplicate!);
-
-    oldDuplicate!.release();
+    this.studioModeLocked = true;
+    try {
+      obsTransition.set(activeSource);
+      obs.Global.setOutputSource(0, obsTransition);
+      if (!obsTransition.start(transition.duration, duplicate)) {
+        throw new Error('Failed to start studio mode transition');
+      }
+      this.sceneDuplicate = duplicate;
+    } catch (error) {
+      duplicate.release();
+      this.studioModeLocked = false;
+      throw error;
+    }
+    oldDuplicate?.release();
 
     setTimeout(() => (this.studioModeLocked = false), transition.duration);
   }
@@ -204,10 +216,12 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
    * Creates a basic cut transition used when editing scenes in studio mode
    */
   createStudioModeTransition() {
-    this.studioModeTransition = obs.TransitionFactory.create(
+    const transition = obs.TransitionFactory.create(
       ETransitionType.Cut,
       `studio_transition_${uuidv4()}`,
     );
+    if (!transition) throw new Error('Failed to create studio mode transition');
+    this.studioModeTransition = transition;
   }
 
   releaseStudioModeObjects() {
@@ -259,10 +273,14 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
       obsTransition.start(transition.duration, obsScene);
     } else {
       const defaultTransition = obs.TransitionFactory.create(ETransitionType.Cut, uuidv4());
-      defaultTransition.set(obsScene);
-      obs.Global.setOutputSource(0, defaultTransition);
-      obsTransition.start(transition.duration, obsScene);
-      defaultTransition.release();
+      if (!defaultTransition) throw new Error('Failed to create initial cut transition');
+      try {
+        defaultTransition.set(obsScene);
+        obs.Global.setOutputSource(0, defaultTransition);
+        obsTransition.start(transition.duration, obsScene);
+      } finally {
+        defaultTransition.release();
+      }
     }
   }
 
@@ -285,7 +303,7 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
   shutdown() {
     Object.values(this.obsTransitions).forEach((tran) => tran.release());
     this.releaseStudioModeObjects();
-    obs.Global.setOutputSource(0, null as unknown as obs.ISource);
+    obs.Global.setOutputSource(0, null);
   }
 
   /**
@@ -332,7 +350,14 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
     }
     const id = options.id || uuidv4();
     const transition = obs.TransitionFactory.create(type, id, options.settings || {});
-    const manager = new DefaultManager(transition, options.propertiesManagerSettings || {});
+    if (!transition) throw new Error(`Failed to create OBS transition: ${id} (${type})`);
+    let manager: DefaultManager;
+    try {
+      manager = new DefaultManager(transition, options.propertiesManagerSettings || {});
+    } catch (error) {
+      transition.release();
+      throw error;
+    }
 
     this.obsTransitions[id] = transition;
     this.propertiesManagers[id] = manager;
@@ -350,13 +375,22 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
    * @param newType the new transition type
    */
   changeTransitionType(id: string, newType: ETransitionType) {
-    const transition = this.getTransition(id);
-
+    if (!this.getTransition(id)) throw new Error(`Transition not found: ${id}`);
     this.propertiesManagers[id].destroy();
     this.obsTransitions[id].release();
 
-    this.obsTransitions[id] = obs.TransitionFactory.create(newType, id);
-    this.propertiesManagers[id] = new DefaultManager(this.obsTransitions[id], {});
+    const replacement = obs.TransitionFactory.create(newType, id);
+    if (!replacement) throw new Error(`Failed to create OBS transition: ${id} (${newType})`);
+    let manager: DefaultManager;
+    try {
+      manager = new DefaultManager(replacement, {});
+    } catch (error) {
+      replacement.release();
+      throw error;
+    }
+
+    this.obsTransitions[id] = replacement;
+    this.propertiesManagers[id] = manager;
 
     this.UPDATE_TRANSITION(id, { type: newType });
   }
@@ -379,6 +413,14 @@ export class TransitionsService extends StatefulService<ITransitionsState> {
    * switching scene collections.
    */
   deleteAllTransitions() {
+    // The initial cut is output-owned and is not in obsTransitions.
+    // Clear every scene reference before recreating sources with saved IDs.
+    const current = obs.Global.getOutputSource(0) as obs.ITransition | null;
+    current?.clear();
+    Object.values(this.obsTransitions).forEach((transition) => transition.clear());
+    this.studioModeTransition?.clear();
+    obs.Global.setOutputSource(0, null);
+    this.releaseStudioModeObjects();
     this.state.transitions.forEach((transition) => {
       this.deleteTransition(transition.id);
     });

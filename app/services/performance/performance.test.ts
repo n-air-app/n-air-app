@@ -73,6 +73,138 @@ test('get instance', () => {
   expect(PerformanceService.instance()).toBeInstanceOf(PerformanceService);
 });
 
+test('frame stats resolve the horizontal context once per sample and read each live counter once', () => {
+  let skipped = 2;
+  let encoded = 30;
+  const skippedFrames = jest.fn(() => skipped);
+  const encodedFrames = jest.fn(() => encoded);
+  const context = { get skippedFrames() { return skippedFrames(); }, get encodedFrames() { return encodedFrames(); } };
+  const horizontal = jest.fn(() => context);
+  setup();
+  const { PerformanceService } = require('./performance');
+  const instance = PerformanceService.instance();
+  Object.defineProperty(instance.videoSettingsService.contexts, 'horizontal', {
+    configurable: true, get: horizontal,
+  });
+  const obs = require('../../../obs-api');
+  const lagged = jest.fn(() => 0);
+  const rendered = jest.fn(() => 0);
+  Object.defineProperties(obs.Global, {
+    laggedFrames: { configurable: true, get: lagged },
+    totalFrames: { configurable: true, get: rendered },
+  });
+  expect(instance.readFrameStats()).toEqual({ lagged: 0, rendered: 0, skipped: 2, encoded: 30 });
+  skipped = 3;
+  encoded = 40;
+  expect(instance.readFrameStats()).toEqual({ lagged: 0, rendered: 0, skipped: 3, encoded: 40 });
+  for (const getter of [horizontal, skippedFrames, encodedFrames, lagged, rendered]) {
+    expect(getter).toHaveBeenCalledTimes(2);
+  }
+});
+
+describe('bridge performance snapshot and legacy fallback', () => {
+  function setupPolling() {
+    setup();
+    const { PerformanceService } = require('./performance');
+    const instance = PerformanceService.instance();
+    instance.state = { ...PerformanceService.initialState };
+    const obs = require('../../../obs-api');
+    const statistics = { CPU: 1, numberDroppedFrames: 2, percentageDroppedFrames: 3,
+      streamingBandwidth: 4, frameRate: 30 };
+    obs.NodeObs.OBS_API_getPerformanceStatistics = jest.fn(() => statistics);
+    return { instance, obs, statistics };
+  }
+
+  test('bridge updates all metrics with one snapshot call and no legacy reads or state leakage', () => {
+    const { instance, obs, statistics } = setupPolling();
+    const context = instance.videoSettingsService.contexts.horizontal;
+    const horizontal = jest.fn(() => context);
+    Object.defineProperty(instance.videoSettingsService.contexts, 'horizontal', { get: horizontal });
+    const legacy = jest.spyOn(instance, 'readFrameStats');
+    const counters = { lagged: 2, rendered: 100, skipped: 3, encoded: 100 };
+    obs.NodeObs.OBS_API_getPerformanceSnapshot = jest.fn(() => ({ statistics, ...counters }));
+    instance.update();
+    counters.lagged = 3;
+    counters.rendered = 200;
+    instance.update();
+    expect(obs.NodeObs.OBS_API_getPerformanceSnapshot.mock.calls).toEqual([[context], [context]]);
+    expect(horizontal).toHaveBeenCalledTimes(2);
+    expect(obs.NodeObs.OBS_API_getPerformanceStatistics).not.toHaveBeenCalled();
+    expect(legacy).not.toHaveBeenCalled();
+    expect(instance.state).toMatchObject({ streamingBandwidth: 4, numberLaggedFrames: 3,
+      numberRenderedFrames: 200, numberSkippedFrames: 3, numberEncodedFrames: 100,
+      percentageLaggedFrames: 1 });
+    expect(instance.state).not.toHaveProperty('frames');
+    expect(instance.state).not.toHaveProperty('statistics');
+  });
+
+  test('OSN without snapshot keeps statistics and four legacy counter reads', () => {
+    const { instance, obs } = setupPolling();
+    const getters = [jest.fn(() => 2), jest.fn(() => 100), jest.fn(() => 3), jest.fn(() => 100)];
+    Object.defineProperties(obs.Global, {
+      laggedFrames: { get: getters[0], configurable: true },
+      totalFrames: { get: getters[1], configurable: true },
+    });
+    Object.defineProperties(instance.videoSettingsService.contexts.horizontal, {
+      skippedFrames: { get: getters[2], configurable: true },
+      encodedFrames: { get: getters[3], configurable: true },
+    });
+    instance.update();
+    expect(obs.NodeObs.OBS_API_getPerformanceStatistics).toHaveBeenCalledTimes(1);
+    for (const getter of getters) expect(getter).toHaveBeenCalledTimes(1);
+    expect(instance.state).toMatchObject({ numberLaggedFrames: 2, numberRenderedFrames: 100,
+      numberSkippedFrames: 3, numberEncodedFrames: 100 });
+  });
+
+  test('snapshot failure aborts the sample without legacy fallback', () => {
+    const { instance, obs } = setupPolling();
+    obs.NodeObs.OBS_API_getPerformanceSnapshot = jest.fn(() => { throw new Error('snapshot failed'); });
+    const legacy = jest.spyOn(instance, 'readFrameStats');
+    const previous = { ...instance.state };
+    instance.update();
+    expect(obs.NodeObs.OBS_API_getPerformanceSnapshot).toHaveBeenCalledTimes(1);
+    expect(obs.NodeObs.OBS_API_getPerformanceStatistics).not.toHaveBeenCalled();
+    expect(legacy).not.toHaveBeenCalled();
+    expect(instance.state).toEqual(previous);
+  });
+
+  test.each([null, undefined])('missing horizontal context %j is passed as an omitted canvas', context => {
+    const { instance, obs, statistics } = setupPolling();
+    instance.videoSettingsService.contexts.horizontal = context;
+    obs.NodeObs.OBS_API_getPerformanceSnapshot = jest.fn(() => ({ statistics,
+      lagged: 0, rendered: 100, skipped: 0, encoded: 0 }));
+    instance.update();
+    expect(obs.NodeObs.OBS_API_getPerformanceSnapshot).toHaveBeenCalledWith(undefined);
+    expect(obs.NodeObs.OBS_API_getPerformanceStatistics).not.toHaveBeenCalled();
+  });
+
+  test('disabled polling does not request a snapshot', () => {
+    const { instance, obs } = setupPolling();
+    instance.customizationService.pollingPerformanceStatistics = false;
+    obs.NodeObs.OBS_API_getPerformanceSnapshot = jest.fn();
+    instance.getState();
+    expect(obs.NodeObs.OBS_API_getPerformanceSnapshot).not.toHaveBeenCalled();
+    expect(obs.NodeObs.OBS_API_getPerformanceStatistics).not.toHaveBeenCalled();
+  });
+});
+
+test.each(['lagged', 'rendered', 'skipped', 'encoded'] as const)('legacy %s counter requires a finite nonnegative number', field => {
+  setup();
+  const { PerformanceService } = require('./performance');
+  const instance = PerformanceService.instance();
+  const obs = require('../../../obs-api');
+  const target = field === 'lagged' || field === 'rendered'
+    ? obs.Global : instance.videoSettingsService.contexts.horizontal;
+  const property = { lagged: 'laggedFrames', rendered: 'totalFrames',
+    skipped: 'skippedFrames', encoded: 'encodedFrames' }[field];
+  for (const value of [undefined, null, false, '2', -1, NaN, Infinity, -Infinity]) {
+    Object.defineProperty(target, property, { get: () => value, configurable: true });
+    expect(instance.readFrameStats()).toBeNull();
+  }
+  Object.defineProperty(target, property, { get: () => 0, configurable: true });
+  expect(instance.readFrameStats()).not.toBeNull();
+});
+
 test('getState returns proper state when pollingPerformanceStatistics is false', () => {
   const setupLocal = createSetupFunction({
     injectee: makeInjectee({

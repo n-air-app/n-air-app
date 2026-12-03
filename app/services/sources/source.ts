@@ -2,7 +2,7 @@ import { TObsFormData } from 'components/obs/inputs/ObsInput';
 import cloneDeep from 'lodash/cloneDeep';
 import isEqual from 'lodash/isEqual';
 import Utils from 'services/utils';
-import { assertIsDefined } from 'util/properties-type-guards';
+import { assertIsDefined, isButtonProperty } from 'util/properties-type-guards';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 
 import * as obs from '../../../obs-api';
@@ -175,7 +175,8 @@ export class Source implements ISourceApi {
    */
   refresh() {
     const obsInput = this.getObsInput();
-    (obsInput.properties.get('refreshnocache') as obs.IButtonProperty).buttonClicked(obsInput);
+    const property = obsInput.properties?.get('refreshnocache');
+    if (property && isButtonProperty(property)) property.buttonClicked(obsInput);
   }
 
   /**

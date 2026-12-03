@@ -2,7 +2,7 @@
 
 // electron-builder の `win.signtoolOptions.sign` に渡す署名関数。
 //
-// 同梱している exe（obs-studio-node、crash-handler、vosk-cli、n-voice、elevate.exe など）は
+// 同梱している exe（vosk-cli、n-voice、elevate.exe など）は
 // 依存を更新しない限りリリースごとに中身が変わらないのに、毎回 signtool で署名し直していて
 // 1ファイルあたり数秒（大半はタイムスタンプサーバとの通信）かかっていた。
 // 署名前の中身と signtool の引数が同じなら署名結果も同じものを使ってよい（タイムスタンプ付きの

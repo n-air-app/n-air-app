@@ -148,20 +148,21 @@ export default defineComponent({
       nodes: ITreeNodeModel<IFilterNodeData>[],
       position: ITreeCursorPosition<IFilterNodeData>,
     ): void {
-      if (!Array.isArray(nodes)) return;
+      if (!Array.isArray(nodes) || !nodes.length || !position.node) return;
+      if (position.placement !== 'before' && position.placement !== 'after') return;
       const sourceNode = nodes[0];
       const sourceInd = this.filters.findIndex((filter: ISourceFilter) => filter.name === sourceNode.title);
       let targetInd = this.filters.findIndex((filter: ISourceFilter) => filter.name === position.node.title);
+      if (sourceInd < 0 || targetInd < 0 || sourceInd === targetInd) return;
 
       if (sourceInd < targetInd) {
         targetInd = position.placement === 'before' ? targetInd - 1 : targetInd;
       } else if (sourceInd > targetInd) {
         targetInd = position.placement === 'before' ? targetInd : targetInd + 1;
       }
-      if (!this.selectedFilterName) return;
       SourceFiltersService.instance().setOrder(
         this.sourceId,
-        this.selectedFilterName,
+        sourceNode.title,
         targetInd - sourceInd,
       );
       this.filters = SourceFiltersService.instance().getFilters(this.sourceId);

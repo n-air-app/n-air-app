@@ -6,7 +6,31 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 N Air is an Electron-based desktop streaming application for niconico live streaming, forked from Streamlabs OBS. It combines Vue.js frontend with native OBS streaming capabilities, specifically tailored for Japanese live streaming needs.
 
-**Tech Stack:** Electron 44.11.5, Vue.js 3.5.34, TypeScript 5.5.4, OBS Studio Node, Webpack 5
+**Tech Stack:** Electron 44.11.5, Vue.js 3.5.45, TypeScript 6.0.3, official OBS 30.2.3 bridge, Webpack 5
+
+**OSN removal status:** The working tree uses the official-only bridge for product
+loading, startup, E2E and packaging. `package.json` / `pnpm-lock.yaml` no longer
+include `obs-studio-node` / `crash-handler`; the legacy `postinstall` and
+`additional/additional.json` / `additional/main.mjs` are removed. OBS types/enums
+are app-owned, without OSN declaration imports. Normal start/channel/dev commands
+use `bin/start-bridge.js`, and test commands use verified official E2E staging.
+On 2026-11-18, root/bin frozen-lockfile installs, all 41 CTest tests,
+142 app suites (2229 tests), 10 bin suites (461 tests), 17 bin integration tests,
+and the staged E2E/API suite passed after merging n-air_development.
+E2E reported 58 passed, 1 skipped and 1 todo; the custom streaming test also
+returned without streaming because credentials were absent.
+A fresh offline setup and strict build verified 1881 assets with releaseReady true.
+Post-merge production assets and an unsigned local installer were generated;
+the unpacked packaged app passed isolated startup, 24 source types, main/child
+windows and normal shutdown. Installation/UAC, real streaming, hosted CI,
+default Node 24 and full native acceptance remain unverified.
+Intermittent Windows file replacement failures remain unresolved despite
+the successful full run and five focused settings-save repetitions. Existing provenance
+mismatches must remain visible; preserve inputs/build trees and never rewrite receipts.
+Strict official packages use `licenseReview.releaseReady: true`; development stages remain non-publishable. Use the `native:*` workflow
+below to prepare/build the prerequisites for normal startup and testing.
+Historical restoration is documented in [docs/obs-osn-restore.md](docs/obs-osn-restore.md);
+it is not a supported fallback or an instruction to reinstall OSN alone.
 
 ## Development Commands
 
@@ -16,7 +40,7 @@ N Air is an Electron-based desktop streaming application for niconico live strea
 # Install dependencies (requires GitHub Personal Access Token for @n-air-app packages)
 npm login --scope=@n-air-app --registry=https://npm.pkg.github.com
 pnpm install
-pnpm install --dir bin  # Required for pnpm start
+pnpm install --dir bin --ignore-workspace  # Independent bin project; required for pnpm start
 ```
 
 **Worktrees:** Each git worktree is an independent directory and does not share `node_modules` with the main working tree. Always run `pnpm install` (and `pnpm install --dir bin`) immediately after creating a worktree before building or running the app. When using Claude Code, call `EnterWorktree({ path })` to switch the session's cwd into the worktree (avoids needing `Set-Location` on every subsequent command).
@@ -25,27 +49,187 @@ pnpm install --dir bin  # Required for pnpm start
 
 ```bash
 pnpm run compile    # Build development assets
-pnpm start          # Run application
+pnpm start          # Auto-select stable/unstable through the verified bridge launcher
 pnpm dev            # Development mode with hot reload (webpack dev server + electron)
 pnpm run watch      # Watch mode compilation
+pnpm run native:setup # Prepare/select official prebuilt OBS 30.2.3 (experimental; Windows x64; no OBS build)
+pnpm run native:compile # Build native bridge/Windows addon and refresh development stage (no app build)
+pnpm run native:test # Run CTest against the built native bridge (no build/download)
+pnpm run native:clear # Delete current default native inputs, builds and stages
 ```
+
+**Native reset:** `pnpm run native:clear --dry-run` lists targets without modifying them.
+`native:clear` → `native:setup` → `native:compile` resets the default native
+generation paths, acquires inputs/SDKs and produces binaries again.
+Clear deletes those paths, including receipts, stage/E2E contents and the entire
+generated `CMakeUserPresets.json`; it does not archive or interpret their contents.
+This explicit reset is an exception to normal evidence preservation.
+Stop N Air, setup, builds and tests first. Do not run start/setup/build/test/clear concurrently.
+Legacy/custom generation paths are not handled. `node_modules`, `bundles`,
+`dist` and normal N Air user data are outside the targets.
+See [target details](docs/obs-bridge-packaging.md#native生成物のクリア).
+
+**OBS bridge:** Run `pnpm run native:setup` → `pnpm run native:compile` → `pnpm run compile` → `pnpm start`.
+Setup acquires/reuses verified inputs and generates local presets, without building.
+Setup selects a preset and binary directory in `.local/obs-bridge-selection.json` only after succeeding.
+The only bridge supplier is official prebuilt OBS 30.2.3, using `obs-bridge-official`,
+with Node setup defaults `.local/obs-official-node-30.2.3-inputs` and
+`.local/obs-official-node-build/build-official-30.2.3-ninja`.
+The old `.local/obs-official-30.2.3-inputs` and
+`native/obs-bridge/build-official-30.2.3-ninja` trees remain preserved; never rewrite their receipts.
+`native:setup`, `native:compile`, and `native:test` execute Node implementations,
+including acquisition and RTVC/Spout deployment, not PowerShell wrappers.
+Development setup/compile reuse complete Node-generation inputs when fixed manifests,
+saved input/build ownership and toolchain paths match; script changes alone do not
+require clearing or reacquiring them. Legacy PowerShell generations remain unsupported.
+Strict packaging still requires current provenance recipes; preserve historical receipts.
+CLI flags are kebab-case (`--preset-name`, `--inputs-directory`, `--binary-directory`,
+`--offline`, `--test-regex`), with former PascalCase aliases retained where applicable.
+Offline Node setup, strict/development builds, staged E2E and local packaged
+startup passed on 2026-11-18; installation and full release acceptance remain unverified.
+App font enumeration WPF and explicitly consented capture-hardware record fixtures still require PowerShell.
+The Streamlabs portable/mux and source-built upstream bridge configurations are removed.
+A failed setup leaves the previous selection unchanged. Product startup and packaging
+support only the official bridge; explicit `osn` and unknown backend values are rejected.
+Normal start/channel/dev commands use the verified bridge launcher; test commands
+use official E2E staging, not direct Electron or an unstaged test runner.
+Compile configures/builds the selected preset, refreshes `.local/obs-bridge-stage/resources/obs-bridge`
+from a separate `<build>/development-runtime`, and does not build app assets.
+The development runtime is initialized from the prepared official runtime once; subsequent
+builds copy changed plugin DLLs and repository-owned plugin locales/source/license
+assets, without full external input scans or receipt updates.
+Development manifests use `development: true` and are rejected by packaged/public APIs.
+Direct packaging from a local build requires `OBS_BRIDGE_DEVELOPMENT=OFF`.
+The normal upload workflow instead verifies the existing development build outputs as described below. Setup/compile never run tests.
+`pnpm run compile` first reuses the local development stage or installs the pinned prebuilt into that stage
+before building N Air Webpack assets. Until a prebuilt is pinned, run `native:setup` → `native:compile`.
+`native:upload` reuses the selected `native:compile` outputs, assembles a strict runtime in a temporary directory and verifies it without recompiling or changing saved receipts;
+successful upload updates the download settings; `--dry-run` creates and verifies the archive without uploading or changing the pin. See
+[prebuilt distribution](docs/obs-bridge-prebuilt.md).
+Start uses the same stage without downloading, never loading from the build directory. Electron main
+verifies all staged/package assets before loading native code and supplies the verified
+paths to the main renderer. `--check-only` instead verifies in the launcher.
+A backend respawn revalidates the package; the first spawn reuses startup verification.
+Initial startup, a stage without a receipt, or a different selected build directory creates a fresh stage.
+Native build changes in the same directory are applied by `native:compile` or `pnpm start --refresh-stage`.
+`pnpm start --build-directory path` must match the official setup selection;
+`pnpm start --check-only` verifies without launching or creating a profile.
+`pnpm start --node-directory path` selects the directory containing the supported Windows x64 Node executable.
+Startup options use kebab-case flags in `bin/start-bridge.js`; the old PowerShell startup scripts and `native:start` entry are removed.
+Development staging has no persistent lock. Stop N Air and tests before refreshing or clearing the stage.
+If stage verification fails or an update is interrupted, rerun `pnpm run native:compile` to repair generated stage files.
+No previous runtime is used as a fallback.
+A staged, pinned prebuilt can be used for app startup without local setup; no old supplier is supported.
+Bridge E2E and packaging also use the official runtime only; an explicit packaging build path does not restore old suppliers.
+An explicit packaging/E2E build path can be verified independently of the selection file.
+Local native compile/test and startup using a local build require a valid official selection and matching paths/presets.
+Official parity and full runtime acceptance remain incomplete; publication permission does not establish runtime acceptance.
+Changed hashed recipes/verifiers can invalidate existing provenance. Preserve inputs/build trees before fresh setup;
+never rewrite ownership receipts or repair runtime bytes to bypass verification.
+The 2026-11-09 configure provenance failure is historical; fresh independent
+inputs/build and a new local package passed limited acceptance on 2026-11-18.
+Third-party VST editor behavior remains unverified. Existing `dist` is not the latest tested package.
+Start uses verified staged build products (no build/download), launches the app, and uses normal N Air saved data by default (including writes).
+To isolate data, use `pnpm start --profile-path path`; the actual userData directory is `path/nair-client`.
+An inherited `NAIR_CACHE_DIR` is ignored unless `--profile-path` is specified.
+The separate, app-owned `nair_windows.node` is mandatory for hotkeys and the
+desktop-wide screen color picker in every startup mode. Main and renderer use only
+this addon; missing paths or load failures are errors, with no legacy key/color fallback.
+Development stage, packaging and E2E require the addon in the hashed manifest and
+set `NAIR_WINDOWS_ADDON` to its verified staged/package absolute path, overriding
+inherited values. `--windows-native` remains a compatibility no-op.
+`color-picker` / `node-libuiohook` dependencies are removed from `package.json`
+and `pnpm-lock.yaml`; the manifest/lockfile removal is implemented.
+Root/bin frozen-lockfile installs succeeded on 2026-11-18 after the earlier
+Electron `default_app.asar` EBUSY failure; this was not a new-machine clean install.
+Historical opt-in desktop tests do not establish acceptance of the mandatory default:
+The 2026-11-10 native rebuild and focused Windows/Electron tests succeeded;
+The 2026-11-18 full E2E and new local packaged startup passed; installation,
+external streaming and full product runtime acceptance remain unverified.
+Font enumeration and file metadata use Windows WPF and JS in all startup modes,
+without font-manager/node-fontinfo native binaries. Windows PowerShell/WPF is required
+for the installed font selector.
+Startup replaces the old crash-handler with main-process renderer monitoring
+and local-only backend minidumps under userData/CrashDumps/obs-backend.
+There is no legacy crash-handler startup branch. Backend dumps and raw logs may contain credentials:
+never upload/share them and delete them after investigation. Forced termination does not generate a dump.
+After compiling, `native:test` runs all CTest tests serially
+with failure output and fails if no tests are found, without downloading or building.
+Use `--test-regex '^transport$'` to select tests; `--preset-name` must match the official setup selection.
+For individual rebuilds/tests, VS Code CMake Tools is also available.
+`compile` prepares the development runtime and builds Webpack assets without compiling native code.
+The official bridge build requires the separately installed
+MSVC v143 14.44.35207 (VS 2022 17.14 family) toolset on a VS 2026 (18.x) host,
+Windows SDK 10.0.26100.0 and VS-bundled CMake >= 4.1.0.
+Setup refuses other hosts and unverified newer toolsets. Native CI jobs use
+`windows-2025-vs2026`; setup still verifies the exact pinned MSVC/SDK and VS-bundled CMake.
+E2E uses development compilation; packaging configures `OBS_BRIDGE_DEVELOPMENT=OFF`
+with the selected verified toolchain. Actual hosted-runner execution remains unverified.
+Setup-generated inputs and local presets are not committed. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
 
 **Build & Package:**
 
 ```bash
 pnpm run compile:production     # Production build
-pnpm run package                # Package for distribution (stable)
-pnpm run package:public-unstable  # Package unstable build
+pnpm run package:local          # Local package using the pinned strict ZIP
+pnpm run package                # Stable distribution using the same pinned strict ZIP
+pnpm run package:public-unstable  # Unstable distribution from a verified strict official build
 pnpm run install:dist            # Install + launch whatever installer is already in dist/ unattended (any package:* output)
 pnpm run package:local:install   # compile:production + package:local + install:dist chained
 ```
 
 > **Note:** `install:dist` and `package:local:install` show a UAC elevation prompt once (the NSIS installer requires `perMachine: true`), so they cannot run fully unattended in CI or a background agent session — only run them when a human is present to click through the UAC prompt.
 
+Packaging verifies and stages the pinned strict ZIP shared with development, without building native products.
+Set `NAIR_OBS_BRIDGE_BUILD` to explicitly package a verified local strict build (for example, in CI).
+Public and internal configurations and the release script require a strict official
+package with `licenseReview.releaseReady: true`; development packages remain rejected.
+Local packaging never enables publication. Input/component receipts are unchanged.
+RTVC is acquired independently with pinned hashes; Spout helpers/locales come from
+pinned plugin/SDK sources, never the installed OSN package.
+Motion transition now builds directly from repository-managed CatxFish upstream
+sources in `native/obs-bridge/plugins/motion/source`, retaining N Air's saved ID,
+settings/defaults and public OBS API compatibility. It no longer acquires a
+Streamlabs Motion checkout or derives patched sources. Spout input and NDI now
+also build from repository-managed upstream sources; their `inputs.json` and
+plugin READMEs define the origins and adaptations. Spout2 SDK is acquired independently;
+NDI Runtime remains external. Historical inputs/derived sources/receipts are preserved.
+The obsolete Streamlabs parent manifest/acquisition/gitlink verification is removed;
+plugin origin schema 3 binds repository providers without parent metadata. Old strict
+provenance is not rewritten or accepted as the new origin.
+Preview PNGs and their licenses are repository-owned under official/preview-resources;
+setup validates/copies them without network acquisition. Manifest URLs are provenance only.
+Development compilation, plugin lifecycle and synthetic video/audio reception tests
+passed. An explicitly authorized real camera recording/decode and camera-to-Spout
+120-frame pixel comparison passed without retaining images. N Air startup, source
+selection/settings and graceful shutdown were exercised with an isolated profile.
+Fresh strict packaging and isolated unpacked startup passed on 2026-11-18.
+Visual preview parity, real external sender/CUSTOMCAST interoperability and long-duration operation
+remain unverified. See [docs/obs-bridge-packaging.md](docs/obs-bridge-packaging.md).
+
+**Documentation map:**
+
+- [Development guide](docs/development.md#ビルド起動検証の手順): current setup/build/start commands,
+  command boundaries and whole-app versus individual build workflow.
+- [Bridge architecture and packaging](docs/obs-bridge-packaging.md): supported runtime,
+  ownership, plugins, development/strict separation and provenance constraints.
+- [Validation plan](docs/nair-obs-validation-plan.md): dated evidence, open acceptance items
+  and test coverage limits. Historical failures are not current setup instructions.
+
+There is no combined whole-build script or per-plugin pnpm build command yet.
+Run native:compile then compile; CMake Tools can build individual configured targets,
+but use native:compile to refresh the normal startup stage before product validation.
+OSN-named facade APIs still serve current app callers; names alone do not justify removal.
+Backend disconnection invalidates the session and handles; automatic backend recovery,
+operation retry and streaming/recording resume are not implemented. End-to-end failure
+notification and app shutdown remain a separate acceptance item.
+
 **Testing:**
 
 ```bash
-pnpm test           # Full test suite (i18n check + TypeScript compile + node:test)
+pnpm test           # i18n + test TypeScript compile + verified official E2E/API staging
+pnpm run native:test:e2e # Selected bridge E2E/API suite (same checks; supports --test-name-pattern)
+pnpm run native:test # Native bridge CTest (uses existing build)
 pnpm run test:unit  # Unit tests (Jest for app + bin)
 pnpm run test:unit:app  # Jest tests for app only
 pnpm run test:unit:bin  # bin/ type check + Jest + integration tests (node:test)
@@ -74,7 +258,10 @@ pnpm format         # ESLint fix + Stylelint fix + sort-package-json
 - `app/components/shared/` - Reusable components
 - `app/components/windows/` - Window management
 
-**OBS Integration:** Native OBS Studio Node bindings for video streaming, source management, scene collections, and filters
+**OBS Integration:** App-owned synchronous types/enums in `app/obs/compatibility-contract.ts`
+and `compatibility-values.ts`, exposed through `obs-api`. The communication-only
+`obs_bridge.node` talks to separate `obs_backend.exe` / official libobs; the main
+window owns the backend and child windows use reference/service RPC.
 
 **Multi-Window Architecture:** Main window + child windows with IPC communication via Electron Remote
 
@@ -187,12 +374,17 @@ test("service behavior", () => {
 
 ## Dependencies Notes
 
-**Native Modules:** Several native dependencies hosted on GitHub releases (obs-studio-node, font-manager, etc.)
+**Native Modules:** Official bridge products are prepared separately from pnpm dependencies.
+App-owned `nair_windows.node` is the mandatory key/color implementation, independent of libobs.
+Do not use `color-picker` / `node-libuiohook` as a fallback or reinstall them for startup;
+the replacement policy removes those dependencies. WPF/JS replaces font-manager/node-fontinfo.
+OSN/crash-handler dependencies and legacy additional processing are removed; neither is a supported runtime path.
 **Package Manager:** Must use pnpm (managed via Corepack), lockfiles committed (pnpm-lock.yaml at root and bin/)
-**Node Version:** Requires Node.js >=24.14.0 <25 for running build tooling (webpack, pnpm scripts, tests). The exact version is pinned in `.node-version` at the repo root, which CI (`actions/setup-node`'s `node-version-file`) and version managers that support it (fnm, nvm, nodenv, Volta) read directly — with fnm/nvm's `cd`-hook enabled, the correct version is selected automatically when entering the repo.
+**Node Version:** Build tooling accepts Node.js 24 (>=24.14.0) or 26. Node.js 24.22.1 remains the default pinned in `.node-version` and used by CI (`actions/setup-node`'s `node-version-file`). Bridge setup downloads the fixed Node.js 24.22.1 SDK independently of the executing Node version; Electron's bundled runtime and `@types/node` remain on Node.js 24. Node.js 26 validation does not replace full build/package acceptance on the default version.
 **`@types/node` version:** Intentionally pinned to the Node.js 24 major (see `.github/dependabot.yml` ignore rule), independent of the tooling Node version above. `app/` code runs inside Electron's bundled Node.js runtime, not the tooling Node — Electron 44.11.5 bundles Node.js 24.22.3, so `@types/node` must track that major to avoid type-checking against Node APIs that don't actually exist in the running Electron process. Bump this only alongside an Electron major upgrade that changes the bundled Node version.
 **Manually-managed dependencies:** `electron`, `electron-chromedriver`, `electron-builder`, `electron-updater`, `@sentry/electron`, and `@sentry/vue` are excluded from Dependabot (see `.github/dependabot.yml` ignore rule) and must be updated manually, each for a different reason:
-- `electron`: obs-studio-node 0.25.56 uses Node-API (NAPI_VERSION=7), so a different Electron major does not necessarily require rebuilding it. The initial native-addon verification was performed with Electron 44.5.1: its distributed binary and the other native addons loaded successfully, including OSN IPC and renderer/@electron/remote access. The earlier verification is historical evidence, not a claim that the full manual verification was repeated with the currently pinned version. This does not guarantee full OBS/streaming compatibility: manually verify startup, sources, recording/streaming, shutdown, and packaged output before releasing an Electron upgrade.
+
+- `electron`: verify the bridge Node-API addon, separate backend, main/child RPC and remaining native addons against the actual bundled runtime. Historical OSN binary-load checks are not acceptance of the official-only migration. Manually verify startup, sources, recording/streaming, shutdown, and packaged output before releasing an Electron upgrade.
 - `electron-chromedriver`: the ChromeDriver build for E2E tests, which must always match the `electron` version exactly — bumped together with it.
 - `electron-builder` / `electron-updater`: a past update once broke the packaged app so it could no longer run after installation, so these are now bumped only with careful manual verification of the packaged output.
 - `@sentry/electron` / `@sentry/vue`: `@sentry/electron`'s version pairs 1:1 with an internal SDK version shared by the browser-side SDKs (`@sentry/vue`, etc.), but the version numbers themselves don't match (e.g. electron 7.x ↔ vue 10.x), so updating them independently risks a runtime mismatch that Dependabot can't account for. `@sentry/webpack-plugin` is unaffected — it's a build-time sourcemap-upload tool with no version pairing constraint, so it updates normally via the regular minor/patch group.

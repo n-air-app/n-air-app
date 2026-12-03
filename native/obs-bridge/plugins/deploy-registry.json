@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "plugins": [
+    { "name": "rtvc", "provider": "rtvc/deploy.cjs" },
+    { "name": "spout", "provider": "spout/deploy.cjs" },
+    { "name": "ndi", "provider": "ndi/plugin.cjs" },
+    { "name": "motion", "provider": "motion/plugin.cjs" }
+  ]
+}
