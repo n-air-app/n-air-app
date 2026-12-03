@@ -226,6 +226,15 @@ node --test --test-force-exit --test-concurrency=1 test-dist\test\e2e\hotkeys.js
 - ビルドログの `sign cache hit` / `sign cache stored` でキャッシュの利用状況を確認できます
 - 計測値（`package:local`、署名あり）: 初回 3分22秒 → 2回目 2分11秒（同梱 exe 21 ファイルがキャッシュから取得、約70秒短縮）
 
+### Electron 同梱 DLL の署名
+
+Electron が同梱する `ffmpeg.dll`、`dxcompiler.dll`、`vk_swiftshader.dll`、`vulkan-1.dll` は署名なしで配布されています。Smart App Control / WDAC が有効な環境では、renderer が署名なしの `ffmpeg.dll` の読み込みを拒否されて起動時に落ちることがあります（Sentry N-AIR-APP-GT1、`DelayLoad-LastError=4551`）。そこで署名時（`CERTIFICATE_SUBJECT_NAME` 設定時）は、`win.signExts: ['.dll']` で DLL も署名関数に渡してもらい、`sign-with-cache.js` で次のように絞り込んでいます。
+
+- 署名するのは **アプリ直下（メイン exe と同じフォルダ）の未署名 DLL だけ**。署名は1ファイル数秒かかるので、`resources/app.asar.unpacked` 配下（obs-studio-node など 60 個以上）や extraFiles の DLL は対象にしない
+- `d3dcompiler_47.dll` / `dxil.dll` のように署名済みの DLL は、自社の証明書で上書きしないよう署名しない（ビルドログに `skip signing: already signed`）
+- アプリ直下の DLL も署名キャッシュの対象。中身が変わるのは Electron を更新したときだけなので、通常のリリースでは署名時間は増えない
+- 署名されたかは `signtool verify /pa <ファイル>` で確認できる
+
 ---
 
 ## 設定ファイル一覧
