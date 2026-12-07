@@ -28,8 +28,17 @@ const channel = opt('--channel') || 'unstable';
 const untilPersist = argv.includes('--until-persist');
 const threshold = Number(opt('--threshold')) || 20;
 
+if (!process.env.APPDATA) {
+  console.error('APPDATA が未設定です（このスクリプトは Windows 前提です）');
+  process.exit(1);
+}
 const userData = channel === 'stable' ? 'n-air-app' : 'n-air-app-unstable';
 const dir = path.join(process.env.APPDATA, userData, 'node-obs', 'logs');
+if (!fs.existsSync(dir)) {
+  console.error(`OBS ログのディレクトリがありません: ${dir}`);
+  console.error('--channel が実行中のアプリと合っているか、アプリを一度起動したかを確認してください。');
+  process.exit(1);
+}
 const log = () => path.join(dir, fs.readdirSync(dir).sort().pop());
 const cnt = () => (fs.readFileSync(log(), 'utf8').match(pattern) || []).length;
 const rpc = (m) =>

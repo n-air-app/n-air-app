@@ -3,8 +3,24 @@
 //   環境変数 RPC_PIPE を設定すると、TCP の代わりに名前付きパイプ (\\.\pipe\n-air-app) を使う。
 const net = require('net');
 
+const usage = () => {
+  console.error('usage: node rpc.js <Resource> <method> [JSON引数 ...]');
+  console.error('  例: node rpc.js StreamingService getModel');
+  console.error('  例: node rpc.js SourcesService createSource \'"name"\' \'"type"\'');
+  process.exit(1);
+};
+
 const [resource, method, ...rawArgs] = process.argv.slice(2);
-const args = rawArgs.map((x) => JSON.parse(x));
+if (!resource || !method) usage();
+
+let args;
+try {
+  args = rawArgs.map((x) => JSON.parse(x));
+} catch (e) {
+  console.error(`引数が JSON として解釈できません: ${e.message}`);
+  console.error('文字列は引用符付き（例: \'"name"\'）で渡してください。');
+  usage();
+}
 
 const socket = process.env.RPC_PIPE
   ? net.connect('\\\\.\\pipe\\n-air-app')
