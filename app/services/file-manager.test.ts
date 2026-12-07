@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 
 import * as remote from '@electron/remote';
@@ -105,5 +106,27 @@ test('ENOSPCが繰り返し発生してもダイアログは1回だけ表示さ�
   expect(sentryMessage).toHaveBeenCalledTimes(1);
 
   delete internals.files[filePath];
+  jest.restoreAllMocks();
+});
+
+// renderer の console.error は Sentry へ送信されるため、容量不足では使わない
+test.each([
+  ['ENOSPC', 'warn'],
+  ['EDQUOT', 'warn'],
+  ['EPERM', 'error'],
+] as const)('書き込み失敗(%s)は console.%s で記録する', async (code, level) => {
+  const internals = FileManagerService.instance() as unknown as IFileManagerInternals;
+  const err = Object.assign(new Error('write failed'), { code });
+  jest.spyOn(fs, 'writeFile').mockImplementation(((_path: string, _data: string, cb: (e: Error) => void) => {
+    cb(err);
+  }) as unknown as typeof fs.writeFile);
+  const consoleError = jest.spyOn(console, 'error').mockImplementation();
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation();
+
+  await expect(internals.writeFile(path.resolve('file-manager-log-test.json'), '{}')).rejects.toBe(err);
+
+  expect(level === 'warn' ? consoleWarn : consoleError).toHaveBeenCalledWith(err);
+  expect(level === 'warn' ? consoleError : consoleWarn).not.toHaveBeenCalled();
+
   jest.restoreAllMocks();
 });

@@ -23,6 +23,25 @@ export interface IFileReadOptions {
   retries?: number;
 }
 
+/** 容量不足のエラーならそのコードを返す */
+function diskFullErrorCode(e: unknown): 'ENOSPC' | 'EDQUOT' | undefined {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOSPC' || code === 'EDQUOT' ? code : undefined;
+}
+
+/**
+ * 書き込み失敗をログに残す。renderer の console.error は Sentry へ送信されるため、
+ * 自動保存のたびに再発する容量不足は console.warn に留め、Sentry への報告は
+ * notifyDiskFull の1回だけにする。
+ */
+function logWriteError(err: unknown) {
+  if (diskFullErrorCode(err)) {
+    console.warn(err);
+  } else {
+    console.error(err);
+  }
+}
+
 /**
  * This service provides an atomic, race-condition-free
  * file I/O system.  It supports instaneous synchronous
@@ -163,9 +182,9 @@ export class FileManagerService extends Service {
     } catch (e) {
       // 失敗後も、再試行または次回の書き込みができるようロックを解除する。
       file.locked = false;
-      const code = (e as NodeJS.ErrnoException)?.code;
+      const code = diskFullErrorCode(e);
 
-      if (code === 'ENOSPC' || code === 'EDQUOT') {
+      if (code) {
         // 容量不足はリトライしても直らないため、即座に打ち切ってユーザーに知らせる。
         this.notifyDiskFull(filePath, code);
       } else if (tries > 0) {
@@ -225,14 +244,14 @@ export class FileManagerService extends Service {
 
       fs.writeFile(tmpPath, data, (err) => {
         if (err) {
-          console.error(err);
+          logWriteError(err);
           reject(err);
           return;
         }
 
         fs.rename(tmpPath, filePath, (err) => {
           if (err) {
-            console.error(err);
+            logWriteError(err);
             reject(err);
             return;
           }
