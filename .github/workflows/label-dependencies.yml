@@ -1,5 +1,8 @@
 name: Label dependency changes
 
+# fork からの PR にラベルを付けるため pull_request_target を使う。PR のコードはチェックアウト・実行しない。
+# 公開リポジトリでは pull_request_target が既定でブロックされるため、リポジトリの Actions ポリシー
+# (Settings > Actions > Rules) でこのファイルのパスに限定して許可している。ファイル名を変えるときはポリシーも更新すること。
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
