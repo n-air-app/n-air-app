@@ -1,5 +1,5 @@
 ---
-description: N Air を TCP API (JSON-RPC) 経由で自動操作して現象を再現・確認する。配信の開始/停止の繰り返し、ソース一覧取得、OBSログの警告カウントなど。「自動で再現」「配信を繰り返して確認」「APIで操作」といった依頼で使う。n-air-appプロジェクト専用。
+description: N Air を TCP API (JSON-RPC) 経由で自動操作して現象を再現・確認する。サービスメソッドの呼び出し、配信の開始/停止の繰り返し、OBSログの任意パターンのカウントなど。「自動で再現」「配信を繰り返して確認」「APIで操作」といった依頼で使う。n-air-appプロジェクト専用。
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js:*), Read
 ---
 
@@ -27,17 +27,27 @@ node ${CLAUDE_SKILL_DIR}/scripts/rpc.js StreamingService getModel
 node ${CLAUDE_SKILL_DIR}/scripts/rpc.js StreamingService startStreaming
 node ${CLAUDE_SKILL_DIR}/scripts/rpc.js SourcesService getSources
 
-# 配信の開始/停止を N 回繰り返し、各サイクルの rtvc "audio is lagging" 警告数を出す
-node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 5
+# 配信の開始/停止を N 回繰り返し、OBS ログのうち --pattern に一致する行をサイクルごとに数える
+node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 5 --pattern "audio is lagging"
 
-# 停止後も警告が続く状態（#1582）になるまで繰り返す。状態になったら配信オフのまま終了する
-# （最大20サイクル。発生は約6回に1回、1サイクル約40秒）
-node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --until-lag
+# 停止後も一致行が出続ける状態になった時点で、配信オフのまま終了する（--until-persist）
+node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "audio is lagging" --until-persist
 ```
 
 - `Resource` は `app/app-services.ts` に登録されたサービス名。公開メソッドは各 `*-api.ts` を見る。
 - `streamingStatus` は offline / starting / live / ending 等。`getModel` で確認。
-- `stream-cycle.js` は unstable チャンネルの最新 OBS ログ（`%APPDATA%/n-air-app-unstable/node-obs/logs`）を読む。安定版を対象にするならパスを変える。
+- `stream-cycle.js` のオプション: `--pattern <正規表現>`（必須）、`--channel unstable|stable`（読む OBS ログの場所。既定 unstable）、`--until-persist`、`--threshold <n>`（停止後に続くと判断する行数。既定 20）。
+- 出力の `startMatch` は開始後10秒、`afterStop` は停止後5秒、`stillMatch` はその後3秒の増加行数。
+
+## 使用例: #1582（ボイスチェンジャーの "audio is lagging"）
+
+発生は配信6回に1回程度。1サイクル約40秒なので、状態になるまで繰り返す。
+
+```bash
+node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.*audio is lagging" --until-persist
+```
+
+状態になったら配信オフのまま、録画の開始/停止（StreamingService `startRecording` / `stopRecording`）などで止まるかを試す。
 
 ## OBS ログの見方
 
