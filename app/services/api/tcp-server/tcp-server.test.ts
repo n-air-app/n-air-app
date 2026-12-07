@@ -273,4 +273,87 @@ describe('TcpServerService', () => {
       expect(JSON.stringify(sent.error)).not.toContain('sensitive internal detail');
     });
   });
+
+  describe('createWebsoketsServer', () => {
+    const net = require('net');
+    const { WebSocket } = require('ws');
+
+    let server: any;
+
+    function getFreePort(): Promise<number> {
+      return new Promise((resolve) => {
+        const srv = net.createServer();
+        srv.listen(0, '127.0.0.1', () => {
+          const { port } = srv.address();
+          srv.close(() => resolve(port));
+        });
+      });
+    }
+
+    function connect(url: string, options?: any): Promise<string> {
+      return new Promise((resolve) => {
+        const ws = new WebSocket(url, options);
+        ws.on('open', () => resolve('open'));
+        ws.on('unexpected-response', (_req: any, res: any) => resolve(`http ${res.statusCode}`));
+        ws.on('error', () => resolve('error'));
+        ws.on('close', () => ws.terminate());
+      });
+    }
+
+    beforeEach(() => {
+      jest.doMock('util/sentry-report', () => ({ SentryReport: { message: jest.fn() } }));
+      jest.resetModules();
+      ({ TcpServerService } = require('./tcp-server'));
+    });
+
+    afterEach(() => {
+      server?.close();
+      server = undefined;
+    });
+
+    async function start() {
+      const port = await getFreePort();
+      instance.state = { ...instance.state, websockets: { enabled: true, port, allowRemote: false } };
+      server = instance.createWebsoketsServer();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return port;
+    }
+
+    test('Origin なしの接続は /api/websocket で受け付ける', async () => {
+      const port = await start();
+      expect(await connect(`ws://127.0.0.1:${port}/api/websocket`)).toBe('open');
+    });
+
+    test('Origin 付き（ブラウザ経由）の接続は拒否する', async () => {
+      const port = await start();
+      const result = await connect(`ws://127.0.0.1:${port}/api/websocket`, {
+        headers: { Origin: 'http://example.com' },
+      });
+      expect(result).toBe('http 401');
+    });
+
+    test('/api/websocket 以外のパスは接続できない', async () => {
+      const port = await start();
+      expect(await connect(`ws://127.0.0.1:${port}/other`)).toBe('http 400');
+    });
+
+    test('ポート競合は error として nativeServer に伝わり、例外で落ちない', async () => {
+      const port = await getFreePort();
+      const blocker = net.createServer();
+      await new Promise<void>((resolve) => blocker.listen(port, '127.0.0.1', () => resolve()));
+      try {
+        instance.state = {
+          ...instance.state,
+          websockets: { enabled: true, port, allowRemote: false },
+        };
+        server = instance.createWebsoketsServer();
+        const error: NodeJS.ErrnoException = await new Promise((resolve) =>
+          server.nativeServer.on('error', resolve),
+        );
+        expect(error.code).toBe('EADDRINUSE');
+      } finally {
+        blocker.close();
+      }
+    });
+  });
 });

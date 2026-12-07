@@ -73,13 +73,13 @@
     "semver": "^7.8.6",
     "socket.io": "4.8.4",
     "socket.io-client": "4.8.4",
-    "sockjs": "~0.3.24",
     "traverse": "~0.6.14",
     "unzip-stream": "^0.3.4",
     "vosk-cli": "https://github.com/n-air-app/vosk-cli/releases/download/1.1.0/vosk-cli-v1.1.0-windows-x64.tar.gz",
     "vue": "^3.5.45",
     "vue-i18n": "11.4.24",
     "vuex": "4.1.0",
+    "ws": "^8.23.1",
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
@@ -93,6 +93,7 @@
     "@types/luxon": "^3.7.6",
     "@types/node": "^24.19.2",
     "@types/unzip-stream": "^0.3.4",
+    "@types/ws": "8.18.2",
     "@types/xml2js": "^0.4.14",
     "autoprefixer": "^10.6.2",
     "cross-env": "~10.1.0",
