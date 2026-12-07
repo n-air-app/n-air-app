@@ -4,7 +4,6 @@ import { EventEmitter } from 'events';
 import os from 'os';
 
 import * as remote from '@electron/remote';
-import * as Sentry from '@sentry/vue';
 import {
   E_JSON_RPC_ERROR,
   IJsonRpcEvent,
@@ -15,6 +14,7 @@ import {
 import { Inject, mutation, PersistentStatefulService } from 'services/core';
 import { SceneCollectionsService } from 'services/scene-collections';
 import Utils from 'services/utils';
+import { SentryReport } from 'util/sentry-report';
 
 import { InternalApiService } from '../internal-api';
 
@@ -58,7 +58,14 @@ class WebSocketAdapter extends EventEmitter {
     super();
     ws.on('message', (data: any) => this.emit('data', data));
     ws.on('close', () => this.emit('close'));
-    ws.on('error', (e: Error) => this.emit('error', e));
+    // ws errors usually have no errno code, which onConnectionHandler treats as
+    // unexpected and rethrows. A broken WebSocket is just a lost connection, so
+    // report it as a disconnection instead.
+    ws.on('error', (e: Error) => {
+      console.debug('TCP Server: WebSocket error', e);
+      this.emit('close');
+      ws.terminate();
+    });
   }
 
   get writable() {
@@ -268,9 +275,9 @@ export class TcpServerService
 
     // UI がなく既定で無効な機能のため、実際に使われているかを把握する目的で通知する
     // （sockjs 撤去に伴う互換性の判断材料。利用実態が分かったら削除してよい）
-    Sentry.captureMessage('WebSocket API transport enabled', {
+    SentryReport.message('TcpServerService', 'createWebsoketsServer', 'WebSocket API transport enabled', {
       level: 'info',
-      tags: { service: 'TcpServerService' },
+      fingerprint: ['TcpServerService', 'websocket-transport-enabled'],
       extra: { port: settings.port, allowRemote: settings.allowRemote },
     });
 
@@ -293,7 +300,9 @@ export class TcpServerService
     websocketsServer.on('connection', (ws: any, req: any) =>
       nativeServer.emit('connection', new WebSocketAdapter(ws, req.socket.remoteAddress)),
     );
-    httpServer.on('error', (e: Error) => nativeServer.emit('error', e));
+    // WebSocketServer re-emits the http server's errors (e.g. EADDRINUSE);
+    // forward them so listenConnections() handles them.
+    websocketsServer.on('error', (e: Error) => nativeServer.emit('error', e));
     httpServer.listen(settings.port, settings.allowRemote ? WILDCARD_HOST_NAME : LOCAL_HOST_NAME);
     return {
       type: 'websockets',
