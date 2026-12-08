@@ -7,18 +7,29 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAU
 
 実機の N Air に JSON-RPC で接続し、現象確認を自動化する。
 
-## 事前準備（人間が必要）
+## 事前準備
 
 1. **推奨**: 環境変数付きで起動すると、人手なしで TCP API が有効になる（`1` / `true` のみ有効）。ビルド済みでなければ先に `pnpm run compile`。
    ```bash
    NAIR_ENABLE_TCP_API=1 pnpm start:unstable   # バックグラウンド実行
    ```
    開発ビルド (`pnpm dev`) は常に有効。コマンドラインオプションは存在しない。
+   アプリが起動中だと二重起動できないので、ユーザーに画面から終了してもらい、終了を待ってから起動する。起動後は API が応答するまで待つ（いずれもバックグラウンドで実行する）。
+   ```bash
+   RPC="node ${CLAUDE_SKILL_DIR}/scripts/rpc.js"
+   # 終了を待つ: TCP API が応答しなくなり、OBS のバックエンド（obs64.exe）もいなくなるまで
+   until ! $RPC StreamingService getModel >/dev/null 2>&1 && ! tasklist //FI "IMAGENAME eq obs64.exe" //NH | grep -qi obs64; do sleep 3; done
+   # 起動して、API が応答するまで待つ
+   NAIR_ENABLE_TCP_API=1 pnpm start:unstable > C:/temp/app.log 2>&1 &
+   until $RPC StreamingService getModel 2>/dev/null | grep -q streamingStatus; do sleep 3; done
+   ```
 2. すでに起動済みのアプリなら、設定画面「一般」タブの「TCP API を有効にする」をユーザーにオンにしてもらう（再起動不要）。
    - 127.0.0.1:28194 は認証なし。使い終わったらオフに戻すよう伝える（環境変数で起動した場合は終了で解除される）。
    - `rpc.js` は既定で TCP (127.0.0.1:28194) に接続する。`ECONNREFUSED` なら TCP API が無効（またはアプリ未起動）。
    - 環境変数 `RPC_PIPE=1` を付けると、名前付きパイプ `\\.\pipe\n-air-app` に接続する。パイプは設定でオフのことがあり、その場合は `ENOENT` になる（TCP が有効でも起こる）。`ENOENT` が出たら、TCP に切り替えて試す。
 3. 配信を伴う実験は、ユーザーに番組を作ってもらい、**実際に配信状態になること**を事前に伝える。
+   - 番組が終わっていても、`startStreaming` は成功し `streamingStatus` は `live` になる。実際には接続の約6秒後にサーバー側から切断され（OBS ログの `RTMP send error 10054` と `Disconnected from`）、OBS が再接続を繰り返す。`live` だけでは配信できているか判断できない。
+   - 長い実験の途中で番組が終わることがある。`stream-cycle.js` は切断を検知すると止まるので、そのときは番組を作り直してもらう。
 
 ## 使い方
 
@@ -37,8 +48,10 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "audio is lagging"
 
 - `Resource` は `app/app-services.ts` に登録されたサービス名。公開メソッドは各 `*-api.ts` を見る。
 - `streamingStatus` は offline / starting / live / ending 等。`getModel` で確認。
-- `stream-cycle.js` のオプション: `--pattern <正規表現>`（必須）、`--channel unstable|stable`（読む OBS ログの場所。既定 unstable）、`--until-persist`、`--threshold <n>`（停止後に続くと判断する行数。既定 20）。
-- 出力の `startMatch` は開始後10秒、`afterStop` は停止後5秒、`stillMatch` はその後3秒の増加行数。
+- `stream-cycle.js` のオプション: `--pattern <正規表現>`（必須）、`--channel unstable|stable`（読む OBS ログの場所。既定 unstable）、`--until-persist`、`--threshold <n>`（停止後に続くと判断する行数。既定 20）、`--ignore-disconnect`（切断があっても続ける）。
+- 出力の `startMatch` は開始後10秒、`afterStop` は停止後5秒、`stillMatch` はその後3秒の増加行数。`disconnected` はそのサイクル中にサーバー側から切断された回数。
+- 切断があったサイクルでは結果を信用せず、`DISCONNECTED` を出して終了コード3で止まる。切断そのものを調べるときだけ `--ignore-disconnect` を付ける。
+- 1サイクル約40秒。回数が多いときはバックグラウンドで実行し、完了通知を待つ。
 
 ## 使用例: #1582（ボイスチェンジャーの "audio is lagging"）
 
@@ -58,6 +71,8 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 ## 注意
 
 - 配信開始はニコ生の番組を実際に開始する。繰り返しは短い間隔にしすぎない。
+- 録画の開始/停止（`startRecording` / `stopRecording`）は、録画フォルダに動画ファイルを残す。使ったら、ユーザーに削除を伝える。
+- シーン構成を変える操作（ソースの削除・再作成など）の前に、ソースの設定（`Source["<id>"]` の `getSettings`）とシーンコレクションのファイル（`%APPDATA%/n-air-app-unstable/SceneCollections/`）を控える。`removeSource` はシーンアイテムが残っていると解放されないので、先に各シーンで `removeItem` する。
 - アプリを kill するときは `electron.exe` だけでなく `obs64.exe` / `crashpad_handler.exe` の残存を確認し、PID を個別指定する（Webカメラ等を掴み続けることがある）。
 - ログやコンソール出力にログイントークンが出ることがある。貼り付け・引用しない。
 - 一時ファイルは `C:/temp/` を使う。

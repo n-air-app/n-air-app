@@ -7,6 +7,9 @@
 //   --until-persist: stillMatch が閾値を超えた（停止後も出続けている）時点で、配信オフのまま終了する。
 //   --threshold <n>: 上の閾値（既定 20）
 //   --channel: 読む OBS ログのユーザーデータ（既定 unstable）
+//   - disconnected: そのサイクル中にサーバー側から切断された回数（OBS ログの "Disconnected from"）
+//   切断があったサイクルでは、配信がサーバーに受け付けられていない（番組が終わっている等）可能性が高いので、
+//   その時点で終了する。切断そのものを調べるときは --ignore-disconnect で続ける。
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -27,6 +30,7 @@ const pattern = new RegExp(patternSource, 'g');
 const channel = opt('--channel') || 'unstable';
 const untilPersist = argv.includes('--until-persist');
 const threshold = Number(opt('--threshold')) || 20;
+const ignoreDisconnect = argv.includes('--ignore-disconnect');
 
 if (!process.env.APPDATA) {
   console.error('APPDATA が未設定です（このスクリプトは Windows 前提です）');
@@ -40,7 +44,13 @@ if (!fs.existsSync(dir)) {
   process.exit(1);
 }
 const log = () => path.join(dir, fs.readdirSync(dir).sort().pop());
-const cnt = () => (fs.readFileSync(log(), 'utf8').match(pattern) || []).length;
+const count = () => {
+  const text = fs.readFileSync(log(), 'utf8');
+  return {
+    match: (text.match(pattern) || []).length,
+    disconnected: (text.match(/Disconnected from/g) || []).length,
+  };
+};
 const rpc = (m) =>
   execFileSync('node', [path.join(__dirname, 'rpc.js'), 'StreamingService', m], {
     encoding: 'utf8',
@@ -56,6 +66,15 @@ const waitFor = async (s, t = 60000) => {
   return false;
 };
 
+try {
+  st();
+} catch {
+  console.error(
+    'TCP API に接続できません。アプリが起動しているか、TCP API が有効か（NAIR_ENABLE_TCP_API=1）を確認してください',
+  );
+  process.exit(1);
+}
+
 (async () => {
   for (let i = 1; i <= N; i++) {
     if (st() === 'live') {
@@ -63,21 +82,30 @@ const waitFor = async (s, t = 60000) => {
       await waitFor('offline');
     }
     await sleep(8000);
-    const c0 = cnt();
+    const c0 = count();
     rpc('startStreaming');
     const ok = await waitFor('live');
     await sleep(10000);
-    const c1 = cnt();
+    const c1 = count();
     rpc('stopStreaming');
     await waitFor('offline');
     await sleep(5000);
-    const c2 = cnt();
+    const c2 = count();
     await sleep(3000);
-    const c3 = cnt();
+    const c3 = count();
+    const disconnected = c3.disconnected - c0.disconnected;
     console.log(
-      `cycle${i} live=${ok} startMatch=${c1 - c0} afterStop=${c2 - c1} stillMatch=${c3 - c2}`,
+      `cycle${i} live=${ok} startMatch=${c1.match - c0.match} afterStop=${c2.match - c1.match}` +
+        ` stillMatch=${c3.match - c2.match} disconnected=${disconnected}`,
     );
-    if (untilPersist && c3 - c2 > threshold) {
+    if (disconnected > 0 && !ignoreDisconnect) {
+      console.log(
+        'DISCONNECTED: サーバー側から切断されました。番組が終わっていないか確認してください' +
+          '（続けるなら --ignore-disconnect）',
+      );
+      process.exit(3);
+    }
+    if (untilPersist && c3.match - c2.match > threshold) {
       console.log('PERSISTING (offline, matches continuing)');
       return;
     }
