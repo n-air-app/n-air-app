@@ -40,8 +40,7 @@ const osnVersion = getObsStudioNodeVersion();
 ////////////////////////////////////////////////////////////////////////////////
 const electron = require('electron');
 
-const { app, BrowserWindow, ipcMain, dialog, webContents, shell, crashReporter, net } =
-  electron;
+const { app, BrowserWindow, ipcMain, dialog, webContents, shell, crashReporter } = electron;
 const path = require('node:path');
 const fs = require('node:fs');
 const remote = require('@electron/remote/main');
@@ -200,21 +199,11 @@ function getCookieFiles() {
 }
 
 async function clearCookies() {
-  // 読み込めている場合はファイルを消してもメモリから書き戻してしまうため、メモリ上のクッキーを先に削除する
+  // DB files were reset before Chromium opened them. Never unlink the live DB:
+  // subsequent Cookie writes must keep the compatible schema created at startup.
   const session = getAppSession();
   await session.clearStorageData({ storages: ['cookies'] });
-  session.flushStorageData();
-
-  // 読み込めていない場合は上記でも消えないので、実ファイルを削除する
-  const files = getCookieFiles();
-  console.log('clear cookies: ', files);
-  for (const file of files) {
-    try {
-      removePathWithRetry(file);
-    } catch (e) {
-      console.error('failed to delete cookie file', file, e);
-    }
-  }
+  await session.cookies.flushStore();
 }
 
 // 必要なDLLが足りないため、Visual C++ 再頒布可能パッケージを案内するダイアログを表示する
@@ -338,6 +327,18 @@ const gotTheLock = app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
   app.quit();
+}
+
+let cookieMigration = null;
+if (gotTheLock) {
+  try {
+    const { prepareCookieMigration } = require('./main-process/cookie-migration');
+    cookieMigration = prepareCookieMigration(getCookieFiles()[0], process.argv.includes('--clearCookies'));
+  } catch (error) {
+    console.error('Cookie migration preparation failed:', error);
+    dialog.showErrorBox('Cookieの移行に失敗しました', 'ログイン情報を保護するため起動を中止します。Cookie DBとバックアップを確認してください。');
+    app.exit(1);
+  }
 }
 
 try {
@@ -723,6 +724,15 @@ function initialize(crashHandler) {
       // async 関数は startApp() からなら呼べるのでここで実行する
       await clearCookies();
     } else {
+      if (cookieMigration) {
+        const { importCookies } = require('./main-process/cookie-migration');
+        const result = await importCookies(cookieMigration, getAppSession().cookies);
+        console.log('Cookie migration:', result);
+        if (!result.success && cookieMigration.status !== 'previous-failure') {
+          console.warn('Cookie migration incomplete; login may be required.');
+        }
+        cookieMigration = null;
+      }
       await recollectUserSessionCookie();
     }
     const isDevMode = process.env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'test';
@@ -802,6 +812,26 @@ function initialize(crashHandler) {
       mainWindow.maximize();
     }
     mainWindow.removeMenu();
+
+    // Pre-initialize the child window before loading mainWindow URL
+    // to avoid race condition where renderer calls getWindowIds before childWindow exists (N-AIR-APP-GRZ)
+    childWindow = new BrowserWindow({
+      parent: mainWindow,
+      minimizable: false,
+      show: false,
+      frame: false,
+      backgroundColor: '#17242D',
+      webPreferences: {
+        nodeIntegration: true,
+        contextIsolation: false,
+        ...(devHostsPartition ? { partition: devHostsPartition } : {}),
+      },
+    });
+
+    remote.enable(childWindow.webContents);
+
+    childWindow.removeMenu();
+
     mainWindow.loadURL(`${global.indexUrl}?windowId=main`);
 
     // Open DevTools in development mode if configured
@@ -832,16 +862,15 @@ function initialize(crashHandler) {
       console.error('[RENDERER] render-process-gone:', JSON.stringify(details));
     });
 
-    mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
-      const levelName = ['verbose', 'info', 'warning', 'error'][level] || 'unknown';
-      if (level >= 2) { // warning or error
+    mainWindow.webContents.on('console-message', ({ level, message, lineNumber, sourceId }) => {
+      if (level === 'warning' || level === 'error') {
         // intlify の fallback/missing 警告は動作上問題ないため除外
         if (message.includes('[intlify] Fall back to translate') ||
             message.includes('[intlify] Not found') ||
             message.includes('modulo syntax is deprecated')) {
           return;
         }
-        console.log(`[RENDERER-CONSOLE][${levelName}] ${message} (${sourceId}:${line})`);
+        console.log(`[RENDERER-CONSOLE][${level}] ${message} (${sourceId}:${lineNumber})`);
       }
     });
 
@@ -923,24 +952,6 @@ function initialize(crashHandler) {
       // setTimeout でイベントループに逃がし送信完了の猶予を与える。
       exitWithCrashHandlerCleanup();
     });
-
-    // Pre-initialize the child window
-    childWindow = new BrowserWindow({
-      parent: mainWindow,
-      minimizable: false,
-      show: false,
-      frame: false,
-      backgroundColor: '#17242D', // これいる?
-      webPreferences: {
-        nodeIntegration: true,
-        contextIsolation: false,
-        ...(devHostsPartition ? { partition: devHostsPartition } : {}),
-      },
-    });
-
-    remote.enable(childWindow.webContents);
-
-    childWindow.removeMenu();
 
     // The child window is never closed, it just hides in the
     // background until it is needed.
@@ -1195,6 +1206,60 @@ function initialize(crashHandler) {
   });
 
   /**
+   * ニコ生トップへの遷移は、ウィンドウ内では行わず既定のブラウザで開く
+   * (番組作成・編集中の画面を維持するため、遷移自体を止める)
+   */
+  function openTopPageExternally(e, url) {
+    let urlObj;
+    try {
+      urlObj = new URL(url);
+    } catch {
+      return;
+    }
+    const liveHostname = new URL(devHostsTransformUrl('https://live.nicovideo.jp')).hostname;
+    const live2Hostname = new URL(devHostsTransformUrl('https://live2.nicovideo.jp')).hostname;
+    const isTopPage =
+      /^https?:$/.test(urlObj.protocol) &&
+      (urlObj.hostname === liveHostname || urlObj.hostname === live2Hostname) &&
+      urlObj.pathname === '/';
+    if (isTopPage) {
+      e.preventDefault();
+      shell.openExternal(url).catch((err) => console.error('shell.openExternal failed:', err));
+    }
+  }
+
+  ipcMain.on('window-openTopPageExternally', (event, id) => {
+    const window = BrowserWindow.fromId(id);
+    if (!window || window.webContents.isDestroyed()) return;
+    window.webContents.on('will-navigate', openTopPageExternally);
+  });
+
+  /**
+   * ヘルプページ(qa.nicovideo.jp)への遷移を、ウィンドウ内ではなく既定のブラウザで開かせる処理
+   * ログイン画面の「ログインできない方」リンクなどが対象
+   **/
+
+  function openHelpPageExternally(e, url) {
+    let urlObj;
+    try {
+      urlObj = new URL(url);
+    } catch {
+      return;
+    }
+    const helpHostname = new URL(devHostsTransformUrl('https://qa.nicovideo.jp')).hostname;
+    if (/^https?:$/.test(urlObj.protocol) && urlObj.hostname === helpHostname) {
+      e.preventDefault();
+      shell.openExternal(url).catch((err) => console.error('shell.openExternal failed:', err));
+    }
+  }
+
+  ipcMain.on('window-openHelpPageExternally', (_event, id) => {
+    const window = BrowserWindow.fromId(id);
+    if (!window || window.webContents.isDestroyed()) return;
+    window.webContents.on('will-navigate', openHelpPageExternally);
+  });
+
+  /**
    * 新ウィンドウ表示は既定のブラウザで開かせる処理
    * rendererプロセスからは処理を止められないのでここに実装がある
    * @see https://github.com/electron/electron/pull/11679#issuecomment-359180722
@@ -1318,7 +1383,11 @@ function initialize(crashHandler) {
      * @returns {Promise<import('./app/util/fetchViaMainProcess.ts').MainProcessFetchResponse>}
      * */
     async (_e, url, options) => {
-      return fetchViaElectronNet(net, url, options);
+      // net.fetch は常にデフォルトセッションの cookie jar を使うため、dev-hosts ビルドでは
+      // 本番側の user_session が混ざって dev サーバーに送られ 401 になる。
+      // アプリ用セッション(dev-hosts では persist:dev-hosts)で通信する。本番ビルドは従来と同じデフォルトセッション。
+      const appNet = { fetch: (u, o) => getAppSession().fetch(u, o) };
+      return fetchViaElectronNet(appNet, url, options);
     },
   );
 }

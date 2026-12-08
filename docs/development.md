@@ -164,6 +164,28 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 | `pnpm format`        | ESLint fix + Stylelint fix                                              |
 | `pnpm screentest`    | ビジュアルリグレッションテスト                                          |
 
+### ネイティブホットキーの実動作テスト（Windows x64）
+
+`test/e2e/hotkeys.ts` は通常の E2E スイート（`pnpm test`）の1つです。
+テスト用の N Air にシーン切り替えホットキーを1件登録し、Windows の `SendInput`
+で F24 を1回押下・解放して、対象のシーンがアクティブになることを確認します。
+実物の `node-libuiohook` とアプリのホットキーサービスを通るテストです。
+
+このテストだけ実行する場合:
+
+```powershell
+pnpm run compile-tests
+node --test --test-force-exit --test-concurrency=1 test-dist\test\e2e\hotkeys.js
+```
+
+ほかの E2E テストと同様、事前に `pnpm run compile` でアプリをビルドしてください。
+
+- 対話可能な Windows デスクトップと Windows PowerShell が必要です。
+- **F24 の入力はデスクトップ全体に届きます。他アプリに F24 の割り当てがないことを確認してください。**
+  実行中は修飾キーを押さず、他のキー操作を控えてください。
+- 既存の E2E ヘルパーの一時プロファイルで起動し、通常使用の設定は変更しません。
+- ホットキーの登録は API 経由です。設定画面でのキー割り当て操作自体は対象外です。
+
 ### パッケージビルド
 
 | スクリプト                       | 用途                                                                                                            |
@@ -186,6 +208,33 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 - 失敗パス（旧バージョンのアンインストール失敗、vc_redist ダウンロード失敗）のエラーダイアログはサイレントでも表示されます。固まったように見えたら裏に隠れたダイアログを探してください。Ctrl+C では昇格したインストーラーを止められません
 - **`appId` が同じチャンネル同士は既存インストールを上書き/アンインストールします。** `public-stable` / `internal-stable` / `local` は同一 appId (`jp.nicovideo.nair`)、`public-unstable` / `internal-unstable` は別の同一 appId (`jp.nicovideo.nair-unstable`) を共有しています。実行時に `dist/win-unpacked` の exe 名を表示するので、意図したチャンネルかを確認してください
 - `pnpm run install:dist -- --no-run` でインストールのみ行い、アプリを起動しないようにできます
+
+### コード署名のハッシュアルゴリズム
+
+`electron-builder/stable.config.js`（unstable / internal も継承）では `win.signtoolOptions.signingHashAlgorithms: ['sha256']` を指定し、署名を SHA256 のみにしています。未指定だと electron-builder は `['sha1', 'sha256']` で2重署名し、ファイルごとに signtool とタイムスタンプ取得が2回走るため、署名工程が約2倍かかります。SHA1 署名が必要なのは SHA2 未対応の Windows 7 / Vista だけで、Electron 23 以降は Windows 7 / 8 / 8.1 のサポートが終了し Windows 10 以上が前提のため、不要です（Electron を上げても、23 未満に戻さない限りこの前提は変わりません）。
+
+- **署名鍵の種類（RSA → ECDSA など）を変えるときは、この設定との整合を確認してください。** `signingHashAlgorithms` はダイジェスト（ファイルハッシュ・タイムスタンプ）のアルゴリズムを固定するもので、署名鍵の種類とは別物です。ただし証明書やツール（Azure Trusted Signing 等の `azureSignOptions` への移行を含む）を変える際は、`signtoolOptions` 自体が使われなくなる／アルゴリズム指定の方法が変わる可能性があります
+- 署名後は `signtool verify /pa /all <file>` で、`Algorithm` が `sha256`、`Timestamp` が `RFC3161` の1行だけになっていることを確認できます
+- 計測値（ローカル署名ビルド、`package:local` に `CERTIFICATE_SUBJECT_NAME` を設定、署名対象 24 ファイル）: 5分24秒 → 3分34秒（約1分50秒短縮）
+
+### 同梱 exe の署名キャッシュ
+
+`CERTIFICATE_SUBJECT_NAME` が設定されているときは、`win.signtoolOptions.sign` に `electron-builder/sign-with-cache.js` を指定し、同梱 exe（obs-studio-node、crash-handler、vosk-cli、n-voice、elevate.exe など）の署名済みファイルをキャッシュします。2回目以降のビルドでは signtool を呼ばずにコピーで済ませます（PIN 入力も不要）。
+
+- キャッシュのキーは「署名前ファイルの sha256」と「入力パスを除いた signtool の引数」（証明書の thumbprint、ハッシュアルゴリズム、タイムスタンプサーバ、`/d` の製品名など）。証明書の更新や stable / unstable / 社内版 / local の違いではキーが変わり、それぞれ初回は全部署名します
+- バージョンが埋め込まれるメイン exe・インストーラ・アンインストーラは毎回署名します
+- キャッシュの場所は `%LOCALAPPDATA%\n-air-app\sign-cache`（`NAIR_SIGN_CACHE_DIR` で変更可）。署名し直したいときはこのディレクトリを削除してください。古いエントリは自動では消えないので、依存更新が続いて大きくなったら削除して構いません
+- ビルドログの `sign cache hit` / `sign cache stored` でキャッシュの利用状況を確認できます
+- 計測値（`package:local`、署名あり）: 初回 3分22秒 → 2回目 2分11秒（同梱 exe 21 ファイルがキャッシュから取得、約70秒短縮）
+
+### Electron 同梱 DLL の署名
+
+Electron が同梱する `ffmpeg.dll`、`dxcompiler.dll`、`vk_swiftshader.dll`、`vulkan-1.dll` は署名なしで配布されています。Smart App Control / WDAC が有効な環境では、renderer が署名なしの `ffmpeg.dll` の読み込みを拒否されて起動時に落ちることがあります（Sentry N-AIR-APP-GT1、`DelayLoad-LastError=4551`）。そこで署名時（`CERTIFICATE_SUBJECT_NAME` 設定時）は、`win.signExts: ['.dll']` で DLL も署名関数に渡してもらい、`sign-with-cache.js` で次のように絞り込んでいます。
+
+- 署名するのは **アプリ直下（メイン exe と同じフォルダ）の未署名 DLL だけ**。署名は1ファイル数秒かかるので、`resources/app.asar.unpacked` 配下（obs-studio-node など 60 個以上）や extraFiles の DLL は対象にしない
+- `d3dcompiler_47.dll` / `dxil.dll` のように署名済みの DLL は、自社の証明書で上書きしないよう署名しない（ビルドログに `skip signing: already signed`）
+- アプリ直下の DLL も署名キャッシュの対象。中身が変わるのは Electron を更新したときだけなので、通常のリリースでは署名時間は増えない
+- 署名されたかは `signtool verify /pa <ファイル>` で確認できる
 
 ---
 

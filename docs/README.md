@@ -259,10 +259,16 @@ To disable that behavior, use the `compactMode` parameter in JSON-RPC request:
 ```
 
 # Remote connections
-N Air allows remote connection via websokets protocol powered by [Sockjs](https://github.com/sockjs).
-To enable remote connections run N Air with `--adv-settings` parameter, go to `Settings->API`,
-enable Websokets and check `Allow Remote Connections`.
-Use API token from this window to authorize you connection:
+N Air allows remote connection via a raw WebSocket (`ws://<host>:<port>/api/websocket`).
+This transport is disabled by default and has no settings UI. To enable it, call
+`TcpServerService.setSettings({ websockets: { enabled: true, port: 59650, allowRemote: true } })`
+through the named pipe / TCP API, then restart N Air. The API token is generated when `allowRemote` is enabled
+(see `TcpServerService.getSettings()`).
+
+Each WebSocket message carries newline-delimited JSON-RPC requests, same as the TCP transport.
+Connections that send an `Origin` header (i.e. from a web browser) are rejected.
+SockJS clients (`sockjs-client`) are no longer supported.
+Use the API token to authorize your connection:
 
 
 ### Request

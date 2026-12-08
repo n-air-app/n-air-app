@@ -88,7 +88,7 @@ export async function addExistingSource(type: string, name: string, closeProps =
   await focusChild();
   await click(`[data-test="${type}"`);
   await click('[data-test="AddSource"]');
-  await click(`div=${name}`);
+  await click(`[data-test="Selector"] [data-test="${name}"]`);
   await click('[data-test="AddExistingSource"]');
 }
 
