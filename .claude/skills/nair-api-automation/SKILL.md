@@ -81,7 +81,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 
 ## 頻出操作
 
-いずれも `RPC="node C:/Users/koizuka/Documents/Projects/n-air-app/n-air-app/.claude/skills/nair-api-automation/scripts/rpc.js"` を定義してある前提。文字列の引数は JSON なので、シェルでは `'"文字列"'` のように二重に引用する。
+いずれも `RPC="node ${CLAUDE_SKILL_DIR}/scripts/rpc.js"` を定義してある前提。文字列の引数は JSON なので、シェルでは `'"文字列"'` のように二重に引用する。
 
 - **アプリの終了:** `$RPC WindowsService closeMainWindow`。通常のウィンドウ閉じと同じ経路で、OBS のバックエンドも片付く。プロセスを kill するより安全なので、まずこちらを使う。終了の確認は、起動の節にある `until` ループ（API が応答せず `obs64.exe` もいない状態を待つ）を使う。
 - **現在の状態を見る:** `StreamingService getModel`（`streamingStatus` / `recordingStatus`）、`AudioService getSources`（音声ソースの一覧。数を数えれば増減が分かる）、`SourcesService getSources`。
