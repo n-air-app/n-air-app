@@ -15,7 +15,7 @@
     "compile-tests": "tsc -p test --noEmit false",
     "dev": "run-p --race dev:*",
     "dev:server": "webpack-cli serve --progress --hot --mode development",
-    "dev:start": "cross-env NAIR_UNSTABLE=1 DEV_SERVER=\"http://localhost:8080/index.dev.html\" electron . && echo 'electron exited.'",
+    "dev:start": "node scripts/wait-for-dev-server.js http://localhost:8080/index.dev.html && cross-env NAIR_UNSTABLE=1 DEV_SERVER=\"http://localhost:8080/index.dev.html\" electron . && echo 'electron exited.'",
     "format": "eslint --fix . && stylelint --fix app/**/*.{vue,css,less} && sort-package-json",
     "postinstall": "node additional/main.mjs",
     "install:dist": "node scripts/install-dist.js",
