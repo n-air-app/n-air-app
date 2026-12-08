@@ -32,20 +32,31 @@ socket.on('connect', () => {
   );
 });
 
-let buf = '';
-socket.on('data', (d) => {
-  buf += d;
-  if (buf.includes('\n')) {
-    console.log(buf.split('\n')[0]);
-    socket.end();
-    process.exit(0);
-  }
-});
-socket.on('error', (e) => {
-  console.error('ERR', e.code);
-  process.exit(1);
-});
-setTimeout(() => {
+const timer = setTimeout(() => {
   console.error('timeout');
   process.exit(2);
 }, 15000);
+
+// レスポンスを受け取ったら、接続を閉じ終わるまで待ってから終了する。
+// end() の直後に process.exit() すると FIN を送る前にソケットが破棄され、
+// アプリ側で ECONNRESET が uncaught error として出る。
+let buf = '';
+let done = false;
+socket.on('data', (d) => {
+  if (done) return;
+  buf += d;
+  if (buf.includes('\n')) {
+    done = true;
+    console.log(buf.split('\n')[0]);
+    socket.end();
+  }
+});
+socket.on('close', () => {
+  clearTimeout(timer);
+  process.exit(done ? 0 : 1);
+});
+socket.on('error', (e) => {
+  if (done) return; // レスポンス受信後の切断時のエラーは無視する
+  console.error('ERR', e.code);
+  process.exit(1);
+});
