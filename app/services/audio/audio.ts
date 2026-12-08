@@ -399,10 +399,34 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   }
 
   private removeAudioSource(sourceId: string) {
-    if (this.sourceData[sourceId]) {
+    const sourceData = this.sourceData[sourceId];
+    if (sourceData) {
+      // volmeter / fader は OBS 側に残り続けて「Volmeter source not found」を出し続けるため、
+      // ソース削除時に必ず detach して破棄する(#1596)
+      this.releaseObsAudioObject(sourceId, 'volmeter', sourceData.volmeter);
+      this.releaseObsAudioObject(sourceId, 'fader', sourceData.fader);
       delete this.sourceData[sourceId];
       this.REMOVE_AUDIO_SOURCE(sourceId);
       this.audioSourcesChanged.next();
+    }
+  }
+
+  private releaseObsAudioObject(
+    sourceId: string,
+    kind: 'volmeter' | 'fader',
+    obj: { detach(): void; destroy(): void } | undefined,
+  ) {
+    if (!obj) return;
+    // ソースが既に OBS 側で破棄されていても destroy まで進めるため、個別に例外を握る
+    try {
+      obj.detach();
+    } catch (e) {
+      console.warn(`[AudioService] failed to detach ${kind} (${sourceId})`, e);
+    }
+    try {
+      obj.destroy();
+    } catch (e) {
+      console.warn(`[AudioService] failed to destroy ${kind} (${sourceId})`, e);
     }
   }
 
