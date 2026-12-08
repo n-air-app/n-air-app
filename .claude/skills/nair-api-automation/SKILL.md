@@ -1,5 +1,5 @@
 ---
-description: N Air を TCP API (JSON-RPC) 経由で自動操作して現象を再現・確認する。サービスメソッドの呼び出し、配信の開始/停止の繰り返し、OBSログの任意パターンのカウントなど。「自動で再現」「配信を繰り返して確認」「APIで操作」といった依頼で使う。n-air-appプロジェクト専用。
+description: N Air を TCP API (JSON-RPC) 経由で自動操作して現象を再現・確認する。サービスメソッドやプロパティの呼び出し、イベントの購読、配信の開始/停止の繰り返し、OBSログの任意パターンのカウントなど。「自動で再現」「配信を繰り返して確認」「APIで操作」といった依頼で使う。n-air-appプロジェクト専用。
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js:*), Read
 ---
 
@@ -39,6 +39,12 @@ node ${CLAUDE_SKILL_DIR}/scripts/rpc.js StreamingService getModel
 node ${CLAUDE_SKILL_DIR}/scripts/rpc.js StreamingService startStreaming
 node ${CLAUDE_SKILL_DIR}/scripts/rpc.js SourcesService getSources
 
+# Promise を返すメソッドは、受付の1行に続けて結果のイベントの1行が出る（失敗なら終了コード4）
+node ${CLAUDE_SKILL_DIR}/scripts/rpc.js SceneCollectionsService fetchSceneCollectionsSchema
+
+# Observable を返すメソッドは、--listen <秒> のあいだ届いたイベントを1行ずつ出し、購読を解除して終わる
+node ${CLAUDE_SKILL_DIR}/scripts/rpc.js 'AudioSource["<sourceId>"]' getVolmeterStream --listen 5
+
 # 配信の開始/停止を N 回繰り返し、OBS ログのうち --pattern に一致する行をサイクルごとに数える
 node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 5 --pattern "audio is lagging"
 
@@ -46,12 +52,22 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 5 --pattern "audio is lagging"
 node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "audio is lagging" --until-persist
 ```
 
-- `Resource` は `app/app-services.ts` に登録されたサービス名。公開メソッドは各 `*-api.ts` を見る。
+- `rpc.js` のオプション: `--listen <秒>`（購読のイベントを受け取る）、`--timeout <秒>`（応答を待つ上限。既定 15。時間のかかる Promise に使う）。エラー応答は終了コード1。
 - `streamingStatus` は offline / starting / live / ending 等。`getModel` で確認。
 - `stream-cycle.js` のオプション: `--pattern <正規表現>`（必須）、`--channel unstable|stable`（読む OBS ログの場所。既定 unstable）、`--until-persist`、`--threshold <n>`（停止後に続くと判断する行数。既定 20）、`--ignore-disconnect`（切断があっても続ける）。
 - 出力の `startMatch` は開始後10秒、`afterStop` は停止後5秒、`stillMatch` はその後3秒の増加行数。`disconnected` はそのサイクル中にサーバー側から切断された回数。
 - 切断があったサイクルでは結果を信用せず、`DISCONNECTED` を出して終了コード3で止まる。切断そのものを調べるときだけ `--ignore-disconnect` を付ける。
 - 1サイクル約40秒。回数が多いときはバックグラウンドで実行し、完了通知を待つ。
+
+## API で何ができるか
+
+- **形式のリファレンス:** `docs/README.md`。名前付きパイプ前提の書き方だが、TCP でも同じ形式。
+  - 戻り値の `_type: "HELPER"` は、その `resourceId` を次の要求の `resource` に使って続けて呼べる（例: `ScenesService activeScene` → `Scene["<id>"] getItems`）。
+  - `SUBSCRIPTION` / `EVENT`（イベントの購読）、`PROMISE`（非同期メソッドの結果）、`compactMode`（応答を縮める）の説明と、ミュート・表示切替・シーンコレクション切替などの例がある。
+- **呼べる相手:** `app/app-services.ts` から export されているサービスとヘルパーのすべて（`app/services-manager.ts` の `getResource`）。ヘルパーは `Name[JSON の引数]` で指定する（例: `Scene["<sceneId>"]`、`Source["<sourceId>"]`、`AudioSource["<sourceId>"]`。`SceneItem` は戻り値の `resourceId` をそのまま使う）。
+- **呼べるメソッド:** まず各サービスの `*-api.ts`（公開インターフェース）を見る。ただし実際には、インスタンスにある関数ならどれでも呼べる（`app/services/api/rpc-api.ts`）。内部用のメソッドは副作用や前提条件があるので、呼ぶ前に実装を読む。
+- **プロパティ:** 関数でない名前を `method` に指定すると、その値が返る（例: `ScenesService activeScene`、`SceneCollectionsService activeCollection`）。
+- **戻り値の種類:** Promise は `PROMISE`、RxJS の Observable は `STREAM` になる。`rpc.js` はどちらにも対応している（上の使い方を参照）。
 
 ## 使用例: #1582（ボイスチェンジャーの "audio is lagging"）
 
