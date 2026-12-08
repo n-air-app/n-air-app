@@ -53,6 +53,10 @@
             <div class="summary-card">
               <div class="summary-label">{{ t('reserved') }}</div>
               <template v-if="summary && summary.reserved">
+                <div class="summary-countdown" v-if="isCountdownVisible">
+                  <span class="summary-countdown-label">{{ t('countdown') }}</span>
+                  <span class="summary-countdown-time">{{ reservedCountdown }}</span>
+                </div>
                 <div class="summary-title">{{ summary.reserved.title || t('untitled') }}</div>
                 <div class="summary-time">{{ formatRange(summary.reserved) }}</div>
                 <button
@@ -190,6 +194,18 @@
 .summary-label {
   font-size: @font-size2;
   color: var(--color-text-dark);
+}
+
+.summary-countdown {
+  // デザイン調整用のフック。ラベルと時間は別要素にしてある
+  .summary-countdown-label {
+    font-size: @font-size2;
+  }
+
+  .summary-countdown-time {
+    font-weight: bold;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 .summary-title {

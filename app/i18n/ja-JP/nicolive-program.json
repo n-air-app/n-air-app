@@ -2,6 +2,7 @@
   "scheduleSummary": {
     "current": "放送中の番組",
     "test": "テスト中の番組",
+    "countdown": "放送開始まで",
     "reserved": "予約番組",
     "untitled": "(タイトル不明)",
     "schedule": "{start} 〜 {end}",

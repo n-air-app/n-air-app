@@ -298,18 +298,12 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
       throw NicoliveFailure.fromClientError('fetchProgramSchedules', schedulesResponse);
     }
     const userSchedules = schedulesResponse.value.filter((s) => s.socialGroupId.startsWith('co'));
-    const currentSchedule = userSchedules.find((s) => s.status === 'test' || s.status === 'onAir')
-      ?? null;
-    let reservedSchedule: Schedule | null = null;
-    for (const s of userSchedules) {
-      if (s.status !== 'reserved') continue;
-      if (!reservedSchedule || s.onAirBeginAt < reservedSchedule.onAirBeginAt) {
-        reservedSchedule = s;
-      }
-    }
+    const currentCandidates = userSchedules.filter((s) => s.status === 'test' || s.status === 'onAir');
+    const reservedCandidates = userSchedules
+      .filter((s) => s.status === 'reserved')
+      .sort((a, b) => a.onAirBeginAt - b.onAirBeginAt);
 
-    const toItem = async (s: Schedule | null): Promise<ScheduleSummaryItem | null> => {
-      if (!s) return null;
+    const toItem = async (s: Schedule): Promise<ScheduleSummaryItem | null> => {
       let title: string | undefined;
       let status = s.status;
       try {
@@ -318,6 +312,9 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
           title = res.value.title ?? undefined;
           // 番組表APIは終了の反映が遅れることがあるため、番組情報APIの状態を優先する
           status = res.value.status;
+        } else if (res.diag?.httpStatus === 404) {
+          // 削除された番組は番組表APIに残り続けることがあるが、番組情報APIは404を返す
+          return null;
         }
       } catch {
         // タイトルが取れなくても概要は表示する
@@ -331,10 +328,27 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
         onAirEndAt: s.onAirEndAt,
       };
     };
-    const [current, reserved] = await Promise.all([
-      toItem(currentSchedule),
-      toItem(reservedSchedule),
-    ]);
+    // 番組表APIの status は予約番組のテスト期間(開始30分前〜)に 'test' になるが、番組情報APIは
+    // 開始時刻まで 'reserved' のままで、開始・終了もできない。そのため、候補の取り方は番組表APIの
+    // status によるが、「放送中/予約」の振り分けは番組情報APIで確定した status で行う
+    const items: ScheduleSummaryItem[] = [];
+    for (const item of await Promise.all(currentCandidates.map(toItem))) {
+      if (item) items.push(item);
+    }
+    // 予約番組は、実際に reserved と確認できる最初の1件が見つかるまで開始時刻順に確認する
+    for (const s of reservedCandidates) {
+      const item = await toItem(s);
+      if (!item) continue;
+      items.push(item);
+      if (item.status === 'reserved') break;
+    }
+
+    const current = items.find((i) => i.status === 'test' || i.status === 'onAir') ?? null;
+    let reserved: ScheduleSummaryItem | null = null;
+    for (const i of items) {
+      if (i.status !== 'reserved') continue;
+      if (!reserved || i.onAirBeginAt < reserved.onAirBeginAt) reserved = i;
+    }
     return { current, reserved };
   }
 

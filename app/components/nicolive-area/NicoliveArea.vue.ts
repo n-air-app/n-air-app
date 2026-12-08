@@ -15,7 +15,14 @@ import {
   NicoliveFailure,
   openErrorDialogFromFailure,
 } from 'services/nicolive-program/NicoliveFailure';
+import { formatCountdown } from 'util/countdown';
 import { defineComponent } from 'vue';
+
+/** 開始時刻を過ぎても予約番組が返ってきた場合(API反映の遅れ)に、概要を再取得し直す間隔 (秒) */
+export const COUNTDOWN_REFRESH_RETRY_SECONDS = 5;
+
+/** 予約番組の開始まで、この秒数以内になったらカウントダウンを表示する */
+export const COUNTDOWN_VISIBLE_SECONDS = 30 * 60;
 
 export default defineComponent({
   name: 'NicolivePanelRoot',
@@ -35,6 +42,11 @@ export default defineComponent({
       summary: null as ScheduleSummary | null,
       summaryError: false,
       onWindowFocus: null as (() => void) | null,
+      /** 予約番組のカウントダウン用の現在時刻 (秒、サーバー時刻補正済み) */
+      nowSec: 0,
+      countdownTimer: null as ReturnType<typeof setInterval> | null,
+      /** 開始時刻到達による概要再取得を最後に試みた時刻 (秒) */
+      lastExpiredRefreshSec: 0,
     };
   },
 
@@ -55,9 +67,16 @@ export default defineComponent({
         this.refreshSummary();
       }
     },
+
+    // 予約番組が表示されている間だけカウントダウンのタイマーを動かす
+    isCountdownActive(active: boolean) {
+      if (active) this.startCountdown();
+      else this.stopCountdown();
+    },
   },
 
   unmounted() {
+    this.stopCountdown();
     if (this.onWindowFocus) window.removeEventListener('focus', this.onWindowFocus);
     NicoliveProgramService.instance().hidePlaceholder();
   },
@@ -70,6 +89,30 @@ export default defineComponent({
     /** 放送中・テスト中の番組があるときは新規作成できない */
     hasCurrentProgram(): boolean {
       return Boolean(this.summary?.current);
+    },
+
+    /** 予約番組が表示されていて、カウントダウンを動かすべきか */
+    isCountdownActive(): boolean {
+      return !this.hasProgram && Boolean(this.summary?.reserved);
+    },
+
+    /** 予約番組の放送開始までの残り秒数。予約番組がなければ null。開始時刻を過ぎたら 0 */
+    reservedRemainingSeconds(): number | null {
+      const reserved = this.summary?.reserved;
+      if (!reserved) return null;
+      return Math.max(0, reserved.onAirBeginAt - this.nowSec);
+    },
+
+    /** カウントダウンを表示するか (開始まで COUNTDOWN_VISIBLE_SECONDS 以内のときだけ) */
+    isCountdownVisible(): boolean {
+      const remaining = this.reservedRemainingSeconds;
+      return remaining !== null && remaining <= COUNTDOWN_VISIBLE_SECONDS;
+    },
+
+    /** 表示用の残り時間 (例: `29:59`)。予約番組がなければ空文字 */
+    reservedCountdown(): string {
+      const remaining = this.reservedRemainingSeconds;
+      return remaining === null ? '' : formatCountdown(remaining);
     },
 
     isCompactMode(): boolean {
@@ -103,6 +146,37 @@ export default defineComponent({
       }
       const end = DateTime.fromSeconds(item.onAirEndAt).toFormat(fmt);
       return $t('nicolive-program.scheduleSummary.schedule', { start, end });
+    },
+
+    currentSeconds(): number {
+      return Math.floor(NicoliveProgramService.instance().correctedNowMs() / 1000);
+    },
+
+    startCountdown(): void {
+      this.stopCountdown();
+      this.lastExpiredRefreshSec = 0;
+      this.nowSec = this.currentSeconds();
+      this.countdownTimer = setInterval(() => this.tickCountdown(), 1000);
+    },
+
+    stopCountdown(): void {
+      if (this.countdownTimer === null) return;
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+    },
+
+    /**
+     * 毎秒呼ばれる。現在時刻を更新し、予約番組の開始時刻に達したら概要を再取得する
+     * (開始した番組は「放送中」側に移る)。
+     * API の反映が遅れて同じ予約番組が返ってきても連打しないよう、再取得は一定間隔を空ける
+     */
+    tickCountdown(): void {
+      this.nowSec = this.currentSeconds();
+      const reserved = this.summary?.reserved;
+      if (!reserved || this.nowSec < reserved.onAirBeginAt) return;
+      if (this.nowSec - this.lastExpiredRefreshSec < COUNTDOWN_REFRESH_RETRY_SECONDS) return;
+      this.lastExpiredRefreshSec = this.nowSec;
+      this.refreshSummary();
     },
 
     async refreshSummary(): Promise<void> {

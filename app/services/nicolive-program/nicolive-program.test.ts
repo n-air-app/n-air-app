@@ -334,6 +334,87 @@ describe('fetchScheduleSummary', () => {
 
     expect(result).toEqual({ current: null, reserved: null });
   });
+
+  test('番組表が test でも番組情報が reserved なら予約番組として返す', async () => {
+    const instance = prepare([sched('lv1', 'test', 1000)], { lv1: 'reserved' });
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result.current).toBeNull();
+    expect(result.reserved?.nicoliveProgramId).toBe('lv1');
+    expect(result.reserved?.status).toBe('reserved');
+  });
+
+  test('番組表が test で番組情報も test なら現在の番組として返す', async () => {
+    const instance = prepare([sched('lv1', 'test', 1000)], { lv1: 'test' });
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result.current?.nicoliveProgramId).toBe('lv1');
+    expect(result.reserved).toBeNull();
+  });
+
+  test('番組表が reserved でも番組情報が test なら現在の番組として返し、後続の予約番組も探す', async () => {
+    const instance = prepare(
+      [sched('lv1', 'reserved', 100), sched('lv2', 'reserved', 200)],
+      { lv1: 'test', lv2: 'reserved' },
+    );
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result.current?.nicoliveProgramId).toBe('lv1');
+    expect(result.reserved?.nicoliveProgramId).toBe('lv2');
+  });
+
+  test('テスト期間の予約番組と、より遅い予約番組なら早い方を予約として返す', async () => {
+    const instance = prepare(
+      [sched('lv1', 'test', 100), sched('lv2', 'reserved', 200)],
+      { lv1: 'reserved', lv2: 'reserved' },
+    );
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result.current).toBeNull();
+    expect(result.reserved?.nicoliveProgramId).toBe('lv1');
+  });
+
+  const notFound = { ok: false, value: { meta: { status: 404 } }, diag: { httpStatus: 404 } };
+
+  test('番組情報が404(削除済み)の予約番組は除外し、次の予約番組を返す', async () => {
+    const instance = prepare(
+      [sched('lv1', 'reserved', 100), sched('lv2', 'reserved', 200)],
+      { lv2: 'reserved' },
+    );
+    (instance.client.fetchProgram as jest.Mock).mockImplementation(async (id: string) =>
+      id === 'lv1' ? notFound : { ok: true, value: { title: `title-${id}`, status: 'reserved' } },
+    );
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result.reserved?.nicoliveProgramId).toBe('lv2');
+  });
+
+  test('削除済みの予約番組しかなければ予約なしになる', async () => {
+    const instance = prepare([sched('lv1', 'reserved')], {});
+    (instance.client.fetchProgram as jest.Mock).mockResolvedValue(notFound);
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result).toEqual({ current: null, reserved: null });
+  });
+
+  test.each([
+    ['5xx', { ok: false, value: { meta: { status: 503 } }, diag: { httpStatus: 503 } }],
+    ['通信失敗', { ok: false, value: new Error('network'), diag: { failureKind: 'network_error' } }],
+  ])('番組情報の取得が%sで失敗しても番組表の情報で表示する', async (_name, failure) => {
+    const instance = prepare([sched('lv1', 'reserved')], {});
+    (instance.client.fetchProgram as jest.Mock).mockResolvedValue(failure);
+
+    const result = await instance.fetchScheduleSummary();
+
+    expect(result.reserved?.nicoliveProgramId).toBe('lv1');
+    expect(result.reserved?.title).toBeUndefined();
+  });
 });
 
 test('fetchProgram:testのときはshowPlaceholderをtrueにする', async () => {
