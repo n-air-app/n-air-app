@@ -26,7 +26,13 @@ if (!patternSource) {
   console.error('--pattern <正規表現> は必須です');
   process.exit(1);
 }
-const pattern = new RegExp(patternSource, 'g');
+let pattern;
+try {
+  pattern = new RegExp(patternSource, 'g');
+} catch (e) {
+  console.error(`--pattern が正規表現として不正です: ${e.message}`);
+  process.exit(1);
+}
 const channel = opt('--channel') || 'unstable';
 const untilPersist = argv.includes('--until-persist');
 const threshold = Number(opt('--threshold')) || 20;

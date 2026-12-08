@@ -65,16 +65,20 @@ let listenTimer = null;
 // 結果を表示し終えたら、接続を閉じ終わるまで待ってから終了する。
 // end() の直後に process.exit() すると FIN を送る前にソケットが破棄され、
 // アプリ側で ECONNRESET が uncaught error として出る。
+let timer = null;
 const finish = (code) => {
   if (finished) return;
   finished = true;
   exitCode = code;
+  clearTimeout(timer);
   socket.end();
+  // 相手が接続を閉じないときの保険。通常は close イベントで先に終了する
+  setTimeout(() => process.exit(exitCode), 3000).unref();
 };
 
-const timer = setTimeout(() => {
+timer = setTimeout(() => {
   console.error('timeout');
-  process.exit(2);
+  finish(2);
 }, timeoutSec * 1000);
 
 let waitingPromiseId = null;
