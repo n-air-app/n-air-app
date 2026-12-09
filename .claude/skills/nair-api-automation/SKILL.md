@@ -95,6 +95,8 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
   3. 全体を `$RPC SettingsService setSettings '"Audio"' "$(cat 書き換えたファイル)"` で渡す。
   - 既存のマイクを無効にすると、ソースが作り直されてミュートなどの設定が失われる。未使用の枠（「デスクトップ音声 2」など）で試すと、ユーザーの設定を触らずに同じ経路を通せる。
 - **シーンコレクションの切り替え:** `SceneCollectionsService collections` で id を調べ、`load "<id>"` で切り替える。`rpc.js` が `timeout` と表示しても切り替えは完了していることがあるので、`activeCollection` や `AudioService getSources` の数で状態を確かめる。実験の前に `%APPDATA%/n-air-app-unstable/SceneCollections/` を `C:/temp/` にコピーしておき、終了後に元のコレクションに戻っていることを確かめる。
+- **ニコ生パネルの状態:** `NicoliveProgramService state` で `programID` / `status`（`test` / `onAir` / `end` など）を読む。`title` などはユーザーの番組情報なので、出力に含めない。
+- **ニコ生パネルを番組の読み込み前に戻す:** `$RPC NicoliveProgramService releaseProgram`。パネル下部の「戻る」と同じ処理で、パネルの state を初期値に戻すだけ（番組自体は終わらない）。UI と違い、テスト中の番組でも確認ダイアログは出ない。N Air で番組を作るとパネルは読み込み済みになるので、「パネル未取得から配信を始める」経路を試すときに使う。
 - **録画:** `StreamingService startRecording` / `stopRecording`。状態は `getModel` の `recordingStatus`（`recording` → `offline`）。保存先は `SettingsService getSettingsFormData '"Output"'` の `FilePath`。ファイルが残るので、ユーザーに削除を伝える。
 - **OBS ログのエラー数を数える:** 最新のログファイルに対して `grep -c "<パターン>"` で、操作の前後の件数を比べる。続けて増えているかは、間を空けて2回数える。
 
