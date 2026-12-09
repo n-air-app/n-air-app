@@ -116,7 +116,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 - 引数の JSON は UTF-8 で渡す。Git Bash から直接書いた日本語や、`node` が出力した UTF-8 をそのまま渡すのは問題ない。危ないのは、途中で Shift_JIS（cp932）のファイルや出力を経由したとき。UTF-8 として読めないバイトが1バイトずつ `U+0080`〜`U+00FF` の文字になって届き、そのまま保存される（例: 「デスクトップ音声 」→ `fXNgbv¹º `）。
 - 迷ったら、日本語を `\uXXXX` のエスケープで書く（例: `'"\u30b2\u30a4\u30f3"'` で「ゲイン」）。
 - 名前を設定・変更する操作の後は、読み直して確かめる。化けた文字は見た目で気づきにくいので、`Buffer.from(name).toString('hex')` で UTF-8 のバイト列を見ると確実（日本語なら `e3`〜`e9` で始まる3バイトが並び、化けていれば `c2 83` のような並びになる）。
-- 化けたソース名の直し方: チャンネルの音声ソース（デスクトップ音声・マイク）は、「設定 > 音声」でいったん無効にして既定に戻すと、正しい名前で付け直される（設定画面を開いて閉じるだけでは、変更がないので直らない）。ただしソースが作り直されてフィルターとミュートが消えるので、先に `SourceFiltersService getFilters "<id>"` と `Source["<id>"] getModel` で控え、後で `SourceFiltersService add` と `AudioSource["<id>"] setMuted` で戻す。`Source["<id>"]` の `setName` で付け直せば作り直さずに済むはずだが、未検証。
+- 化けたソース名の直し方: チャンネルの音声ソース（デスクトップ音声・マイク）は、「設定 > 音声」でいったん無効にして既定に戻すと、正しい名前で付け直される（設定画面を開いて閉じるだけでは直らなかった）。ただしソースが作り直されてフィルターとミュートが消えるので、先に `SourceFiltersService getFilters "<id>"` と `Source["<id>"] getModel` で控え、後で `SourceFiltersService add` と `AudioSource["<id>"] setMuted` で戻す。`Source["<id>"]` の `setName` で付け直せば作り直さずに済むはずだが、未検証。
 
 ### 読み出しの落とし穴
 
