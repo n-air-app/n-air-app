@@ -170,3 +170,85 @@ describe('AudioService: sourceUpdated での reroute_audio 判定', () => {
     expect(sourcesService.getSource).not.toHaveBeenCalled();
   });
 });
+
+describe('AudioService: 音声ソース削除時の volmeter / fader の後始末 (#1596)', () => {
+  function setupInstance() {
+    const sourcesService = makeSourcesServiceMock();
+    setup({ injectee: { SourcesService: sourcesService } });
+
+    const { AudioService } = require('./audio');
+    const instance = AudioService.instance();
+    instance.getSource = jest.fn().mockReturnValue(undefined);
+    instance.getDevices = jest.fn().mockReturnValue([]);
+    instance.init();
+    jest.spyOn(instance, 'REMOVE_AUDIO_SOURCE' as any).mockImplementation(() => {});
+
+    const calls: string[] = [];
+    const volmeter = {
+      detach: jest.fn(() => calls.push('volmeter.detach')),
+      destroy: jest.fn(() => calls.push('volmeter.destroy')),
+    };
+    const fader = {
+      detach: jest.fn(() => calls.push('fader.detach')),
+      destroy: jest.fn(() => calls.push('fader.destroy')),
+    };
+    instance.sourceData = { src1: { volmeter, fader, stream: new Subject() } };
+
+    return { instance, sourcesService, volmeter, fader, calls };
+  }
+
+  test('ソース削除で volmeter と fader を detach してから destroy し、sourceData から消す', () => {
+    const { instance, sourcesService, volmeter, fader, calls } = setupInstance();
+
+    sourcesService.sourceRemoved.next({ sourceId: 'src1', audio: true });
+
+    expect(volmeter.detach).toHaveBeenCalledTimes(1);
+    expect(volmeter.destroy).toHaveBeenCalledTimes(1);
+    expect(fader.detach).toHaveBeenCalledTimes(1);
+    expect(fader.destroy).toHaveBeenCalledTimes(1);
+    expect(calls.indexOf('volmeter.detach')).toBeLessThan(calls.indexOf('volmeter.destroy'));
+    expect(calls.indexOf('fader.detach')).toBeLessThan(calls.indexOf('fader.destroy'));
+    expect(instance.sourceData.src1).toBeUndefined();
+  });
+
+  test('音声が使えなくなる更新(audio: false)でも後始末する', () => {
+    const { instance, sourcesService, volmeter, fader } = setupInstance();
+    instance.getSource = jest.fn().mockReturnValue({ sourceId: 'src1' });
+
+    sourcesService.sourceUpdated.next({
+      sourceId: 'src1',
+      audio: false,
+      muted: false,
+      propertiesManagerType: 'default',
+    });
+
+    expect(volmeter.destroy).toHaveBeenCalledTimes(1);
+    expect(fader.destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('detach が例外を投げても destroy まで進み、削除処理を続ける', () => {
+    const { instance, sourcesService, volmeter, fader } = setupInstance();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    volmeter.detach.mockImplementation(() => {
+      throw new Error('source already destroyed');
+    });
+
+    expect(() => sourcesService.sourceRemoved.next({ sourceId: 'src1', audio: true })).not.toThrow();
+
+    expect(volmeter.destroy).toHaveBeenCalledTimes(1);
+    expect(fader.detach).toHaveBeenCalledTimes(1);
+    expect(fader.destroy).toHaveBeenCalledTimes(1);
+    expect(instance.sourceData.src1).toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  test('sourceData にないソースの削除では何もしない', () => {
+    const { sourcesService, volmeter, fader } = setupInstance();
+
+    sourcesService.sourceRemoved.next({ sourceId: 'other', audio: true });
+
+    expect(volmeter.destroy).not.toHaveBeenCalled();
+    expect(fader.destroy).not.toHaveBeenCalled();
+  });
+});
