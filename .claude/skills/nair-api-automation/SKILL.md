@@ -14,7 +14,7 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAU
    NAIR_ENABLE_TCP_API=1 pnpm start:unstable   # バックグラウンド実行
    ```
    開発ビルド (`pnpm dev`) は常に有効。コマンドラインオプションは存在しない。
-   アプリが起動中だと二重起動できないので、ユーザーに画面から終了してもらい、終了を待ってから起動する。起動後は API が応答するまで待つ（いずれもバックグラウンドで実行する）。
+   アプリが起動中だと二重起動できないので、先に終了させ（API で終了できる。「頻出操作」の「アプリの終了」を参照）、終了を待ってから起動する。起動後は API が応答するまで待つ（いずれもバックグラウンドで実行する）。
    ```bash
    RPC="node ${CLAUDE_SKILL_DIR}/scripts/rpc.js"
    # 終了を待つ: TCP API が応答しなくなり、OBS のバックエンド（obs64.exe）もいなくなるまで
@@ -78,6 +78,22 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 ```
 
 状態になったら配信オフのまま、録画の開始/停止（StreamingService `startRecording` / `stopRecording`）などで止まるかを試す。
+
+## 頻出操作
+
+いずれも `RPC="node ${CLAUDE_SKILL_DIR}/scripts/rpc.js"` を定義してある前提。文字列の引数は JSON なので、シェルでは `'"文字列"'` のように二重に引用する。
+
+- **アプリの終了:** `$RPC WindowsService closeMainWindow`。通常のウィンドウ閉じと同じ経路で、OBS のバックエンドも片付く。プロセスを kill するより安全なので、まずこちらを使う。終了の確認は、起動の節にある `until` ループ（API が応答せず `obs64.exe` もいない状態を待つ）を使う。
+- **現在の状態を見る:** `StreamingService getModel`（`streamingStatus` / `recordingStatus`）、`AudioService getSources`（音声ソースの一覧。数を数えれば増減が分かる）、`SourcesService getSources`。
+- **使い捨ての音声ソース:** `$RPC SourcesService createSource '"vm-test"' '"wasapi_output_capture"'` の結果の `sourceId` を `$RPC SourcesService removeSource "\"$ID\""` で削除する。デスクトップ音声はデバイスを掴まないので、マイクやWebカメラの検証で既存のソースを触りたくないときの代わりになる。
+- **設定 > 音声 の有効化・無効化:** UI と同じ `setSettings` → `removeSource` の経路を通せる。
+  1. `$RPC SettingsService getSettingsFormData '"Audio"'` の結果をファイルに保存する（日本語が含まれるので、Python で読むなら `encoding='utf-8'` を付ける）。
+  2. 最後のサブカテゴリの `parameters` を書き換える。並びは「デスクトップ音声」「デスクトップ音声 2」「マイク」「マイク 2」「マイク 3」の順で、値が `null` なら無効、`'default'` なら既定のデバイス。
+  3. 全体を `$RPC SettingsService setSettings '"Audio"' "$(cat 書き換えたファイル)"` で渡す。
+  - 既存のマイクを無効にすると、ソースが作り直されてミュートなどの設定が失われる。未使用の枠（「デスクトップ音声 2」など）で試すと、ユーザーの設定を触らずに同じ経路を通せる。
+- **シーンコレクションの切り替え:** `SceneCollectionsService collections` で id を調べ、`load "<id>"` で切り替える。`rpc.js` が `timeout` と表示しても切り替えは完了していることがあるので、`activeCollection` や `AudioService getSources` の数で状態を確かめる。実験の前に `%APPDATA%/n-air-app-unstable/SceneCollections/` を `C:/temp/` にコピーしておき、終了後に元のコレクションに戻っていることを確かめる。
+- **録画:** `StreamingService startRecording` / `stopRecording`。状態は `getModel` の `recordingStatus`（`recording` → `offline`）。保存先は `SettingsService getSettingsFormData '"Output"'` の `FilePath`。ファイルが残るので、ユーザーに削除を伝える。
+- **OBS ログのエラー数を数える:** 最新のログファイルに対して `grep -c "<パターン>"` で、操作の前後の件数を比べる。続けて増えているかは、間を空けて2回数える。
 
 ## OBS ログの見方
 
