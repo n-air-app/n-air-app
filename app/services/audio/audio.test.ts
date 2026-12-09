@@ -171,6 +171,59 @@ describe('AudioService: sourceUpdated での reroute_audio 判定', () => {
   });
 });
 
+describe('AudioService: sourceUpdated での muted の同期', () => {
+  function setupInstance() {
+    const sourcesService = makeSourcesServiceMock();
+    setup({ injectee: { SourcesService: sourcesService } });
+
+    const { AudioService } = require('./audio');
+    const instance = AudioService.instance();
+    instance.getDevices = jest.fn().mockReturnValue([]);
+    instance.init();
+    instance.state = { audioSources: { src1: { sourceId: 'src1', muted: false } } };
+    instance.getSource = jest.fn().mockReturnValue({ sourceId: 'src1' });
+    sourcesService.getSource.mockReturnValue({ getObsInput: () => makeObsInput({}) });
+
+    const updateSpy = jest.spyOn(instance, 'UPDATE_AUDIO_SOURCE' as any);
+    const muteChangedSpy = jest.spyOn(instance.muteChanged, 'next');
+
+    return { instance, sourcesService, updateSpy, muteChangedSpy };
+  }
+
+  test('ミュートの変更を AudioService の state に反映する', () => {
+    const { instance, sourcesService, muteChangedSpy } = setupInstance();
+    const updated: any[] = [];
+    instance.audioSourceUpdated.subscribe((s: any) => updated.push({ ...s }));
+
+    sourcesService.sourceUpdated.next({
+      sourceId: 'src1',
+      audio: true,
+      muted: true,
+      propertiesManagerType: 'default',
+    });
+
+    expect(instance.state.audioSources.src1.muted).toBe(true);
+    // audioSourceUpdated の購読者にも更新後の値が届く
+    // (setup() と init() の呼び出しで購読が二重になるため、回数ではなく値を見る)
+    expect(updated.length).toBeGreaterThan(0);
+    expect(updated.every((s) => s.muted === true)).toBe(true);
+    expect(muteChangedSpy).toHaveBeenCalledWith({ sourceId: 'src1', muted: true });
+  });
+
+  test('muted が変わらない更新では state を書き換えない', () => {
+    const { sourcesService, updateSpy } = setupInstance();
+
+    sourcesService.sourceUpdated.next({
+      sourceId: 'src1',
+      audio: true,
+      muted: false,
+      propertiesManagerType: 'default',
+    });
+
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+});
+
 describe('AudioService: 音声ソース削除時の volmeter / fader の後始末 (#1596)', () => {
   function setupInstance() {
     const sourcesService = makeSourcesServiceMock();
