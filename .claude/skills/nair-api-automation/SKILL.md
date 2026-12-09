@@ -89,7 +89,9 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 - **設定 > 音声 の有効化・無効化:** UI と同じ `setSettings` → `removeSource` の経路を通せる。
   1. `$RPC SettingsService getSettingsFormData '"Audio"'` の結果をファイルに保存する（日本語が含まれるので、Python で読むなら `encoding='utf-8'` を付ける）。
   2. 最後のサブカテゴリの `parameters` を書き換える。並びは「デスクトップ音声」「デスクトップ音声 2」「マイク」「マイク 2」「マイク 3」の順で、値が `null` なら無効、`'default'` なら既定のデバイス。
+     - **書き換えたファイルは UTF-8 で書く。** Windows の Python は、`open(..., 'w')` に `encoding` を付けないと Shift_JIS（cp932）で書き出す。そのファイルを手順3で渡すと、各パラメータの `name`（ミキサーに出るソース名）が化けたままシーンコレクションに保存される（下の「日本語を含む引数」を参照）。`json.dump` を既定の `ensure_ascii=True` のまま使えば日本語が `\uXXXX` になるので、文字コードに左右されない。
   3. 全体を `$RPC SettingsService setSettings '"Audio"' "$(cat 書き換えたファイル)"` で渡す。
+  4. `AudioService getSources` でソース名を読み直し、化けていないことを確かめる。
   - 既存のマイクを無効にすると、ソースが作り直されてミュートなどの設定が失われる。未使用の枠（「デスクトップ音声 2」など）で試すと、ユーザーの設定を触らずに同じ経路を通せる。
 - **シーンコレクションの切り替え:** `SceneCollectionsService collections` で id を調べ、`load "<id>"` で切り替える。`rpc.js` が `timeout` と表示しても切り替えは完了していることがあるので、`activeCollection` や `AudioService getSources` の数で状態を確かめる。実験の前に `%APPDATA%/n-air-app-unstable/SceneCollections/` を `C:/temp/` にコピーしておき、終了後に元のコレクションに戻っていることを確かめる。
 - **録画:** `StreamingService startRecording` / `stopRecording`。状態は `getModel` の `recordingStatus`（`recording` → `offline`）。保存先は `SettingsService getSettingsFormData '"Output"'` の `FilePath`。ファイルが残るので、ユーザーに削除を伝える。
@@ -108,3 +110,14 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 - アプリを kill するときは `electron.exe` だけでなく `obs64.exe` / `crashpad_handler.exe` の残存を確認し、PID を個別指定する（Webカメラ等を掴み続けることがある）。
 - ログやコンソール出力にログイントークンが出ることがある。貼り付け・引用しない。
 - 一時ファイルは `C:/temp/` を使う。
+
+### 日本語を含む引数
+
+- 引数の JSON は UTF-8 で渡す。Git Bash から直接書いた日本語や、`node` が出力した UTF-8 をそのまま渡すのは問題ない。危ないのは、途中で Shift_JIS（cp932）のファイルや出力を経由したとき。UTF-8 として読めないバイトが1バイトずつ `U+0080`〜`U+00FF` の文字になって届き、そのまま保存される（例: 「デスクトップ音声 」→ `fXNgbv¹º `）。
+- 迷ったら、日本語を `\uXXXX` のエスケープで書く（例: `'"\u30b2\u30a4\u30f3"'` で「ゲイン」）。
+- 名前を設定・変更する操作の後は、読み直して確かめる。化けた文字は見た目で気づきにくいので、`Buffer.from(name).toString('hex')` で UTF-8 のバイト列を見ると確実（日本語なら `e3`〜`e9` で始まる3バイトが並び、化けていれば `c2 83` のような並びになる）。
+- 化けたソース名の直し方: チャンネルの音声ソース（デスクトップ音声・マイク）は、「設定 > 音声」でいったん無効にして既定に戻すと、正しい名前で付け直される（設定画面を開いて閉じるだけでは直らなかった）。ただしソースが作り直されてフィルターとミュートが消えるので、先に `SourceFiltersService getFilters "<id>"` と `Source["<id>"] getModel` で控え、後で `SourceFiltersService add` と `AudioSource["<id>"] setMuted` で戻す。`Source["<id>"]` の `setName` で付け直せば作り直さずに済むはずだが、未検証。
+
+### 読み出しの落とし穴
+
+- ミュートの状態は `Source["<id>"]` の `getModel` で読む。`AudioSource["<id>"]` の `getModel` や `AudioService getSourcesForCurrentScene` の `muted` は、ソースを登録したときの値のまま更新されない（`setMuted` の後も古い値が返る）。
