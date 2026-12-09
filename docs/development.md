@@ -152,7 +152,7 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 | `pnpm run compile:production` | 本番用ビルド（webpack production モード）                     |
 | `pnpm run watch`              | ウォッチモード（変更時に自動再ビルド）                        |
 | `pnpm start`                  | アプリ起動（バージョンに応じて stable / unstable を自動選択） |
-| `pnpm dev`                    | webpack devServer + Electron を同時起動（HMR 有効）           |
+| `pnpm dev`                    | webpack devServer を起動し、接続できるようになってから Electron を起動（HMR 有効） |
 
 ### テスト・品質
 
