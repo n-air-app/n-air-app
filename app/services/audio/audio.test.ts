@@ -177,9 +177,9 @@ describe('AudioService: sourceUpdated での muted の同期', () => {
     setup({ injectee: { SourcesService: sourcesService } });
 
     const { AudioService } = require('./audio');
+    // instance() の時点で init() が走り購読されるので、ここで init() は呼ばない(購読が二重になる)
     const instance = AudioService.instance();
     instance.getDevices = jest.fn().mockReturnValue([]);
-    instance.init();
     instance.state = { audioSources: { src1: { sourceId: 'src1', muted: false } } };
     instance.getSource = jest.fn().mockReturnValue({ sourceId: 'src1' });
     sourcesService.getSource.mockReturnValue({ getObsInput: () => makeObsInput({}) });
@@ -204,9 +204,8 @@ describe('AudioService: sourceUpdated での muted の同期', () => {
 
     expect(instance.state.audioSources.src1.muted).toBe(true);
     // audioSourceUpdated の購読者にも更新後の値が届く
-    // (setup() と init() の呼び出しで購読が二重になるため、回数ではなく値を見る)
-    expect(updated.length).toBeGreaterThan(0);
-    expect(updated.every((s) => s.muted === true)).toBe(true);
+    expect(updated).toEqual([{ sourceId: 'src1', muted: true }]);
+    expect(muteChangedSpy).toHaveBeenCalledTimes(1);
     expect(muteChangedSpy).toHaveBeenCalledWith({ sourceId: 'src1', muted: true });
   });
 
