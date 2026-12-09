@@ -28,8 +28,10 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAU
    - `rpc.js` は既定で TCP (127.0.0.1:28194) に接続する。`ECONNREFUSED` なら TCP API が無効（またはアプリ未起動）。
    - 環境変数 `RPC_PIPE=1` を付けると、名前付きパイプ `\\.\pipe\n-air-app` に接続する。パイプは設定でオフのことがあり、その場合は `ENOENT` になる（TCP が有効でも起こる）。`ENOENT` が出たら、TCP に切り替えて試す。
 3. 配信を伴う実験は、ユーザーに番組を作ってもらい、**実際に配信状態になること**を事前に伝える。
-   - 番組が終わっていても、`startStreaming` は成功し `streamingStatus` は `live` になる。実際には接続の約6秒後にサーバー側から切断され（OBS ログの `RTMP send error 10054` と `Disconnected from`）、OBS が再接続を繰り返す。`live` だけでは配信できているか判断できない。
-   - 長い実験の途中で番組が終わることがある。`stream-cycle.js` は切断を検知すると止まるので、そのときは番組を作り直してもらう。
+   - API の `startStreaming` / `toggleStreaming` は配信開始ボタンと同じ経路を通る（番組の取得、ストリームキーの更新、ニコ生パネルの更新）。番組がなければ配信は始まらず、アプリに「番組がありません」のダイアログ（配信できるチャンネルがあれば番組選択ウィンドウ）が出て、`offline` のまま止まる。ダイアログはユーザーに閉じてもらう。
+   - 配信中に番組が終わると、サーバー側から切断され（OBS ログの `RTMP send error 10054` と `Disconnected from`）、OBS が再接続を繰り返す。`live` だけでは配信できているか判断できない。
+   - 長い実験の途中で番組が終わることがある。`stream-cycle.js` は切断を検知するか、配信が始まらなければ止まるので、そのときは番組を作り直してもらう。
+   - `stopStreaming` は配信していなければ何もしない。`toggleStreaming` は配信していなければ開始するので、停止には使わない。
 
 ## 使い方
 
@@ -57,6 +59,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "audio is lagging"
 - `stream-cycle.js` のオプション: `--pattern <正規表現>`（必須）、`--channel unstable|stable`（読む OBS ログの場所。既定 unstable）、`--until-persist`、`--threshold <n>`（停止後に続くと判断する行数。既定 20）、`--ignore-disconnect`（切断があっても続ける）。
 - 出力の `startMatch` は開始後10秒、`afterStop` は停止後5秒、`stillMatch` はその後3秒の増加行数。`disconnected` はそのサイクル中にサーバー側から切断された回数。
 - 切断があったサイクルでは結果を信用せず、`DISCONNECTED` を出して終了コード3で止まる。切断そのものを調べるときだけ `--ignore-disconnect` を付ける。
+- 60秒待っても `live` にならなければ、停止を呼ばずに `NOT_LIVE` を出して終了コード4で止まる。
 - 1サイクル約40秒。回数が多いときはバックグラウンドで実行し、完了通知を待つ。
 
 ## API で何ができるか
