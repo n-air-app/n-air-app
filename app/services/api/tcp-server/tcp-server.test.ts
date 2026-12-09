@@ -171,24 +171,24 @@ describe('TcpServerService', () => {
     });
   });
 
-  describe('onConnectionHandler / クロスプロトコル攻撃の遮断', () => {
-    function createSocket() {
-      const handlers: Record<string, Function> = {};
-      return {
-        writable: true,
-        remoteAddress: '127.0.0.1',
-        on: jest.fn((event: string, cb: Function) => {
-          handlers[event] = cb;
-        }),
-        write: jest.fn(),
-        destroy: jest.fn(),
-        end: jest.fn(),
-        emit(event: string, ...args: any[]) {
-          handlers[event]?.(...args);
-        },
-      };
-    }
+  function createSocket() {
+    const handlers: Record<string, Function> = {};
+    return {
+      writable: true,
+      remoteAddress: '127.0.0.1',
+      on: jest.fn((event: string, cb: Function) => {
+        handlers[event] = cb;
+      }),
+      write: jest.fn(),
+      destroy: jest.fn(),
+      end: jest.fn(),
+      emit(event: string, ...args: any[]) {
+        handlers[event]?.(...args);
+      },
+    };
+  }
 
+  describe('onConnectionHandler / クロスプロトコル攻撃の遮断', () => {
     test('HTTP メソッド行で始まるデータを受けたら即座に socket を破棄し、以降処理しない', () => {
       const socket = createSocket();
       jest.spyOn(instance, 'isLocalClient').mockReturnValue(true);
@@ -271,6 +271,37 @@ describe('TcpServerService', () => {
       const sent = JSON.parse((socket.write.mock.calls[0][0] as string).trim());
       expect(sent.id).toBe('42');
       expect(JSON.stringify(sent.error)).not.toContain('sensitive internal detail');
+    });
+  });
+
+  describe('onConnectionHandler / ソケットエラー', () => {
+    function errorWithCode(code: string) {
+      return Object.assign(new Error(code), { code });
+    }
+
+    test.each(['EPIPE', 'ERR_STREAM_WRITE_AFTER_END', 'ECONNRESET', 'ECONNABORTED'])(
+      '%s はクライアントの切断として扱い、例外にしない',
+      (code) => {
+        const socket = createSocket();
+        jest.spyOn(instance, 'isLocalClient').mockReturnValue(true);
+        const debug = jest.spyOn(console, 'debug').mockImplementation(() => {});
+
+        instance.onConnectionHandler(socket, { type: 'tcp' });
+        expect(Object.keys(instance.clients)).toHaveLength(1);
+
+        expect(() => socket.emit('error', errorWithCode(code))).not.toThrow();
+        expect(instance.clients).toEqual({});
+        debug.mockRestore();
+      },
+    );
+
+    test('想定外のエラーは従来どおり例外にする', () => {
+      const socket = createSocket();
+      jest.spyOn(instance, 'isLocalClient').mockReturnValue(true);
+
+      instance.onConnectionHandler(socket, { type: 'tcp' });
+
+      expect(() => socket.emit('error', errorWithCode('EUNKNOWN'))).toThrow('EUNKNOWN');
     });
   });
 
