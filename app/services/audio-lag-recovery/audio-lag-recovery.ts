@@ -46,9 +46,12 @@ const MAX_TOTAL_BUMP_MS = 1000;
 const MAX_REPORTS_PER_SESSION = 5;
 
 async function findLatestLogFile(logDir: string): Promise<string | null> {
-  // OSN のログのファイル名は 'yyyy-mm-dd hh-mm-ss.txt' なので、名前順の最後が最新
-  const files = (await fs.promises.readdir(logDir)).filter((f) => f.endsWith('.txt')).sort();
-  const latest = files.pop();
+  // OSN のログのファイル名は 'yyyy-mm-dd hh-mm-ss.txt' なので、名前が最大のものが最新。
+  // 毎秒呼ぶので、並べ替えずに1回なめて最大を求める
+  let latest: string | null = null;
+  for (const f of await fs.promises.readdir(logDir)) {
+    if (f.endsWith('.txt') && (latest === null || f > latest)) latest = f;
+  }
   return latest ? path.join(logDir, latest) : null;
 }
 
@@ -93,12 +96,16 @@ export class AudioLagRecoveryService extends Service {
       const latest = await findLatestLogFile(this.logDir);
       if (!latest) return;
       if (latest !== this.logFile) {
-        // OBS が起動し直すと新しいログファイルになる
+        // OBS が起動し直すと新しいログファイルになる。OBS 側のソースも作り直されて
+        // 上げた同期オフセットは失われるので、ソースごとの記録も捨てる
         this.logFile = latest;
         this.position = 0;
         this.decoder = new StringDecoder('utf8');
         this.splitter.reset();
         this.detector.reset();
+        this.bumps.clear();
+        this.recoveries.clear();
+        this.gaveUp.clear();
       }
 
       const { size } = await fs.promises.stat(latest);
