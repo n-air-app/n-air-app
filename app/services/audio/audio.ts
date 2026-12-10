@@ -124,6 +124,12 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
         return;
       }
 
+      // muted の正は SourcesService の state だが、AudioService の state にも登録時の値を複製している。
+      // AudioSource.getModel()(外部APIの戻り値もこれ)は複製側が優先されるため、ここで同期する
+      if (audioSource && useAudio && this.state.audioSources[source.sourceId].muted !== source.muted) {
+        this.UPDATE_AUDIO_SOURCE(source.sourceId, { muted: source.muted });
+      }
+
       this.audioSourceUpdated.next(this.state.audioSources[source.sourceId]);
 
       if (audioSource && useAudio) {
