@@ -14,5 +14,8 @@
   "mixer": "Mixer",
   "mute": "Mute",
   "unmute": "Unmute",
-  "mixerTooltip": "Monitor audio levels. If the bars are moving you are outputting audio."
+  "mixerTooltip": "Monitor audio levels. If the bars are moving you are outputting audio.",
+  "lagRecoveryGaveUpMessage": "Audio from \"{name}\" may not be included in your stream or recording",
+  "lagRecoveryGaveUpDetail": "N Air could not fix the audio delay automatically. Restarting N Air will fix it.\nRestarting while streaming or recording will stop the stream or recording.",
+  "lagRecoveryRestart": "Restart"
 }

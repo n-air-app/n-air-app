@@ -13,18 +13,23 @@
  * - 警告のたびの再始動で音声の配置がやり直されるので、上げた同期オフセットはすぐに反映される
  * - AudioService の state は変えないので、シーンコレクションには保存されず、再起動で元の値に戻る
  * - 代わりに、そのソースの音は上げた分だけ遅れる
- * 発生したことは Sentry に warning で送る (ユーザーへの通知はしない)。
+ * 発生したことは Sentry に warning で送る。戻せたときはユーザーに知らせない。
+ * 上げる量が上限を超えて戻せなかったときは、そのソースの音が配信・録画に乗らないままになるので、
+ * ダイアログで知らせて再起動を勧める (ソースを作り直さない限り、遅れの元は消えないため)。
  */
 import fs from 'fs';
 import path from 'path';
 
 import * as remote from '@electron/remote';
+import { AppService } from 'services/app';
 import { AudioService } from 'services/audio';
 import { Inject } from 'services/core/injector';
 import { Service } from 'services/core/service';
 import { InitAfter } from 'services/core/service-initialization-observer';
+import { $t } from 'services/i18n';
 import { SourcesService } from 'services/sources';
 import { StreamingService } from 'services/streaming';
+import { WindowsService } from 'services/windows';
 import { StringDecoder } from 'string_decoder';
 import { SentryReport } from 'util/sentry-report';
 
@@ -51,6 +56,8 @@ async function findLatestLogFile(logDir: string): Promise<string | null> {
 export class AudioLagRecoveryService extends Service {
   @Inject() private sourcesService: SourcesService;
   @Inject() private streamingService: StreamingService;
+  @Inject() private windowsService: WindowsService;
+  @Inject() private appService: AppService;
 
   private logDir = path.join(remote.app.getPath('userData'), 'node-obs', 'logs');
   private logFile: string | null = null;
@@ -146,6 +153,9 @@ export class AudioLagRecoveryService extends Service {
       this.gaveUp.add(sourceId);
       console.warn('AudioLagRecoveryService: gave up recovering lagging audio source', report);
       this.report('give-up', 'audio lagging source could not be recovered', report);
+      this.notifyGaveUp(source.name).catch((e) => {
+        console.warn('AudioLagRecoveryService: failed to show dialog', e);
+      });
       return;
     }
 
@@ -164,9 +174,37 @@ export class AudioLagRecoveryService extends Service {
     this.report('recover', 'audio lagging source recovered by sync offset', report);
   }
 
+  private getDialogParent(): Electron.BrowserWindow {
+    if (this.windowsService.isChildWindowShown()) {
+      const child = this.windowsService.getWindow('child');
+      if (child) return child;
+    }
+    return this.windowsService.getWindow('main') ?? remote.getCurrentWindow();
+  }
+
+  /** 戻せなかったソースを知らせ、再起動を勧める。配信中なら止まることも伝え、既定は「後で」にする */
+  private async notifyGaveUp(sourceName: string) {
+    const choice = await remote.dialog.showMessageBox(this.getDialogParent(), {
+      type: 'warning',
+      buttons: [$t('audio.lagRecoveryRestart'), $t('common.later')],
+      title: $t('common.confirm'),
+      message: $t('audio.lagRecoveryGaveUpMessage', { name: sourceName }),
+      detail: $t('audio.lagRecoveryGaveUpDetail'),
+      noLink: true,
+      cancelId: 1,
+      defaultId: 1,
+    });
+    if (choice.response === 0) {
+      this.appService.relaunch();
+    }
+  }
+
   private report(kind: 'recover' | 'give-up', message: string, report: Record<string, unknown>) {
-    if (this.reportCount >= MAX_REPORTS_PER_SESSION) return;
-    this.reportCount += 1;
+    // 戻せなかったときはソースごとに1回だけなので、件数の上限にかかわらず送る
+    if (kind === 'recover') {
+      if (this.reportCount >= MAX_REPORTS_PER_SESSION) return;
+      this.reportCount += 1;
+    }
     const state = this.streamingService.state;
     SentryReport.message('AudioLagRecoveryService', kind, message, {
       level: 'warning',
