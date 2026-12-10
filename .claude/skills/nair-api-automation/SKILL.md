@@ -143,4 +143,4 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 
 ### 読み出しの落とし穴
 
-- ミュートの状態は `Source["<id>"]` の `getModel` で読む。`AudioSource["<id>"]` の `getModel` や `AudioService getSourcesForCurrentScene` の `muted` は、ソースを登録したときの値のまま更新されない（`setMuted` の後も古い値が返る）。
+- ミュートの状態は `Source["<id>"]` の `getModel`、`AudioSource["<id>"]` の `getModel`、`AudioService getSourcesForCurrentScene` のどれで読んでも同じ値になる。ただし #1602 より前のビルド（それ以前のリリース版など）では、`AudioSource` 側の `muted` がソースを登録したときの値のまま更新されない（`setMuted` の後も古い値が返る）。古いビルドが相手なら `Source["<id>"]` の `getModel` で読む。
