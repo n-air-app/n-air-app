@@ -174,7 +174,7 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   /**
    * ミリ秒を POSIX の timespec と同じ形(nsec は常に 0 以上)に変換する。
    * 負の値は sec を負側に丸め(floor)、nsec で残りを補う(例: -50ms → { sec: -1, nsec: 950000000 })。
-   * 小数のミリ秒は切り捨てる。
+   * 小数のミリ秒は Math.floor で負の無限大方向に切り捨てる(例: 1.9ms → 1ms、-0.5ms → -1ms)。
    */
   static msToTimeSpec(ms: number): obs.ITimeSpec {
     const wholeMs = Math.floor(ms);
