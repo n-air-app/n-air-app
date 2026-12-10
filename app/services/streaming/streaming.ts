@@ -167,10 +167,12 @@ export class StreamingService
   }
 
   /**
+   * 配信中なら停止する。配信していなければ何もしない(toggleStreaming と違い開始はしない)
    * @deprecated Use toggleStreaming instead
    */
   stopStreaming() {
-    this.toggleStreaming();
+    if (this.state.streamingStatus === EStreamingState.Offline) return;
+    this.toggleObsStreaming();
   }
 
   private async showNotBroadcastingMessageBoxForNicolive(
@@ -227,7 +229,7 @@ export class StreamingService
     );
 
     if (this.isStreaming) {
-      this.toggleStreaming();
+      this.toggleObsStreaming();
       return;
     }
 
@@ -413,10 +415,30 @@ export class StreamingService
       }
     }
     this.streamingStartInProgress = false;
-    this.toggleStreaming();
+    this.toggleObsStreaming();
   }
 
+  /**
+   * 配信の開始/停止(外部API用)
+   *
+   * 配信していなければ、配信開始ボタンと同じ経路(toggleStreamingAsync)で開始する。
+   * 番組の取得、ストリームキーの更新、ニコ生パネルの更新を経由するため、
+   * 外部ツールから開始しても古いストリームキーで配信しない。
+   * 配信中なら停止する。
+   */
   toggleStreaming() {
+    if (this.state.streamingStatus === EStreamingState.Offline) {
+      void this.toggleStreamingAsync();
+      return;
+    }
+    this.toggleObsStreaming();
+  }
+
+  /**
+   * OBS の配信を直接開始/停止する。開始時は番組の取得やストリームキーの更新をしないので、
+   * 準備を済ませた呼び出し元(toggleStreamingAsync、最適化ダイアログ)や停止だけで使う。
+   */
+  toggleObsStreaming() {
     if (this.state.streamingStatus === EStreamingState.Offline) {
       const shouldConfirm = this.settingsService.state.General.WarnBeforeStartingStream;
       const confirmText = $t('streaming.startStreamingConfirm');
@@ -588,10 +610,10 @@ export class StreamingService
           });
         } else {
           this.settingsService.optimizeForNiconico(settings.best);
-          this.toggleStreaming();
+          this.toggleObsStreaming();
         }
       } else {
-        this.toggleStreaming();
+        this.toggleObsStreaming();
       }
     } catch (e) {
       // 呼び出し元(toggleStreamingAsync)でも catch するが、二重の安全策としてここでも捕捉し
