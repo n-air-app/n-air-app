@@ -60,7 +60,7 @@ export default defineComponent({
       if (this.isRecording) return;
       this.isStarting = true;
       SettingsService.instance().optimizeForNiconico(this.settings.best);
-      StreamingService.instance().toggleStreaming();
+      StreamingService.instance().toggleObsStreaming();
       WindowsService.instance().closeChildWindow();
     },
     skip() {
@@ -68,7 +68,7 @@ export default defineComponent({
       if (!this.isRecording && this.doNotShowAgain.value) {
         CustomizationService.instance().setOptimizeForNiconico(false);
       }
-      StreamingService.instance().toggleStreaming();
+      StreamingService.instance().toggleObsStreaming();
       WindowsService.instance().closeChildWindow();
     },
   },

@@ -91,6 +91,14 @@ try {
     const c0 = count();
     rpc('startStreaming');
     const ok = await waitFor('live');
+    if (!ok) {
+      // 配信していないときに stopStreaming を呼ぶと、古いアプリでは配信の開始になる
+      console.log(
+        `NOT_LIVE: cycle${i} で配信が始まりませんでした（status=${st()}）。` +
+          '番組があるか、アプリにダイアログが出ていないか確認してください',
+      );
+      process.exit(4);
+    }
     await sleep(10000);
     const c1 = count();
     rpc('stopStreaming');

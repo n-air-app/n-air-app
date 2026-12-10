@@ -23,13 +23,20 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAU
    NAIR_ENABLE_TCP_API=1 pnpm start:unstable > C:/temp/app.log 2>&1 &
    until $RPC StreamingService getModel 2>/dev/null | grep -q streamingStatus; do sleep 3; done
    ```
+   別のブランチで確かめるときは、ブランチを切り替えたうえで、終了 → `pnpm run compile` → 終了を待つ → 起動、の順で入れ替える。起動中のアプリは前のビルドのまま動き続ける。
 2. すでに起動済みのアプリなら、設定画面「一般」タブの「TCP API を有効にする」をユーザーにオンにしてもらう（再起動不要）。
    - 127.0.0.1:28194 は認証なし。使い終わったらオフに戻すよう伝える（環境変数で起動した場合は終了で解除される）。
    - `rpc.js` は既定で TCP (127.0.0.1:28194) に接続する。`ECONNREFUSED` なら TCP API が無効（またはアプリ未起動）。
    - 環境変数 `RPC_PIPE=1` を付けると、名前付きパイプ `\\.\pipe\n-air-app` に接続する。パイプは設定でオフのことがあり、その場合は `ENOENT` になる（TCP が有効でも起こる）。`ENOENT` が出たら、TCP に切り替えて試す。
 3. 配信を伴う実験は、ユーザーに番組を作ってもらい、**実際に配信状態になること**を事前に伝える。
-   - 番組が終わっていても、`startStreaming` は成功し `streamingStatus` は `live` になる。実際には接続の約6秒後にサーバー側から切断され（OBS ログの `RTMP send error 10054` と `Disconnected from`）、OBS が再接続を繰り返す。`live` だけでは配信できているか判断できない。
-   - 長い実験の途中で番組が終わることがある。`stream-cycle.js` は切断を検知すると止まるので、そのときは番組を作り直してもらう。
+   - API の `startStreaming` / `toggleStreaming` は配信開始ボタンと同じ経路を通る（番組の取得、ストリームキーの更新、ニコ生パネルの更新）。番組がなければ配信は始まらず、アプリに「番組がありません」のダイアログ（配信できるチャンネルがあれば番組選択ウィンドウ）が出て、`offline` のまま止まる。ダイアログはユーザーに閉じてもらう。
+   - 配信中に番組が終わると、サーバー側から切断され（OBS ログの `RTMP send error 10054` と `Disconnected from`）、OBS が再接続を繰り返す。`live` だけでは配信できているか判断できない。
+   - 長い実験の途中で番組が終わることがある。`stream-cycle.js` は切断を検知するか、配信が始まらなければ止まるので、そのときは番組を作り直してもらう。
+   - `stopStreaming` は配信していなければ何もしない。`toggleStreaming` は配信していなければ開始するので、停止には使わない。
+   - API からの配信開始が、アプリのダイアログで止まることがある。
+     - 「配信開始前に確認」の設定（`SettingsService state` の `General.WarnBeforeStartingStream`）がオンだと、確認ダイアログが出る。停止側は `WarnBeforeStoppingStream`。
+     - ニコニコ向けの最適化ダイアログは、設定が番組に最適な値と違い、かつ `CustomizationService state` の `showOptimizationDialogForNiconico` がオンのときに出る。最適化済みなら出ない。ダイアログの経路を試すときは、ユーザーに設定の「出力」で映像ビットレートをずらしてもらう（「最適化して配信開始」で元に戻る。「スキップ」で「次回から表示しない」を付けると最適化そのものがオフになるので付けない）。
+     - 自動で繰り返す前に、これらの設定を読んで、ダイアログが出ない状態か確かめる。
 
 ## 使い方
 
@@ -57,6 +64,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "audio is lagging"
 - `stream-cycle.js` のオプション: `--pattern <正規表現>`（必須）、`--channel unstable|stable`（読む OBS ログの場所。既定 unstable）、`--until-persist`、`--threshold <n>`（停止後に続くと判断する行数。既定 20）、`--ignore-disconnect`（切断があっても続ける）。
 - 出力の `startMatch` は開始後10秒、`afterStop` は停止後5秒、`stillMatch` はその後3秒の増加行数。`disconnected` はそのサイクル中にサーバー側から切断された回数。
 - 切断があったサイクルでは結果を信用せず、`DISCONNECTED` を出して終了コード3で止まる。切断そのものを調べるときだけ `--ignore-disconnect` を付ける。
+- 60秒待っても `live` にならなければ、停止を呼ばずに `NOT_LIVE` を出して終了コード4で止まる。
 - 1サイクル約40秒。回数が多いときはバックグラウンドで実行し、完了通知を待つ。
 
 ## API で何ができるか
@@ -67,6 +75,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "audio is lagging"
 - **呼べる相手:** `app/app-services.ts` から export されているサービスとヘルパーのすべて（`app/services-manager.ts` の `getResource`）。ヘルパーは `Name[JSON の引数]` で指定する（例: `Scene["<sceneId>"]`、`Source["<sourceId>"]`、`AudioSource["<sourceId>"]`。`SceneItem` は戻り値の `resourceId` をそのまま使う）。
 - **呼べるメソッド:** まず各サービスの `*-api.ts`（公開インターフェース）を見る。ただし実際には、インスタンスにある関数ならどれでも呼べる（`app/services/api/rpc-api.ts`）。内部用のメソッドは副作用や前提条件があるので、呼ぶ前に実装を読む。
 - **プロパティ:** 関数でない名前を `method` に指定すると、その値が返る（例: `ScenesService activeScene`、`SceneCollectionsService activeCollection`）。
+- **state の読み出し:** `getModel` を持たないサービスもある（例: `NicoliveProgramService getModel` は `METHOD_NOT_FOUND`）。その場合は `state` プロパティを読む（`NicoliveProgramService state`、`CustomizationService state`、`SettingsService state` など）。
 - **戻り値の種類:** Promise は `PROMISE`、RxJS の Observable は `STREAM` になる。`rpc.js` はどちらにも対応している（上の使い方を参照）。
 
 ## 使用例: #1582（ボイスチェンジャーの "audio is lagging"）
@@ -94,8 +103,22 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
   4. `AudioService getSources` でソース名を読み直し、化けていないことを確かめる。
   - 既存のマイクを無効にすると、ソースが作り直されてミュートなどの設定が失われる。未使用の枠（「デスクトップ音声 2」など）で試すと、ユーザーの設定を触らずに同じ経路を通せる。
 - **シーンコレクションの切り替え:** `SceneCollectionsService collections` で id を調べ、`load "<id>"` で切り替える。`rpc.js` が `timeout` と表示しても切り替えは完了していることがあるので、`activeCollection` や `AudioService getSources` の数で状態を確かめる。実験の前に `%APPDATA%/n-air-app-unstable/SceneCollections/` を `C:/temp/` にコピーしておき、終了後に元のコレクションに戻っていることを確かめる。
+- **ニコ生パネルの状態:** `NicoliveProgramService state` で `programID` / `status`（`test` / `onAir` / `end` など）を読む。`title` などはユーザーの番組情報なので、出力に含めない。
+  - N Air で番組を作ると、読み込み済み（`programID` あり、`status: test`）になる。
+  - アプリの起動直後は未読み込み（`programID` が空、`status: end`）。
+  - 番組を終了すると、`programID` は残ったまま `status: end` になる。
+- **ニコ生パネルを番組の読み込み前に戻す:** `$RPC NicoliveProgramService releaseProgram`。パネル下部の「戻る」と同じ処理で、パネルの state を初期値に戻すだけ（番組自体は終わらない）。UI と違い、テスト中の番組でも確認ダイアログは出ない。N Air で番組を作るとパネルは読み込み済みになるので、「パネル未取得から配信を始める」経路を試すときに使う。
 - **録画:** `StreamingService startRecording` / `stopRecording`。状態は `getModel` の `recordingStatus`（`recording` → `offline`）。保存先は `SettingsService getSettingsFormData '"Output"'` の `FilePath`。ファイルが残るので、ユーザーに削除を伝える。
 - **OBS ログのエラー数を数える:** 最新のログファイルに対して `grep -c "<パターン>"` で、操作の前後の件数を比べる。続けて増えているかは、間を空けて2回数える。
+- **ユーザーの手動操作を記録する:** ボタン操作など UI の確認はユーザーにしてもらい、状態の記録はこちらでする。状態を読んで、変わったときだけ1行出すループを Monitor で動かすと、操作のたびに通知が届く。読む項目（パネルの状態、`AudioService getSourcesForCurrentScene` の `muted`、OBS ログの `Disconnected from` の数など）は確認内容に合わせて足す。
+  ```bash
+  prev=""; while true; do
+    cur=$($RPC StreamingService getModel 2>/dev/null | grep -o '"streamingStatus":"[a-z]*"')
+    [ "$cur" != "$prev" ] && { echo "$(date +%H:%M:%S) $cur"; prev=$cur; }
+    sleep 2
+  done
+  ```
+  ダイアログが出たかなど、API から見えないことはユーザーに聞く。
 
 ## OBS ログの見方
 
