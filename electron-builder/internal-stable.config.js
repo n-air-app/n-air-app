@@ -8,7 +8,7 @@ if (!process.env.INTERNAL_PUBLISH_URL) {
 }
 
 config.productName += '(社内版)';
-config.publish.url = `${process.env.INTERNAL_PUBLISH_URL}/windows`;
+if (config.publish) config.publish.url = `${process.env.INTERNAL_PUBLISH_URL}/windows`;
 config.extraMetadata.buildProductName = config.productName;
 
 // dev-hosts.json が存在する場合は自動的にdev-hosts対応ビルドにする

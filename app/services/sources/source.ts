@@ -2,7 +2,7 @@ import { TObsFormData } from 'components/obs/inputs/ObsInput';
 import cloneDeep from 'lodash/cloneDeep';
 import isEqual from 'lodash/isEqual';
 import Utils from 'services/utils';
-import { assertIsDefined } from 'util/properties-type-guards';
+import { assertIsDefined, isButtonProperty } from 'util/properties-type-guards';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 
 import * as obs from '../../../obs-api';
@@ -17,7 +17,6 @@ import {
   TPropertiesManager,
   TSourceType,
 } from './index';
-import { releaseStaleMediaCache } from './media-cache-workaround'; // TODO(#1579): 回避策の削除時にあわせて消す
 
 @ServiceHelper()
 export class Source implements ISourceApi {
@@ -127,12 +126,6 @@ export class Source implements ISourceApi {
   setPropertiesFormData(properties: TObsFormData) {
     const manager = this.sourcesService.propertiesManagers[this.sourceId].manager;
     manager.setPropertiesFormData(properties);
-    // TODO(#1579): OSN 専用の暫定回避策 (issue #1574)。公式 OBS ベースのブリッジを取り込むときに削除する
-    releaseStaleMediaCache(this.getObsInput(), () => {
-      // 一時的に変えた再生速度を戻したことをプロパティ画面などに反映させる
-      const source = this.sourcesService.getSource(this.sourceId);
-      if (source) this.sourcesService.sourceUpdated.next(source.getModel());
-    });
     this.sourcesService.sourceUpdated.next(this.state);
   }
 
@@ -175,7 +168,8 @@ export class Source implements ISourceApi {
    */
   refresh() {
     const obsInput = this.getObsInput();
-    (obsInput.properties.get('refreshnocache') as obs.IButtonProperty).buttonClicked(obsInput);
+    const property = obsInput.properties?.get('refreshnocache');
+    if (property && isButtonProperty(property)) property.buttonClicked(obsInput);
   }
 
   /**

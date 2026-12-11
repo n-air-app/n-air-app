@@ -5,9 +5,10 @@
       "type": "node",
       "request": "launch",
       "name": "Launch",
-      "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/electron.cmd",
-      "runtimeArgs": [".", "--remote-debugging-port=9222"],
-      "cwd": "${workspaceRoot}",
+      "program": "${workspaceFolder}/bin/start-bridge.js",
+      "args": ["unstable", "--", "--remote-debugging-port=9222"],
+      "autoAttachChildProcesses": true,
+      "cwd": "${workspaceFolder}",
       "env": {
         "ELECTRON_ENABLE_LOGGING": "true",
         "ELECTRON_ENABLE_STACK_DUMPING": "true",

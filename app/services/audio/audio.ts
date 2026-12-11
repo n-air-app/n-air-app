@@ -5,7 +5,7 @@ import {
   IObsNumberInputValue,
   TObsFormData,
 } from 'components/obs/inputs/ObsInput';
-import { debounceTime, EMPTY, filter, merge, Observable, Subject } from 'rxjs';
+import { EMPTY, Observable, Subject } from 'rxjs';
 import { InitAfter, Inject, mutation, ServiceHelper, StatefulService } from 'services/core';
 import { $t } from 'services/i18n';
 import { ScenesService } from 'services/scenes';
@@ -13,6 +13,7 @@ import { isNoAudioPropertiesManagerType, ISource, Source, SourcesService, TSourc
 import Utils, { uuidv4 } from 'services/utils';
 import { WindowsService } from 'services/windows';
 import { getKeys } from 'util/getKeys';
+import { isListProperty } from 'util/properties-type-guards';
 
 import * as obs from '../../../obs-api';
 
@@ -60,26 +61,6 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     obs.NodeObs.RegisterVolmeterCallback((objs: obs.IObsVolmeterCallbackInfo[]) =>
       this.handleVolmeterCallback(objs),
     );
-
-    (() => {
-      // Debug logging: log audio devices 1 second after audio source changes
-      const audioSourceAdded = this.sourcesService.sourceAdded.pipe(
-        filter((sourceModel) => {
-          const source = this.sourcesService.getSource(sourceModel.sourceId);
-          if (!source) return false;
-          return source.audio && !isNoAudioPropertiesManagerType(source.propertiesManagerType);
-        }),
-      );
-      const audioSourceRemoved = this.sourcesService.sourceRemoved.pipe(
-        filter((source) => !!source && source.audio),
-      );
-
-      merge(audioSourceAdded, this.audioSourceUpdated, audioSourceRemoved)
-        .pipe(debounceTime(1000))
-        .subscribe(() => {
-          console.log('[AudioService] Audio devices:', this.getDevices());
-        });
-    })(); // DEBUG
 
     this.sourcesService.sourceAdded.subscribe((sourceModel) => {
       const source = this.sourcesService.getSource(sourceModel.sourceId);
@@ -138,7 +119,7 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     });
 
     this.sourcesService.sourceRemoved.subscribe((source) => {
-      if (source.audio) this.removeAudioSource(source.sourceId);
+      this.removeAudioSource(source.sourceId);
     });
     this.scenesService.sceneSwitched.subscribe(() => {
       // 最初にシーンがアクティブになったときに音声ソースが有効になる
@@ -308,31 +289,20 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
 
   getDevices(): IAudioDevice[] {
     const devices: IAudioDevice[] = [];
-    const obsAudioInput = obs.InputFactory.create('wasapi_input_capture', uuidv4());
-    const obsAudioOutput = obs.InputFactory.create('wasapi_output_capture', uuidv4());
-
-    // OBS IPC切断時は properties が null になる
-    const inputDeviceList = (obsAudioInput.properties?.get('device_id') as obs.IListProperty | undefined)?.details?.items;
-    const outputDeviceList = (obsAudioOutput.properties?.get('device_id') as obs.IListProperty | undefined)?.details?.items;
-
-    inputDeviceList?.forEach((item) => {
-      devices.push({
-        id: item.value as string,
-        description: item.name,
-        type: 'input',
-      });
-    });
-
-    outputDeviceList?.forEach((item) => {
-      devices.push({
-        id: item.value as string,
-        description: item.name,
-        type: 'output',
-      });
-    });
-
-    obsAudioInput.release();
-    obsAudioOutput.release();
+    for (const type of ['input', 'output'] as const) {
+      const input = obs.InputFactory.create(`wasapi_${type}_capture`, uuidv4());
+      if (!input) continue;
+      try {
+        const property = input.properties?.get('device_id');
+        if (!property || !isListProperty(property)) continue;
+        property.details.items.forEach((item) => {
+          if (typeof item.value !== 'string') return;
+          devices.push({ id: item.value, description: item.name, type });
+        });
+      } finally {
+        input.release();
+      }
+    }
     return devices;
   }
 
@@ -383,8 +353,8 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   setFader(sourceId: string, patch: Partial<IFader>) {
     const obsFader = this.sourceData[sourceId]!.fader!;
 
-    if (patch.deflection) obsFader.deflection = patch.deflection;
-    if (patch.mul) obsFader.mul = patch.mul;
+    if (patch.deflection || patch.deflection === 0) obsFader.deflection = patch.deflection;
+    if (patch.mul || patch.mul === 0) obsFader.mul = patch.mul;
     // We never set db directly
 
     const fader = this.fetchFaderDetails(sourceId);
@@ -395,52 +365,52 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   }
 
   private createAudioSource(source: Source) {
-    this.sourceData[source.sourceId] = {};
-    const sourceData = this.sourceData[source.sourceId]!;
+    const { sourceId } = source;
+    if (this.sourceData[sourceId]) return;
 
-    const obsVolmeter = obs.VolmeterFactory.create(obs.EFaderType.IEC);
-    obsVolmeter.attach(source.getObsInput());
-    sourceData.volmeter = obsVolmeter;
-
-    const obsFader = obs.FaderFactory.create(obs.EFaderType.IEC);
-    obsFader.attach(source.getObsInput());
-    sourceData.fader = obsFader;
-
-    sourceData.stream = new Subject<IVolmeter>();
-    this.ADD_AUDIO_SOURCE(this.generateAudioSourceData(source.sourceId));
+    const sourceData: IAudioSourceData = {};
+    this.sourceData[sourceId] = sourceData;
+    try {
+      const input = source.getObsInput();
+      sourceData.volmeter = obs.VolmeterFactory.create(obs.EFaderType.IEC);
+      sourceData.volmeter.attach(input);
+      sourceData.fader = obs.FaderFactory.create(obs.EFaderType.IEC);
+      sourceData.fader.attach(input);
+      sourceData.stream = new Subject<IVolmeter>();
+      this.ADD_AUDIO_SOURCE(this.generateAudioSourceData(sourceId));
+    } catch (error) {
+      delete this.sourceData[sourceId];
+      this.disposeAudioSourceData(sourceData);
+      throw error;
+    }
     this.audioSourcesChanged.next();
   }
 
   private removeAudioSource(sourceId: string) {
     const sourceData = this.sourceData[sourceId];
-    if (sourceData) {
-      // volmeter / fader は OBS 側に残り続けて「Volmeter source not found」を出し続けるため、
-      // ソース削除時に必ず detach して破棄する(#1596)
-      this.releaseObsAudioObject(sourceId, 'volmeter', sourceData.volmeter);
-      this.releaseObsAudioObject(sourceId, 'fader', sourceData.fader);
-      delete this.sourceData[sourceId];
-      this.REMOVE_AUDIO_SOURCE(sourceId);
-      this.audioSourcesChanged.next();
-    }
+    if (!sourceData) return;
+
+    delete this.sourceData[sourceId];
+    this.REMOVE_AUDIO_SOURCE(sourceId);
+    this.disposeAudioSourceData(sourceData);
+    this.audioSourcesChanged.next();
   }
 
-  private releaseObsAudioObject(
-    sourceId: string,
-    kind: 'volmeter' | 'fader',
-    obj: { detach(): void; destroy(): void } | undefined,
-  ) {
-    if (!obj) return;
-    // ソースが既に OBS 側で破棄されていても destroy まで進めるため、個別に例外を握る
-    try {
-      obj.detach();
-    } catch (e) {
-      console.warn(`[AudioService] failed to detach ${kind} (${sourceId})`, e);
+  private disposeAudioSourceData({ volmeter, fader, stream }: IAudioSourceData) {
+    for (const resource of [volmeter, fader]) {
+      if (!resource) continue;
+      try {
+        resource.detach();
+      } catch (error) {
+        console.warn('Failed to detach an audio source resource', error);
+      }
+      try {
+        resource.destroy();
+      } catch (error) {
+        console.warn('Failed to destroy an audio source resource', error);
+      }
     }
-    try {
-      obj.destroy();
-    } catch (e) {
-      console.warn(`[AudioService] failed to destroy ${kind} (${sourceId})`, e);
-    }
+    stream?.complete();
   }
 
   @mutation()

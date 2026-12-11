@@ -229,5 +229,8 @@
       "text": "日本語で書いてください。\n\n以下の形式で記載してください。\n\n# このpull requestが解決する内容\n# 動作確認手順\n# 関連するIssue（あれば）"
     }
   ],
-  "githubPullRequests.createDefaultBaseBranch": "createdFromBranch"
+  "githubPullRequests.createDefaultBaseBranch": "createdFromBranch",
+  "cmake.cmakePath": "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe",
+  "cmake.sourceDirectory": "${workspaceFolder}/native/obs-bridge",
+  "cmake.useCMakePresets": "always"
 }

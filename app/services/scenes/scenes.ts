@@ -191,8 +191,9 @@ export class ScenesService extends StatefulService<IScenesState> {
     markObsOp('ScenesService', 'createScene');
     // Get an id to identify the scene on the frontend
     const id = options.sceneId || `scene_${uuidv4()}`;
-    this.ADD_SCENE(id, name);
     const obsScene = obs.SceneFactory.create(id);
+    if (!obsScene) throw new Error(`Failed to create OBS scene: ${id}`);
+    this.ADD_SCENE(id, name);
     this.sourcesService.addSource(obsScene.source, name, { sourceId: id });
 
     if (options.duplicateSourcesFromScene) {

@@ -1,5 +1,6 @@
 import { $t } from 'services/i18n/index';
 import {
+  isButtonProperty,
   isEditableListProperty,
   isFontProperty,
   isListProperty,
@@ -64,11 +65,13 @@ export interface IObsButtonInputValue extends IObsInput<boolean> {
 
 export interface IObsListInput<TValue> extends IObsInput<TValue> {
   options: IObsListOption<TValue>[];
+  editable?: boolean;
 }
 
 export interface IObsListOption<TValue> {
   description: string;
   value: TValue;
+  enabled?: boolean;
 }
 
 export interface IObsPathInputValue extends IObsInput<string> {
@@ -340,7 +343,7 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
   if (!obsProps.count()) return [];
 
   let obsProp = obsProps.first();
-  do {
+  while (obsProp) {
     let obsType: TObsType = 'OBS_PROPERTY_TEXT';
 
     switch (obsProp.type) {
@@ -398,9 +401,11 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
 
     if (isListProperty(obsProp)) {
       const name = obsProp.name;
+      (formItem as IObsListInput<TObsValue>).editable = obsProp.details.type === 1;
       (formItem as IObsListInput<TObsValue>).options = obsProp.details.items.map((option) => {
         return {
           value: option.value,
+          enabled: (option as typeof option & { enabled?: boolean }).enabled,
           description: $t(`source-props.${sourceType}['${name}']['${option.value}']`, {
             fallback: option.name,
           }),
@@ -447,7 +452,8 @@ export function getPropertiesFormData(obsSource: obs.ISource): TObsFormData {
     }
 
     formData.push(formItem);
-  } while ((obsProp = obsProp.next()));
+    obsProp = obsProp.next();
+  }
 
   return formData;
 }
@@ -471,8 +477,8 @@ export function setPropertiesFormData(obsSource: obs.ISource, form: TObsFormData
 
   for (const button of buttons) {
     if (!properties) continue;
-    const obsButtonProp = properties.get(button.name) as obs.IButtonProperty;
-    obsButtonProp.buttonClicked(obsSource);
+    const obsButtonProp = properties.get(button.name);
+    if (obsButtonProp && isButtonProperty(obsButtonProp)) obsButtonProp.buttonClicked(obsSource);
   }
 
   const settings: Dictionary<any> = {};
@@ -489,19 +495,4 @@ export function setPropertiesFormData(obsSource: obs.ISource, form: TObsFormData
   if (formInputs.length === 0) return;
 
   obsSource.update(settings);
-
-  // validate list-inputs and update properties again if some of list inputs are invalid
-  const updatedFormData = getPropertiesFormData(obsSource);
-  let needUpdatePropsAgain = false;
-  updatedFormData.forEach((prop) => {
-    if (prop.type !== 'OBS_PROPERTY_LIST') return;
-    const listProp = prop as IObsListInput<TObsValue>;
-    if (!listProp.options.length) return;
-    const optionExists = !!listProp.options.find((option) => option.value === listProp.value);
-    if (optionExists) return;
-
-    needUpdatePropsAgain = true;
-    listProp.value = listProp.options[0].value;
-  });
-  if (needUpdatePropsAgain) setPropertiesFormData(obsSource, updatedFormData);
 }

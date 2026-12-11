@@ -232,15 +232,8 @@ document.addEventListener('DOMContentLoaded', () => {
         );
       }
       obs.NodeObs.SetWorkingDirectory(
-        path.join(
-          remote.app.getAppPath().replace('app.asar', 'app.asar.unpacked'),
-          'node_modules',
-          'obs-studio-node',
-        ),
+        process.env.NAIR_OBS_BRIDGE_RUNTIME!,
       );
-
-      // Initialize crash handler
-      ipcRenderer.send('register-in-crash-handler', { pid: process.pid, critical: false });
 
       // await this.obsUserPluginsService.initialize();
 
@@ -261,8 +254,6 @@ document.addEventListener('DOMContentLoaded', () => {
       if (apiResult !== obs.EVideoCodes.Success) {
         const message = apiInitErrorResultToMessage(apiResult);
         showDialog(message);
-
-        ipcRenderer.send('unregister-in-crash-handler', { pid: process.pid });
 
         obs.NodeObs.InitShutdownSequence();
         obs.IPC.disconnect();

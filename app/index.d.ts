@@ -39,10 +39,8 @@ interface IResource {
 // list of modules without type definitions
 declare module 'raven-js/*';
 declare module 'traverse';
-declare module 'node-fontinfo';
 declare module '@xkeshi/vue-qrcode';
 
-declare module 'font-manager';
 declare module 'hyperform';
 declare module '*.svg';
 declare module 'emojione';

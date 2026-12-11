@@ -3,6 +3,8 @@ const path = require('path');
 
 const config = require('./stable.config.js');
 
+// Local packaging never enables publication.
+delete config.beforePack;
 config.productName += '(Local)';
 delete config.publish;
 delete config.upload;

@@ -1,0 +1,11 @@
+{
+  "source": "https://github.com/streamlabs/obs-studio-node/tree/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources",
+  "storage": "repository",
+  "files": [
+    { "file": "preview-roboto.png", "destination": "roboto.png", "url": "https://raw.githubusercontent.com/streamlabs/obs-studio-node/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources/roboto.png", "bytes": 4373, "sha256": "511ad4054a251f37470c595037702bfbb288cc09ecdcb343f014727e788dd393" },
+    { "file": "preview-overflow-night-mode.png", "destination": "overflow-night-mode.png", "url": "https://raw.githubusercontent.com/streamlabs/obs-studio-node/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources/overflow-night-mode.png", "bytes": 345, "sha256": "a897330611e0445c7296468035d7e8ba2bba8581e3c3a8dc4a9d69775e676889" },
+    { "file": "preview-overflow-day-mode.png", "destination": "overflow-day-mode.png", "url": "https://raw.githubusercontent.com/streamlabs/obs-studio-node/77cc08647ac7b3018e5064e7d9bda74f62d5c549/obs-studio-server/resources/overflow-day-mode.png", "bytes": 346, "sha256": "ef82524489ab07dac757955d03cf71ac01105661e984190fafe480fdf44a6fe1" },
+    { "file": "preview-OSN-LICENSE", "destination": "OSN-LICENSE", "url": "https://raw.githubusercontent.com/streamlabs/obs-studio-node/77cc08647ac7b3018e5064e7d9bda74f62d5c549/LICENSE", "bytes": 18092, "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643" },
+    { "file": "preview-Roboto-LICENSE", "destination": "Roboto-LICENSE", "url": "https://raw.githubusercontent.com/googlefonts/roboto-2/ab4876f650a4aeb9b661c83fee47f908c739bb70/LICENSE", "bytes": 11357, "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4" }
+  ]
+}

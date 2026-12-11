@@ -14,8 +14,5 @@
   "mixer": "ミキサー",
   "mute": "ミュート",
   "unmute": "ミュート解除",
-  "mixerTooltip": "各ソースの音量を確認できます。バーが動いている場合、音声が出力されています。",
-  "lagRecoveryGaveUpMessage": "「{name}」の音声が配信・録画に入っていない可能性があります",
-  "lagRecoveryGaveUpDetail": "音声の遅れを自動で直せませんでした。N Air を再起動すると直ります。\n配信中・録画中に再起動すると、配信・録画は止まります。",
-  "lagRecoveryRestart": "再起動する"
+  "mixerTooltip": "各ソースの音量を確認できます。バーが動いている場合、音声が出力されています。"
 }

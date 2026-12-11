@@ -22,7 +22,7 @@ export class SceneFiltersNode extends ArrayNode<ISourceFilterSchema, IContext, I
   @Inject() private sourceFiltersService: SourceFiltersService;
 
   getItems(context: IContext): ISourceFilter[] {
-    return this.sourceFiltersService.getFilters(context.sceneId);
+    return this.sourceFiltersService.getFilterSnapshots(context.sceneId);
   }
 
   saveItem(filter: ISourceFilter, context: IContext): Promise<ISourceFilterSchema> {
@@ -31,7 +31,11 @@ export class SceneFiltersNode extends ArrayNode<ISourceFilterSchema, IContext, I
 
   loadItem(filter: ISourceFilterSchema, context: IContext): Promise<void> {
     this.sourceFiltersService.add(context.sceneId, filter.type, filter.name, filter.settings);
-    this.sourceFiltersService.setVisibility(context.sceneId, filter.name, filter.visible);
+    this.sourceFiltersService.setVisibility(context.sceneId, filter.name, filter.visible ?? true);
     return Promise.resolve();
+  }
+
+  protected getItemInfo(filter: ISourceFilterSchema) {
+    return { type: 'filter', name: `${filter.name} [${filter.type}]` };
   }
 }

@@ -1,11 +1,31 @@
-const { execSync } = require('child_process');
+const { execSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const path = require('node:path');
 
-const CONFIG = JSON.parse(fs.readFileSync('test/screentest/config.json'));
+function screenshotCommand(root = path.resolve(__dirname, '../..')) {
+  const directory = path.join(root, 'test-dist', 'test', 'screentest', 'tests');
+  const files = fs.readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.js'))
+    .map(entry => entry.name).sort()
+    .map(file => path.join(directory, file));
+  if (!files.length) throw new Error('No compiled screentests found');
+  return {
+    executable: process.execPath,
+    args: [path.join(root, 'bin', 'test-e2e.js'), 'bridge', ...files],
+    options: { cwd: root, stdio: 'inherit' },
+  };
+}
 
-const branches = ['current', CONFIG.baseBranch];
+function runScreenshots(root, spawn = spawnSync) {
+  const { executable, args, options } = screenshotCommand(root);
+  const result = spawn(executable, args, options);
+  if (result.error) throw result.error;
+  return result.status ?? 1;
+}
 
-const returnCode = (function main() {
+function main() {
+  const CONFIG = JSON.parse(fs.readFileSync('test/screentest/config.json'));
+  const branches = ['current', CONFIG.baseBranch];
   log('use branches', branches);
 
   const dir = CONFIG.dist;
@@ -20,7 +40,7 @@ const returnCode = (function main() {
   });
 
   for (const branchName of branches) {
-    checkoutBranch(branchName);
+    checkoutBranch(branchName, CONFIG);
 
     log('project compilation');
     try {
@@ -41,14 +61,18 @@ const returnCode = (function main() {
 
     log('creating screenshots');
     try {
-      execSync('node --test --test-concurrency=1 test-dist/test/screentest/tests/*.js');
-    } catch {
-      err('creating screenshots failed');
+      const status = runScreenshots();
+      if (status !== 0) {
+        err('creating screenshots failed');
+        return status;
+      }
+    } catch (error) {
+      err('creating screenshots failed', error);
       return 1;
     }
   }
 
-  checkoutBranch(branches[0]);
+  checkoutBranch(branches[0], CONFIG);
 
   log('comparing screenshots');
   try {
@@ -58,14 +82,12 @@ const returnCode = (function main() {
     return 1;
   }
 
+  checkoutBranch(branches[0], CONFIG);
   return 0;
-})();
-
-if (returnCode !== 0) {
-  process.exit(1);
 }
 
-checkoutBranch(branches[0]);
+if (require.main === module) process.exitCode = main();
+module.exports = { screenshotCommand, runScreenshots };
 
 function log(...args) {
   console.log(...args);
@@ -75,7 +97,7 @@ function err(...args) {
   console.error(...args);
 }
 
-function checkoutBranch(branchName) {
+function checkoutBranch(branchName, CONFIG) {
   const branchPath = `${CONFIG.dist}/${branchName}`;
   if (!fs.existsSync(branchPath)) fs.mkdirSync(branchPath);
   if (branchName !== 'current') {

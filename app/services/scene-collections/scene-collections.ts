@@ -768,6 +768,8 @@ export class SceneCollectionsService extends Service implements ISceneCollection
 
     // we should remove inactive scenes first to avoid the switching between scenes
     try {
+      this.transitionsService.deleteAllTransitions();
+      this.transitionsService.deleteAllConnections();
       this.scenesService.scenes.forEach((scene) => {
         if (scene.id === this.scenesService.activeSceneId) return;
         scene.remove(true);
@@ -780,9 +782,6 @@ export class SceneCollectionsService extends Service implements ISceneCollection
       this.sourcesService.sources.forEach((source) => {
         if (source.type !== 'scene') source.remove();
       });
-
-      this.transitionsService.deleteAllTransitions();
-      this.transitionsService.deleteAllConnections();
     } catch (e) {
       console.error('Error deloading application state', e);
     }

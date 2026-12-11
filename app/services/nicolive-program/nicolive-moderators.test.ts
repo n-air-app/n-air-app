@@ -27,6 +27,8 @@ const setup = createSetupFunction({
 });
 
 jest.mock('services/nicolive-program/nicolive-program', () => ({ NicoliveProgramService: {} }));
+// Partial client mocks still import i18n; never load the native OBS runtime here.
+jest.mock('../../../obs-api', () => require('obs/compatibility-values'));
 jest.mock('util/menus/Menu', () => ({}));
 jest.mock('@electron/remote', () => ({
   BrowserWindow: jest.fn(),

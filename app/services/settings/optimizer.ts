@@ -6,10 +6,12 @@ import { ISettingsSubCategory, SettingsCategory } from './settings-api';
 
 export enum EncoderFamily {
   x264 = 'obs_x264',
+  simpleX264 = 'x264',
   nvenc = 'nvenc',
   nvencNew = 'jim_nvenc',
   nvencH264Tex = 'obs_nvenc_h264_tex',
   amd = 'amd',
+  advancedAmd = 'h264_texture_amf',
   qsv = 'qsv',
   advancedQsv = 'obs_qsv11',
   qsvNew = 'obs_qsv11_v2',
@@ -27,6 +29,7 @@ export enum OptimizationKey {
   targetUsage = 'targetUsage',
   encoderPreset = 'encoderPreset',
   NVENCPreset2 = 'NVENCPreset2',
+  NVENCBFrames = 'NVENCBFrames',
   advRateControl = 'advRateControl',
   videoBitrate = 'videoBitrate',
   advKeyframeInterval = 'advKeyframeInterval',
@@ -57,6 +60,7 @@ export type OptimizeSettings = {
     | 'slow'
     | 'slower'; // for x264
   NVENCPreset2?: 'p1' | 'p2' | 'p3' | 'p4' | 'p5' | 'p6' | 'p7'; // for NVENC
+  NVENCBFrames?: number;
   advRateControl?: 'CBR' | 'VBR' | 'ABR' | 'CRF';
   videoBitrate?: number;
   advKeyframeInterval?: number;
@@ -301,7 +305,7 @@ export const AllKeyDescriptions: KeyDescription[] = [
             lookupValueName: true,
             dependents: [
               {
-                values: ['obs_x264'],
+                values: ['obs_x264', 'x264'],
                 params: [
                   {
                     key: OptimizationKey.simpleUseAdvanced,
@@ -370,6 +374,12 @@ export const AllKeyDescriptions: KeyDescription[] = [
                             subCategory: 'Streaming',
                             setting: 'NVENCPreset2',
                             lookupValueName: true,
+                          },
+                          {
+                            key: OptimizationKey.NVENCBFrames,
+                            category: 'Output',
+                            subCategory: 'Streaming',
+                            setting: 'NVENCBFrames',
                           },
                         ],
                       },
