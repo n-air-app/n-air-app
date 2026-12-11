@@ -1,5 +1,6 @@
 import WritableStream = NodeJS.WritableStream;
 import crypto from 'crypto';
+import { EventEmitter } from 'events';
 import os from 'os';
 
 import * as remote from '@electron/remote';
@@ -12,8 +13,8 @@ import {
 } from 'services/api/jsonrpc/index';
 import { Inject, mutation, PersistentStatefulService } from 'services/core';
 import { SceneCollectionsService } from 'services/scene-collections';
-import { UsageStatisticsService } from 'services/usage-statistics';
 import Utils from 'services/utils';
+import { SentryReport } from 'util/sentry-report';
 
 import { InternalApiService } from '../internal-api';
 
@@ -46,6 +47,44 @@ interface IServer {
 }
 
 const TCP_PORT = 28194;
+const WEBSOCKET_PATH = '/api/websocket';
+
+/**
+ * Wraps a ws WebSocket into the minimal duplex-socket interface that
+ * TcpServerService expects from net sockets.
+ */
+class WebSocketAdapter extends EventEmitter {
+  constructor(private ws: any, public remoteAddress: string | undefined) {
+    super();
+    ws.on('message', (data: any) => this.emit('data', data));
+    ws.on('close', () => this.emit('close'));
+    // ws errors usually have no errno code, which onConnectionHandler treats as
+    // unexpected and rethrows. A broken WebSocket is just a lost connection, so
+    // report it as a disconnection instead.
+    ws.on('error', (e: Error) => {
+      console.debug('TCP Server: WebSocket error', e);
+      this.emit('close');
+      ws.terminate();
+    });
+  }
+
+  get writable() {
+    return this.ws.readyState === 1;
+  }
+
+  write(data: string) {
+    this.ws.send(data);
+    return true;
+  }
+
+  end() {
+    this.ws.close();
+  }
+
+  destroy() {
+    this.ws.terminate();
+  }
+}
 
 /**
  * A transport layer for TCP and Websockets communications with internal API
@@ -70,7 +109,6 @@ export class TcpServerService
   };
 
   @Inject() private jsonrpcService: JsonrpcService;
-  @Inject() private usageStatisticsService: UsageStatisticsService;
   @Inject() private internalApiService: InternalApiService;
   private clients: Dictionary<IClient> = {};
   private nextClientId = 1;
@@ -228,18 +266,50 @@ export class TcpServerService
     };
   }
 
+  /**
+   * Raw WebSocket transport (ws://host:port/api/websocket).
+   * Each text message carries newline-delimited JSON-RPC, same as TCP.
+   */
   private createWebsoketsServer(): IServer {
     const settings = this.state.websockets;
+
+    // UI がなく既定で無効な機能のため、実際に使われているかを把握する目的で通知する
+    // （sockjs 撤去に伴う互換性の判断材料。利用実態が分かったら削除してよい）
+    SentryReport.message('TcpServerService', 'createWebsoketsServer', 'WebSocket API transport enabled', {
+      level: 'info',
+      fingerprint: ['TcpServerService', 'websocket-transport-enabled'],
+      extra: { port: settings.port, allowRemote: settings.allowRemote },
+    });
+
     const http = require('http');
-    const sockjs = require('sockjs');
-    const websocketsServer = sockjs.createServer();
-    const httpServer = http.createServer();
-    websocketsServer.installHandlers(httpServer, { prefix: '/api' });
+    const { WebSocketServer } = require('ws');
+    const httpServer = http.createServer((_req: any, res: any) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    const websocketsServer = new WebSocketServer({
+      server: httpServer,
+      path: WEBSOCKET_PATH,
+      // Browsers can open a WebSocket to 127.0.0.1 from any web page, and local
+      // connections are authorized without a token. Only non-browser clients
+      // (which send no Origin header) are allowed.
+      verifyClient: (info: { origin?: string }) => !info.origin,
+    });
+    // adapt ws's 'connection' event to the socket-like interface used by onConnectionHandler
+    const nativeServer = new EventEmitter();
+    websocketsServer.on('connection', (ws: any, req: any) =>
+      nativeServer.emit('connection', new WebSocketAdapter(ws, req.socket.remoteAddress)),
+    );
+    // WebSocketServer re-emits the http server's errors (e.g. EADDRINUSE);
+    // forward them so listenConnections() handles them.
+    websocketsServer.on('error', (e: Error) => nativeServer.emit('error', e));
     httpServer.listen(settings.port, settings.allowRemote ? WILDCARD_HOST_NAME : LOCAL_HOST_NAME);
     return {
       type: 'websockets',
-      nativeServer: websocketsServer,
+      nativeServer,
       close() {
+        websocketsServer.clients.forEach((c: any) => c.terminate());
+        websocketsServer.close();
         httpServer.close();
       },
     };
@@ -289,7 +359,7 @@ export class TcpServerService
     });
 
     socket.on('error', (e: NodeJS.ErrnoException) => {
-      if (e.code === 'EPIPE' || e.code === 'ERR_STREAM_WRITE_AFTER_END') {
+      if (e.code && TcpServerService.DISCONNECT_ERROR_CODES.includes(e.code)) {
         // Expected errors from closed/ended connections
         console.debug('TCP Server: Socket was disconnected', e);
         this.onDisconnectHandler(client);
@@ -302,6 +372,15 @@ export class TcpServerService
   private authorizeClient(client: IClient) {
     client.isAuthorized = true;
   }
+
+  // クライアント側の切断で起きるソケットエラー。アプリの不具合ではないので切断として扱う。
+  // ECONNRESET / ECONNABORTED は、応答を待たずにクライアントが終了したときなどに起きる
+  private static readonly DISCONNECT_ERROR_CODES = [
+    'EPIPE',
+    'ERR_STREAM_WRITE_AFTER_END',
+    'ECONNRESET',
+    'ECONNABORTED',
+  ];
 
   private static readonly HTTP_METHOD_PREFIXES = [
     'GET ',

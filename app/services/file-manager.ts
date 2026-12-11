@@ -23,6 +23,28 @@ export interface IFileReadOptions {
   retries?: number;
 }
 
+/** 容量不足のエラーならそのコードを返す */
+function diskFullErrorCode(e: unknown): 'ENOSPC' | 'EDQUOT' | undefined {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  return code === 'ENOSPC' || code === 'EDQUOT' ? code : undefined;
+}
+
+/** Sentry のタグ用に、エラーコード(ENOENT/EPERM/EBUSY など)を取り出す */
+function errorCode(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' ? code : 'unknown';
+}
+
+/**
+ * 書き込み失敗をログに残す。renderer の console.error は Sentry へ送信されるが、
+ * 1回の保存で最大11回試行するうえ、メッセージにユーザー名入りのパスが含まれ
+ * ユーザーごとに別 issue になってしまうため、試行ごとの失敗は console.warn に留める。
+ * Sentry への報告は flush のリトライ切れ(または notifyDiskFull)の1回にまとめる。
+ */
+function logWriteError(err: unknown) {
+  console.warn(err);
+}
+
 /**
  * This service provides an atomic, race-condition-free
  * file I/O system.  It supports instaneous synchronous
@@ -163,17 +185,18 @@ export class FileManagerService extends Service {
     } catch (e) {
       // 失敗後も、再試行または次回の書き込みができるようロックを解除する。
       file.locked = false;
-      const code = (e as NodeJS.ErrnoException)?.code;
+      const code = diskFullErrorCode(e);
 
-      if (code === 'ENOSPC' || code === 'EDQUOT') {
+      if (code) {
         // 容量不足はリトライしても直らないため、即座に打ち切ってユーザーに知らせる。
         this.notifyDiskFull(filePath, code);
       } else if (tries > 0) {
         await this.flush(filePath, tries - 1);
       } else {
+        // 試行ごとの失敗は Sentry に送らないので、最後の失敗の原因をここに載せる。
         SentryReport.message('FileManagerService', 'flush', 'Ran out of retries writing file', {
-          tags: { tries: String(tries) },
-          extra: { filePath, fileVersion: version },
+          tags: { tries: String(tries), code: errorCode(e) },
+          extra: { filePath, fileVersion: version, error: e instanceof Error ? e.message : String(e) },
           fingerprint: ['FileManagerService', 'flush', 'RunOutOfRetries'],
         });
       }
@@ -225,14 +248,14 @@ export class FileManagerService extends Service {
 
       fs.writeFile(tmpPath, data, (err) => {
         if (err) {
-          console.error(err);
+          logWriteError(err);
           reject(err);
           return;
         }
 
         fs.rename(tmpPath, filePath, (err) => {
           if (err) {
-            console.error(err);
+            logWriteError(err);
             reject(err);
             return;
           }

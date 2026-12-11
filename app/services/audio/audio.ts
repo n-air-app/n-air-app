@@ -124,6 +124,12 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
         return;
       }
 
+      // muted の正は SourcesService の state だが、AudioService の state にも登録時の値を複製している。
+      // AudioSource.getModel()(外部APIの戻り値もこれ)は複製側が優先されるため、ここで同期する
+      if (audioSource && useAudio && this.state.audioSources[source.sourceId].muted !== source.muted) {
+        this.UPDATE_AUDIO_SOURCE(source.sourceId, { muted: source.muted });
+      }
+
       this.audioSourceUpdated.next(this.state.audioSources[source.sourceId]);
 
       if (audioSource && useAudio) {
@@ -165,10 +171,17 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     return timeSpec.sec * 1000 + Math.floor(timeSpec.nsec / 1000000);
   }
 
+  /**
+   * ミリ秒を POSIX の timespec と同じ形(nsec は常に 0 以上)に変換する。
+   * 負の値は sec を負側に丸め(floor)、nsec で残りを補う(例: -50ms → { sec: -1, nsec: 950000000 })。
+   * 小数のミリ秒は Math.floor で負の無限大方向に切り捨てる(例: 1.9ms → 1ms、-0.5ms → -1ms)。
+   */
   static msToTimeSpec(ms: number): obs.ITimeSpec {
+    const wholeMs = Math.floor(ms);
+    const sec = Math.floor(wholeMs / 1000);
     return {
-      sec: Math.floor(ms / 1000),
-      nsec: Math.floor(ms % 1000) * 1000000,
+      sec,
+      nsec: (wholeMs - sec * 1000) * 1000000,
     };
   }
 
@@ -229,6 +242,12 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
       (source) => !source.mixerHidden && source.isControlledViaObs,
     );
     return audioSources;
+  }
+
+  getHiddenSourcesForCurrentScene(): AudioSource[] {
+    return this.getSourcesForCurrentScene().filter(
+      (source) => source.mixerHidden && source.isControlledViaObs,
+    );
   }
 
   getSourcesForScene(sceneId: string): AudioSource[] {
@@ -292,7 +311,11 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     const obsAudioInput = obs.InputFactory.create('wasapi_input_capture', uuidv4());
     const obsAudioOutput = obs.InputFactory.create('wasapi_output_capture', uuidv4());
 
-    (obsAudioInput.properties.get('device_id') as obs.IListProperty).details.items.forEach((item) => {
+    // OBS IPC切断時は properties が null になる
+    const inputDeviceList = (obsAudioInput.properties?.get('device_id') as obs.IListProperty | undefined)?.details?.items;
+    const outputDeviceList = (obsAudioOutput.properties?.get('device_id') as obs.IListProperty | undefined)?.details?.items;
+
+    inputDeviceList?.forEach((item) => {
       devices.push({
         id: item.value as string,
         description: item.name,
@@ -300,15 +323,13 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
       });
     });
 
-    (obsAudioOutput.properties.get('device_id') as obs.IListProperty).details.items.forEach(
-      (item) => {
-        devices.push({
-          id: item.value as string,
-          description: item.name,
-          type: 'output',
-        });
-      },
-    );
+    outputDeviceList?.forEach((item) => {
+      devices.push({
+        id: item.value as string,
+        description: item.name,
+        type: 'output',
+      });
+    });
 
     obsAudioInput.release();
     obsAudioOutput.release();
@@ -391,10 +412,34 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
   }
 
   private removeAudioSource(sourceId: string) {
-    if (this.sourceData[sourceId]) {
+    const sourceData = this.sourceData[sourceId];
+    if (sourceData) {
+      // volmeter / fader は OBS 側に残り続けて「Volmeter source not found」を出し続けるため、
+      // ソース削除時に必ず detach して破棄する(#1596)
+      this.releaseObsAudioObject(sourceId, 'volmeter', sourceData.volmeter);
+      this.releaseObsAudioObject(sourceId, 'fader', sourceData.fader);
       delete this.sourceData[sourceId];
       this.REMOVE_AUDIO_SOURCE(sourceId);
       this.audioSourcesChanged.next();
+    }
+  }
+
+  private releaseObsAudioObject(
+    sourceId: string,
+    kind: 'volmeter' | 'fader',
+    obj: { detach(): void; destroy(): void } | undefined,
+  ) {
+    if (!obj) return;
+    // ソースが既に OBS 側で破棄されていても destroy まで進めるため、個別に例外を握る
+    try {
+      obj.detach();
+    } catch (e) {
+      console.warn(`[AudioService] failed to detach ${kind} (${sourceId})`, e);
+    }
+    try {
+      obj.destroy();
+    } catch (e) {
+      console.warn(`[AudioService] failed to destroy ${kind} (${sourceId})`, e);
     }
   }
 

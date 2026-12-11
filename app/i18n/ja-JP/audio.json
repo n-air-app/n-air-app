@@ -32,5 +32,8 @@
   "gainDownTooltip": "ゲインフィルターの音量を {db} dB にします。",
   "gainValueTooltip": "現在のゲイン {db} dB",
   "gainMaxTooltip": "上限です。これ以上は Windows のサウンド設定で入力音量を上げてください",
-  "gainMinTooltip": "下限です"
+  "gainMinTooltip": "下限です",
+  "lagRecoveryGaveUpMessage": "「{name}」の音声が配信・録画に入っていない可能性があります",
+  "lagRecoveryGaveUpDetail": "音声の遅れを自動で直せませんでした。N Air を再起動すると直ります。\n配信中・録画中に再起動すると、配信・録画は止まります。",
+  "lagRecoveryRestart": "再起動する"
 }

@@ -935,7 +935,9 @@ export class NicoliveClient {
             level: 'warning',
             extra: { url },
             tags: { programID },
-            fingerprint: ['editProgram', 'loadURL', url],
+            // URL には番組IDが入り、番組ごとに別 issue になってしまうため fingerprint には含めない
+            // (URL は extra、番組IDは tag で確認できる)
+            fingerprint: ['editProgram', 'loadURL'],
           });
         }
       });

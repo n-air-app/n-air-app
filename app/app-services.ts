@@ -10,6 +10,8 @@ export { JsonrpcService } from 'services/api/jsonrpc';
 export { TcpServerService } from 'services/api/tcp-server';
 export { AppService } from 'services/app';
 export { AudioService, AudioSource } from 'services/audio';
+// TODO(#1579): OSN 専用の暫定回避策 (issue #1609)。公式 OBS ベースのブリッジを取り込むときに削除する
+export { AudioLagRecoveryService } from 'services/audio-lag-recovery';
 export { ClipboardService } from 'services/clipboard';
 export { CompactModeService } from 'services/compact-mode';
 export { CrashContextService } from 'services/crash-context';

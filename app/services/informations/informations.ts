@@ -4,6 +4,7 @@ import { HostsService } from 'services/hosts';
 import { $t } from 'services/i18n';
 import { WindowsService } from 'services/windows';
 import { isFakeMode } from 'util/fakeMode';
+import { RequestError } from 'util/RequestError';
 import { handleErrors } from 'util/requests';
 import { parseString } from 'xml2js';
 
@@ -101,7 +102,14 @@ export class InformationsService extends StatefulService<IInformationsState> {
       const informations = InformationsService.pluckItems(feedResult);
       this.SET_INFORMATIONS(informations);
     } catch (e) {
-      console.error(e);
+      if (e instanceof RequestError && e.status >= 500) {
+        // 配信元サーバー側の障害はアプリでは対処できず、UI の hasError 表示で十分なので
+        // Sentry には送らない (app.ts で Sentry に送られるのは console.error のみ)。
+        // 404 等の 4xx は URL 変更などアプリ側で対応が必要な可能性があるため従来どおり送る
+        console.warn(e);
+      } else {
+        console.error(e);
+      }
       this.SET_HAS_ERROR(true);
     }
   }

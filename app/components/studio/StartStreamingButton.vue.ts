@@ -79,7 +79,7 @@ export default defineComponent({
   methods: {
     toggleStreaming() {
       if (StreamingService.instance().isStreaming) {
-        StreamingService.instance().toggleStreaming();
+        StreamingService.instance().toggleObsStreaming();
         return;
       }
 

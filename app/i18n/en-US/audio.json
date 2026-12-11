@@ -32,5 +32,8 @@
   "gainDownTooltip": "Set the gain filter to {db} dB.",
   "gainValueTooltip": "Current gain: {db} dB",
   "gainMaxTooltip": "Maximum reached. To go louder, raise the input volume in Windows sound settings",
-  "gainMinTooltip": "Minimum reached"
+  "gainMinTooltip": "Minimum reached",
+  "lagRecoveryGaveUpMessage": "Audio from \"{name}\" may not be included in your stream or recording",
+  "lagRecoveryGaveUpDetail": "N Air could not fix the audio delay automatically. Restarting N Air will fix it.\nRestarting while streaming or recording will stop the stream or recording.",
+  "lagRecoveryRestart": "Restart"
 }
