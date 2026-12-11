@@ -152,10 +152,17 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
     return timeSpec.sec * 1000 + Math.floor(timeSpec.nsec / 1000000);
   }
 
+  /**
+   * ミリ秒を POSIX の timespec と同じ形(nsec は常に 0 以上)に変換する。
+   * 負の値は sec を負側に丸め(floor)、nsec で残りを補う(例: -50ms → { sec: -1, nsec: 950000000 })。
+   * 小数のミリ秒は Math.floor で負の無限大方向に切り捨てる(例: 1.9ms → 1ms、-0.5ms → -1ms)。
+   */
   static msToTimeSpec(ms: number): obs.ITimeSpec {
+    const wholeMs = Math.floor(ms);
+    const sec = Math.floor(wholeMs / 1000);
     return {
-      sec: Math.floor(ms / 1000),
-      nsec: Math.floor(ms % 1000) * 1000000,
+      sec,
+      nsec: (wholeMs - sec * 1000) * 1000000,
     };
   }
 

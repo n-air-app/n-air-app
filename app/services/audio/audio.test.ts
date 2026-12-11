@@ -186,6 +186,52 @@ describe('AudioService の音声リソース管理', () => {
   });
 });
 
+describe('AudioService.msToTimeSpec / timeSpecToMs', () => {
+  function load() {
+    return require('./audio').AudioService;
+  }
+
+  test.each([
+    [0, { sec: 0, nsec: 0 }],
+    [50, { sec: 0, nsec: 50000000 }],
+    [1500, { sec: 1, nsec: 500000000 }],
+    [-50, { sec: -1, nsec: 950000000 }],
+    [-1000, { sec: -1, nsec: 0 }],
+    [-1500, { sec: -2, nsec: 500000000 }],
+  ])('msToTimeSpec(%i) は nsec が 0 以上の timespec を返す', (ms, expected) => {
+    expect(load().msToTimeSpec(ms)).toEqual(expected);
+  });
+
+  test('msToTimeSpec は小数のミリ秒を切り捨てる', () => {
+    const AudioService = load();
+    expect(AudioService.msToTimeSpec(1.9)).toEqual({ sec: 0, nsec: 1000000 });
+    expect(AudioService.msToTimeSpec(-0.5)).toEqual({ sec: -1, nsec: 999000000 });
+  });
+
+  test.each([
+    [{ sec: 0, nsec: 0 }, 0],
+    [{ sec: 0, nsec: 50000000 }, 50],
+    [{ sec: 1, nsec: 500000000 }, 1500],
+    // POSIX 形式 (nsec >= 0)
+    [{ sec: -1, nsec: 950000000 }, -50],
+    [{ sec: -2, nsec: 500000000 }, -1500],
+    // C++ の / と % の形式 (sec と nsec が同符号)
+    [{ sec: 0, nsec: -50000000 }, -50],
+    [{ sec: -1, nsec: 0 }, -1000],
+    [{ sec: -1, nsec: -500000000 }, -1500],
+  ])('timeSpecToMs(%j) は %i ms を返す', (timeSpec, expected) => {
+    expect(load().timeSpecToMs(timeSpec)).toBe(expected);
+  });
+
+  test.each([0, 50, 1500, -50, -1000, -1500, 123456, -123456])(
+    '%i ms は往復しても元に戻る',
+    ms => {
+      const AudioService = load();
+      expect(AudioService.timeSpecToMs(AudioService.msToTimeSpec(ms))).toBe(ms);
+    },
+  );
+});
+
 describe('AudioService: sourceUpdated での reroute_audio 判定', () => {
   function setupInstance() {
     const sourcesService = makeSourcesServiceMock();
