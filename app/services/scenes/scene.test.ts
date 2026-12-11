@@ -162,6 +162,7 @@ describe('Scene.reconcileNodeOrderWithObs (via moveNodes)', () => {
   });
 });
 
+// TODO(#1579): OSN 専用の暫定回避策 (issue #1613) のテスト。scene-items-cache-workaround.ts とあわせて削除する
 describe('Scene.removeItem', () => {
   test('OBS側のアイテムを削除した直後に getItems() を呼び、obs-studio-node のキャッシュを取り直す (#1613)', () => {
     const { scene, obsScene } = prepare({
@@ -187,5 +188,32 @@ describe('Scene.removeItem', () => {
       obsSceneItem.remove.mock.invocationCallOrder[0],
     );
     expect(scene.state.nodes.map((node: { id: string }) => node.id)).toEqual(['item2']);
+  });
+
+  test('キャッシュの取り直しに失敗しても、state からの削除は続ける', () => {
+    const { scene, obsScene } = prepare({
+      itemIds: [
+        { sceneItemId: 'item1', sourceId: 'source1', obsSceneItemId: 1 },
+        { sceneItemId: 'item2', sourceId: 'source2', obsSceneItemId: 2 },
+      ],
+      obsItemIds: [2, 1],
+    });
+    jest.spyOn(scene, 'getItem').mockReturnValue({
+      getModel: () => ({ sceneItemId: 'item1' }),
+      isSelected: () => false,
+      getObsSceneItem: () => ({ remove: jest.fn() }),
+    });
+    scene.scenesService.itemRemoved = { next: jest.fn() };
+    obsScene.getItems.mockImplementation(() => {
+      throw new Error('Failed to make IPC call, verify IPC status.');
+    });
+    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation();
+
+    expect(() => scene.removeItem('item1')).not.toThrow();
+
+    expect(scene.state.nodes.map((node: { id: string }) => node.id)).toEqual(['item2']);
+    expect(scene.scenesService.itemRemoved.next).toHaveBeenCalledTimes(1);
+    expect(consoleWarn).toHaveBeenCalled();
+    consoleWarn.mockRestore();
   });
 });
