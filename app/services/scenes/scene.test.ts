@@ -161,3 +161,31 @@ describe('Scene.reconcileNodeOrderWithObs (via moveNodes)', () => {
     );
   });
 });
+
+describe('Scene.removeItem', () => {
+  test('OBS側のアイテムを削除した直後に getItems() を呼び、obs-studio-node のキャッシュを取り直す (#1613)', () => {
+    const { scene, obsScene } = prepare({
+      itemIds: [
+        { sceneItemId: 'item1', sourceId: 'source1', obsSceneItemId: 1 },
+        { sceneItemId: 'item2', sourceId: 'source2', obsSceneItemId: 2 },
+      ],
+      obsItemIds: [2, 1],
+    });
+    const obsSceneItem = { remove: jest.fn() };
+    jest.spyOn(scene, 'getItem').mockReturnValue({
+      getModel: () => ({ sceneItemId: 'item1' }),
+      isSelected: () => false,
+      getObsSceneItem: () => obsSceneItem,
+    });
+    scene.scenesService.itemRemoved = { next: jest.fn() };
+
+    scene.removeItem('item1');
+
+    expect(obsSceneItem.remove).toHaveBeenCalledTimes(1);
+    expect(obsScene.getItems).toHaveBeenCalledTimes(1);
+    expect(obsScene.getItems.mock.invocationCallOrder[0]).toBeGreaterThan(
+      obsSceneItem.remove.mock.invocationCallOrder[0],
+    );
+    expect(scene.state.nodes.map((node: { id: string }) => node.id)).toEqual(['item2']);
+  });
+});

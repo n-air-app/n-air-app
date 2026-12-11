@@ -308,6 +308,12 @@ export class Scene {
     const sceneItemModel = sceneItem.getModel();
     if (sceneItem.isSelected()) sceneItem.deselect();
     sceneItem.getObsSceneItem().remove();
+    // obs-studio-node のクライアントは getItems() の結果をキャッシュしているが、remove() は
+    // 無効の印を付けるだけで削除した item をキャッシュから除かない。このまま次の add() が
+    // 呼ばれるとキャッシュが有効に戻り、getItems() が削除済みの item を含んだ一覧を返して、
+    // 並べ替えの moveItem が "Index not found in Scene." で失敗する (#1613, N-AIR-APP-GGY)。
+    // 無効になっている今のうちに取り直しておく。
+    this.getObsScene().getItems();
     this.REMOVE_NODE_FROM_SCENE(sceneItemId);
     this.scenesService.itemRemoved.next(sceneItemModel);
   }
