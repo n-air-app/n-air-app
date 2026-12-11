@@ -4,7 +4,7 @@ import { Inject } from 'services/core/injector';
 import { mutation, StatefulService } from 'services/core/stateful-service';
 import { EStreamingState, StreamingService } from 'services/streaming';
 import { UserService } from 'services/user';
-import { isFakeMode } from 'util/fakeMode';
+import { fakeScheduleSummary, isFakeMode } from 'util/fakeMode';
 
 import { MAX_PROGRAM_DURATION_SECONDS } from './nicolive-constants';
 import {
@@ -22,6 +22,23 @@ import { NicoliveProgramStateService } from './state';
 
 type Schedules = ProgramSchedules['data'];
 export type Schedule = Schedules[0];
+
+export interface ScheduleSummaryItem {
+  nicoliveProgramId: string;
+  status: Schedule['status'];
+  /** 番組タイトル。取得できなかった場合は undefined */
+  title?: string;
+  /** 放送開始(予定)時刻 (秒) */
+  onAirBeginAt: number;
+  /** 放送終了予定時刻 (秒) */
+  onAirEndAt: number;
+}
+
+/** パネル初期画面に表示する、放送中/テスト中の番組と直近の予約番組 */
+export interface ScheduleSummary {
+  current: ScheduleSummaryItem | null;
+  reserved: ScheduleSummaryItem | null;
+}
 
 type ProgramState = {
   programID: string;
@@ -271,7 +288,74 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
     return programPassword.ok ? programPassword.value.password : undefined;
   }
 
-  async fetchProgram(): Promise<void> {
+  /**
+   * 番組情報を state に反映せず、放送中(テスト中含む)の番組と直近の予約番組の概要だけを取得する
+   */
+  async fetchScheduleSummary(): Promise<ScheduleSummary> {
+    if (isFakeMode()) return fakeScheduleSummary();
+    const schedulesResponse = await this.client.fetchProgramSchedules();
+    if (!isOk(schedulesResponse)) {
+      throw NicoliveFailure.fromClientError('fetchProgramSchedules', schedulesResponse);
+    }
+    const userSchedules = schedulesResponse.value.filter((s) => s.socialGroupId.startsWith('co'));
+    const currentCandidates = userSchedules.filter((s) => s.status === 'test' || s.status === 'onAir');
+    const reservedCandidates = userSchedules
+      .filter((s) => s.status === 'reserved')
+      .sort((a, b) => a.onAirBeginAt - b.onAirBeginAt);
+
+    const toItem = async (s: Schedule): Promise<ScheduleSummaryItem | null> => {
+      let title: string | undefined;
+      let status = s.status;
+      try {
+        const res = await this.client.fetchProgram(s.nicoliveProgramId);
+        if (isOk(res)) {
+          title = res.value.title ?? undefined;
+          // 番組表APIは終了の反映が遅れることがあるため、番組情報APIの状態を優先する
+          status = res.value.status;
+        } else if (res.diag?.httpStatus === 404) {
+          // 削除された番組は番組表APIに残り続けることがあるが、番組情報APIは404を返す
+          return null;
+        }
+      } catch {
+        // タイトルが取れなくても概要は表示する
+      }
+      if (status === 'end') return null;
+      return {
+        nicoliveProgramId: s.nicoliveProgramId,
+        status,
+        title,
+        onAirBeginAt: s.onAirBeginAt,
+        onAirEndAt: s.onAirEndAt,
+      };
+    };
+    // 番組表APIの status は予約番組のテスト期間(開始30分前〜)に 'test' になるが、番組情報APIは
+    // 開始時刻まで 'reserved' のままで、開始・終了もできない。そのため、候補の取り方は番組表APIの
+    // status によるが、「放送中/予約」の振り分けは番組情報APIで確定した status で行う
+    const items: ScheduleSummaryItem[] = [];
+    for (const item of await Promise.all(currentCandidates.map(toItem))) {
+      if (item) items.push(item);
+    }
+    // 予約番組は、実際に reserved と確認できる最初の1件が見つかるまで開始時刻順に確認する
+    for (const s of reservedCandidates) {
+      const item = await toItem(s);
+      if (!item) continue;
+      items.push(item);
+      if (item.status === 'reserved') break;
+    }
+
+    const current = items.find((i) => i.status === 'test' || i.status === 'onAir') ?? null;
+    let reserved: ScheduleSummaryItem | null = null;
+    for (const i of items) {
+      if (i.status !== 'reserved') continue;
+      if (!reserved || i.onAirBeginAt < reserved.onAirBeginAt) reserved = i;
+    }
+    return { current, reserved };
+  }
+
+  /**
+   * @param targetProgramId 指定した場合、スケジュールからの自動選択を行わずその番組を取得する
+   */
+  async fetchProgram(targetProgramId?: string): Promise<void> {
     this.setState({ isFetching: true });
     if (isFakeMode()) {
       const now = Math.floor(Date.now() / 1000);
@@ -295,7 +379,9 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
         throw NicoliveFailure.fromClientError('fetchProgramSchedules', schedulesResponse);
       }
 
-      const programSchedule = NicoliveProgramService.findSuitableProgram(schedulesResponse.value);
+      const programSchedule = targetProgramId
+        ? schedulesResponse.value.find((s) => s.nicoliveProgramId === targetProgramId) ?? null
+        : NicoliveProgramService.findSuitableProgram(schedulesResponse.value);
 
       if (!programSchedule) {
         this.setState({ status: 'end' });

@@ -9,6 +9,7 @@ jest.mock('components/nicolive-area/ProgramStatistics.vue', () => ({}));
 jest.mock('components/nicolive-area/ToolBar.vue', () => ({}));
 jest.mock('components/studio/PerformanceMetrics.vue', () => ({}));
 jest.mock('services/customization', () => ({}));
+jest.mock('services/i18n', () => ({ $t: (key: string) => key }));
 jest.mock('services/nicolive-program/NicoliveFailure', () => ({
   NicoliveFailure: class {
     constructor(
@@ -25,12 +26,18 @@ const programService = {
   fetchProgram: jest.fn(),
   createProgram: jest.fn(),
   releaseProgram: jest.fn(),
+  fetchScheduleSummary: jest.fn(),
+  correctedNowMs: jest.fn(),
 };
 jest.mock('services/nicolive-program/nicolive-program', () => ({
   NicoliveProgramService: { instance: () => programService },
 }));
 
-const NicoliveArea = require('./NicoliveArea.vue.ts').default;
+const {
+  default: NicoliveArea,
+  COUNTDOWN_REFRESH_RETRY_SECONDS,
+  COUNTDOWN_VISIBLE_SECONDS,
+} = require('./NicoliveArea.vue.ts');
 
 function prepareProgram(context: { isFetching: boolean }): Promise<void> {
   return NicoliveArea.methods.prepareProgram.call(context);
@@ -60,6 +67,38 @@ describe('NicoliveArea.prepareProgram', () => {
     expect(programService.releaseProgram).not.toHaveBeenCalled();
     expect(openErrorDialogFromFailure).not.toHaveBeenCalled();
     expect(context.isFetching).toBe(false);
+  });
+
+  test('番組IDを指定した場合はそのIDで取得する', async () => {
+    await NicoliveArea.methods.prepareProgram.call(context, 'lv123');
+
+    expect(programService.fetchProgram).toHaveBeenCalledWith('lv123');
+    expect(programService.createProgram).not.toHaveBeenCalled();
+  });
+
+  test('ID指定の番組が見つからない場合は新規作成せず概要を再取得する', async () => {
+    programService.fetchProgram.mockRejectedValue(noSuitableProgram());
+    const refreshSummary = jest.fn().mockResolvedValue(undefined);
+    const ctx: any = { isFetching: false, refreshSummary };
+
+    await NicoliveArea.methods.prepareProgram.call(ctx, 'lv123');
+
+    expect(programService.createProgram).not.toHaveBeenCalled();
+    expect(refreshSummary).toHaveBeenCalledTimes(1);
+    expect(openErrorDialogFromFailure).not.toHaveBeenCalled();
+    expect(ctx.isFetching).toBe(false);
+  });
+
+  test('ID指定の番組が終了済みだった場合は新規作成せず概要を再取得する', async () => {
+    programService.state.status = 'end';
+    const refreshSummary = jest.fn().mockResolvedValue(undefined);
+    const ctx: any = { isFetching: false, refreshSummary };
+
+    await NicoliveArea.methods.prepareProgram.call(ctx, 'lv123');
+
+    expect(programService.releaseProgram).toHaveBeenCalledTimes(1);
+    expect(programService.createProgram).not.toHaveBeenCalled();
+    expect(refreshSummary).toHaveBeenCalledTimes(1);
   });
 
   test('対象番組がない場合はエラーを表示せず新規作成する', async () => {
@@ -153,5 +192,242 @@ describe('NicoliveArea.prepareProgram', () => {
     finishFetch();
     await pending;
     expect(context.isFetching).toBe(false);
+  });
+});
+
+describe('NicoliveArea.createNewProgram', () => {
+  test('既存番組を取得せず新規作成する', async () => {
+    const context = { isFetching: false };
+    programService.fetchProgram.mockReset();
+    programService.createProgram.mockReset().mockResolvedValue(undefined);
+
+    await NicoliveArea.methods.createNewProgram.call(context);
+
+    expect(programService.createProgram).toHaveBeenCalledTimes(1);
+    expect(programService.fetchProgram).not.toHaveBeenCalled();
+    expect(context.isFetching).toBe(false);
+  });
+});
+
+describe('NicoliveArea.createNewProgram (放送中の番組がある場合)', () => {
+  test('新規作成しない', async () => {
+    const context = { isFetching: false, hasCurrentProgram: true };
+    programService.createProgram.mockReset();
+
+    await NicoliveArea.methods.createNewProgram.call(context);
+
+    expect(programService.createProgram).not.toHaveBeenCalled();
+  });
+});
+
+describe('NicoliveArea.createNewProgram (概要取得中)', () => {
+  test('新規作成しない', async () => {
+    const context = { isFetching: false, isLoadingSummary: true, hasCurrentProgram: false };
+    programService.createProgram.mockReset();
+
+    await NicoliveArea.methods.createNewProgram.call(context);
+
+    expect(programService.createProgram).not.toHaveBeenCalled();
+  });
+});
+
+describe('NicoliveArea.refreshSummary', () => {
+  const summary = { current: null, reserved: null };
+
+  test('概要を取得して保持する', async () => {
+    programService.fetchScheduleSummary.mockReset().mockResolvedValue(summary);
+    const context: any = { isLoadingSummary: false, isFetching: false, hasProgram: false };
+
+    await NicoliveArea.methods.refreshSummary.call(context);
+
+    expect(context.summary).toBe(summary);
+    expect(context.summaryError).toBe(false);
+    expect(context.isLoadingSummary).toBe(false);
+  });
+
+  test('番組を保持している間は取得しない', async () => {
+    programService.fetchScheduleSummary.mockReset();
+    const context: any = { isLoadingSummary: false, isFetching: false, hasProgram: true };
+
+    await NicoliveArea.methods.refreshSummary.call(context);
+
+    expect(programService.fetchScheduleSummary).not.toHaveBeenCalled();
+  });
+
+  test('失敗してもダイアログは出さずエラー表示にする', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    programService.fetchScheduleSummary.mockReset().mockRejectedValue(new Error('x'));
+    const context: any = { isLoadingSummary: false, isFetching: false, hasProgram: false };
+
+    await NicoliveArea.methods.refreshSummary.call(context);
+
+    expect(context.summaryError).toBe(true);
+    expect(context.isLoadingSummary).toBe(false);
+  });
+});
+
+describe('NicoliveArea 予約番組のカウントダウン', () => {
+  const BEGIN = 10_000;
+  const reservedSummary = {
+    current: null,
+    reserved: { nicoliveProgramId: 'lv1', status: 'reserved', onAirBeginAt: BEGIN, onAirEndAt: BEGIN + 3600 },
+  };
+  const computed = NicoliveArea.computed;
+
+  function setNow(sec: number) {
+    programService.correctedNowMs.mockReturnValue(sec * 1000);
+  }
+
+  test('残り時間を mm:ss で表示し、開始時刻を過ぎたら 00:00 で止まる', () => {
+    const ctx: any = { summary: reservedSummary, nowSec: BEGIN - (29 * 60 + 59) };
+    ctx.reservedRemainingSeconds = computed.reservedRemainingSeconds.call(ctx);
+    expect(computed.reservedCountdown.call(ctx)).toBe('29:59');
+
+    ctx.nowSec = BEGIN + 100;
+    ctx.reservedRemainingSeconds = computed.reservedRemainingSeconds.call(ctx);
+    expect(ctx.reservedRemainingSeconds).toBe(0);
+    expect(computed.reservedCountdown.call(ctx)).toBe('00:00');
+  });
+
+  test('予約番組がなければ残り秒数は null、表示は空', () => {
+    const ctx: any = { summary: { current: null, reserved: null }, nowSec: 0 };
+    ctx.reservedRemainingSeconds = computed.reservedRemainingSeconds.call(ctx);
+    expect(ctx.reservedRemainingSeconds).toBeNull();
+    expect(computed.reservedCountdown.call(ctx)).toBe('');
+  });
+
+  test.each([
+    [COUNTDOWN_VISIBLE_SECONDS + 1, false],
+    [COUNTDOWN_VISIBLE_SECONDS, true],
+    [1, true],
+    [0, true],
+  ])('開始まで %i 秒のとき isCountdownVisible は %s', (remaining, expected) => {
+    const ctx: any = { reservedRemainingSeconds: remaining };
+    expect(computed.isCountdownVisible.call(ctx)).toBe(expected);
+  });
+
+  test('予約番組がなければカウントダウンは表示しない', () => {
+    expect(computed.isCountdownVisible.call({ reservedRemainingSeconds: null })).toBe(false);
+  });
+
+  test.each([
+    [false, { current: null, reserved: reservedSummary.reserved }, true],
+    [true, { current: null, reserved: reservedSummary.reserved }, false],
+    [false, { current: null, reserved: null }, false],
+    [false, null, false],
+  ])('hasProgram=%s のとき isCountdownActive は条件どおり', (hasProgram, summary, expected) => {
+    expect(computed.isCountdownActive.call({ hasProgram, summary })).toBe(expected);
+  });
+
+  describe('tickCountdown', () => {
+    function makeCtx(extra: object = {}): any {
+      return {
+        summary: reservedSummary,
+        nowSec: 0,
+        lastExpiredRefreshSec: 0,
+        currentSeconds: NicoliveArea.methods.currentSeconds,
+        refreshSummary: jest.fn(),
+        ...extra,
+      };
+    }
+    const tick = (ctx: any) => NicoliveArea.methods.tickCountdown.call(ctx);
+
+    test('開始前は現在時刻を更新するだけで再取得しない', () => {
+      setNow(BEGIN - 1);
+      const ctx = makeCtx();
+      tick(ctx);
+      expect(ctx.nowSec).toBe(BEGIN - 1);
+      expect(ctx.refreshSummary).not.toHaveBeenCalled();
+    });
+
+    test('開始時刻に達したら概要を再取得する', () => {
+      setNow(BEGIN);
+      const ctx = makeCtx();
+      tick(ctx);
+      expect(ctx.refreshSummary).toHaveBeenCalledTimes(1);
+    });
+
+    test('同じ予約番組が返り続けても再試行間隔を空けて再取得する', () => {
+      const ctx = makeCtx();
+      setNow(BEGIN);
+      tick(ctx);
+      for (let t = BEGIN + 1; t < BEGIN + COUNTDOWN_REFRESH_RETRY_SECONDS; t++) {
+        setNow(t);
+        tick(ctx);
+      }
+      expect(ctx.refreshSummary).toHaveBeenCalledTimes(1);
+
+      setNow(BEGIN + COUNTDOWN_REFRESH_RETRY_SECONDS);
+      tick(ctx);
+      expect(ctx.refreshSummary).toHaveBeenCalledTimes(2);
+    });
+
+    test('予約番組がなければ何もしない', () => {
+      setNow(BEGIN + 100);
+      const ctx = makeCtx({ summary: { current: null, reserved: null } });
+      tick(ctx);
+      expect(ctx.refreshSummary).not.toHaveBeenCalled();
+    });
+
+    test('サーバー時刻補正済みの時刻を使う', () => {
+      setNow(BEGIN - 5);
+      const ctx = makeCtx();
+      tick(ctx);
+      expect(programService.correctedNowMs).toHaveBeenCalled();
+      expect(ctx.nowSec).toBe(BEGIN - 5);
+    });
+  });
+
+  describe('タイマー', () => {
+    const FakeTimers = require('@sinonjs/fake-timers');
+    let clock: any;
+
+    beforeEach(() => {
+      clock = FakeTimers.install();
+    });
+    afterEach(() => {
+      clock.uninstall();
+    });
+
+    test('開始すると毎秒 tickCountdown が呼ばれ、停止すると呼ばれなくなる', () => {
+      setNow(BEGIN - 10);
+      const ctx: any = {
+        nowSec: 0,
+        lastExpiredRefreshSec: 99,
+        countdownTimer: null,
+        currentSeconds: NicoliveArea.methods.currentSeconds,
+        stopCountdown: NicoliveArea.methods.stopCountdown,
+        tickCountdown: jest.fn(),
+      };
+
+      NicoliveArea.methods.startCountdown.call(ctx);
+      expect(ctx.nowSec).toBe(BEGIN - 10);
+      expect(ctx.lastExpiredRefreshSec).toBe(0);
+
+      clock.tick(3000);
+      expect(ctx.tickCountdown).toHaveBeenCalledTimes(3);
+
+      NicoliveArea.methods.stopCountdown.call(ctx);
+      expect(ctx.countdownTimer).toBeNull();
+      clock.tick(3000);
+      expect(ctx.tickCountdown).toHaveBeenCalledTimes(3);
+    });
+
+    test('開始し直してもタイマーが二重にならない', () => {
+      setNow(BEGIN);
+      const ctx: any = {
+        nowSec: 0,
+        lastExpiredRefreshSec: 0,
+        countdownTimer: null,
+        currentSeconds: NicoliveArea.methods.currentSeconds,
+        stopCountdown: NicoliveArea.methods.stopCountdown,
+        tickCountdown: jest.fn(),
+      };
+
+      NicoliveArea.methods.startCountdown.call(ctx);
+      NicoliveArea.methods.startCountdown.call(ctx);
+      clock.tick(2000);
+      expect(ctx.tickCountdown).toHaveBeenCalledTimes(2);
+    });
   });
 });

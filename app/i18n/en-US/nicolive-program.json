@@ -1,4 +1,19 @@
 {
+  "scheduleSummary": {
+    "current": "On air",
+    "test": "In test",
+    "countdown": "Starts in",
+    "reserved": "Reserved",
+    "untitled": "(Untitled)",
+    "schedule": "{start} - {end}",
+    "reservedStart": "Starts at: {start}",
+    "fetchCurrent": "Get on-air program",
+    "fetchReserved": "Get reserved program",
+    "create": "Create program",
+    "refresh": "Refresh",
+    "loadFailed": "Failed to check program info",
+    "none": "None"
+  },
   "errors": {
     "api": {
       "fetchProgramSchedules": {
