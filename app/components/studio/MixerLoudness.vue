@@ -64,10 +64,14 @@
     }
   }
 
-  // 見出しと値は常に表示し、幅が足りないときは文言を省略する
+  // 幅が足りないときは、文言 → 見出しの順に省略し、値は常に表示する。
+  // 値まで溢れると右端のメニューボタンと重なる
   .loudness-title {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
     margin-right: 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .value {
@@ -89,7 +93,7 @@
   }
 
   .message {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     margin-left: 8px;
     overflow: hidden;
