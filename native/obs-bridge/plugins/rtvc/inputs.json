@@ -5,10 +5,10 @@
     "provider": "n-air-app",
     "downloads": [
       {
-        "file": "nair-rtvc-source-1.0.5.dll",
-        "url": "https://github.com/n-air-app/rtvc_plugin/releases/download/1.0.5/nair-rtvc-source.dll",
+        "file": "nair-rtvc-source-1.0.6.dll",
+        "url": "https://github.com/n-air-app/rtvc_plugin/releases/download/1.0.6/nair-rtvc-source.dll",
         "bytes": 38912,
-        "sha256": "1fdbcb9b839e24641c7028efeeb37937750e077d97f3b892e04092beb5ebedad"
+        "sha256": "81fd22764be478f2e398bec9ea21b646b321fa49e93e72552bf3c9f88bac8266"
       },
       {
         "file": "rtvc-2.0.1.vvfx",
@@ -24,7 +24,7 @@
       }
     ]
   },
-  "pluginVersion": "1.0.5",
+  "pluginVersion": "1.0.6",
   "runtimeVersion": "2.0.1",
   "provenance": "Independent pin-verified N Air provider downloads from additional/additional.json; oneMKL archive and individual deployed files are pinned separately.",
   "files": [
@@ -32,8 +32,8 @@
       "source": "obs-plugins\\64bit\\nair-rtvc-source.dll",
       "destination": "obs-plugins\\64bit\\nair-rtvc-source.dll",
       "size": 38912,
-      "sha256": "1fdbcb9b839e24641c7028efeeb37937750e077d97f3b892e04092beb5ebedad",
-      "origin": "https://github.com/n-air-app/rtvc_plugin/releases/download/1.0.5/nair-rtvc-source.dll"
+      "sha256": "81fd22764be478f2e398bec9ea21b646b321fa49e93e72552bf3c9f88bac8266",
+      "origin": "https://github.com/n-air-app/rtvc_plugin/releases/download/1.0.6/nair-rtvc-source.dll"
     },
     {
       "source": "obs-plugins\\64bit\\VVFX\\rtvc.vvfx",

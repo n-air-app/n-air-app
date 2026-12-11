@@ -481,7 +481,7 @@ historical generated trees and receipts are preserved, not repaired.
 
 RTVC is acquired independently by `native/obs-bridge/plugins/rtvc/acquire.cjs`
 using `native/obs-bridge/plugins/rtvc/inputs.json` (schema 2). The N Air provider
-downloads plugin 1.0.5, runtime 2.0.1 and oneMKL; archive sizes/SHA256 and each
+downloads plugin 1.0.6, runtime 2.0.1 and oneMKL; archive sizes/SHA256 and each
 deployed file are pinned separately. Acquisition verifies the cache and input
 inventory and records `rtvc-input-provenance.json` under the official inputs'
 `rtvc-assets`. It never reads installed OSN assets. Failed/incomplete input stages

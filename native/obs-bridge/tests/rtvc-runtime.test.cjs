@@ -162,7 +162,7 @@ test('real RTVC VVFX capture properties edit restore and microphone meter', {
         request('source.release', [source.id]);
         assert.equal(request('backend.destroy'), null);
         const text = readFileSync(log, 'utf8');
-        for (const message of ['plugin loaded successfully (version 1.0.5)', 'protocol version: 1.0.1', 'version: 2.0.1', 'sample rate: 24000', 'rtvc start', 'rtvc stop', 'rtvc destroy']) assert.ok(text.includes(message), message);
+        for (const message of [`plugin loaded successfully (version ${inputs.pluginVersion})`, 'protocol version: 1.0.1', 'version: 2.0.1', 'sample rate: 24000', 'rtvc start', 'rtvc stop', 'rtvc destroy']) assert.ok(text.includes(message), message);
         assert.doesNotMatch(text, /\[nair-rtvc-source\].*(?:failed|unable|Unable|could not|Could not)/);
       } finally {
         connection.close();
