@@ -105,6 +105,12 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
         return;
       }
 
+      // muted の正は SourcesService の state だが、AudioService の state にも登録時の値を複製している。
+      // AudioSource.getModel()(外部APIの戻り値もこれ)は複製側が優先されるため、ここで同期する
+      if (audioSource && useAudio && this.state.audioSources[source.sourceId].muted !== source.muted) {
+        this.UPDATE_AUDIO_SOURCE(source.sourceId, { muted: source.muted });
+      }
+
       this.audioSourceUpdated.next(this.state.audioSources[source.sourceId]);
 
       if (audioSource && useAudio) {
@@ -385,8 +391,14 @@ export class AudioService extends StatefulService<IAudioSourcesState> implements
 
   private disposeAudioSourceData({ volmeter, fader, stream }: IAudioSourceData) {
     for (const resource of [volmeter, fader]) {
+      if (!resource) continue;
       try {
-        resource?.destroy();
+        resource.detach();
+      } catch (error) {
+        console.warn('Failed to detach an audio source resource', error);
+      }
+      try {
+        resource.destroy();
       } catch (error) {
         console.warn('Failed to destroy an audio source resource', error);
       }

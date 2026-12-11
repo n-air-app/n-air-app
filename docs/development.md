@@ -257,7 +257,7 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 | `pnpm run watch`                            | ウォッチモード（変更時に自動再ビルド）                           |
 | `pnpm start`                                | stable / unstable を自動選択し、検証済み公式 bridge stage で起動 |
 | `pnpm start:stable` / `pnpm start:unstable` | 指定チャンネルを同じ bridge launcher で起動                      |
-| `pnpm dev`                                  | webpack HMR サーバーと unstable の bridge launcher を並行実行    |
+| `pnpm dev`                                  | webpack HMR サーバーの接続を待ってから unstable の bridge launcher で起動 |
 | `pnpm run native:setup`                     | 公式入力の準備・検証・成功時の選択更新（build なし）             |
 | `pnpm run native:compile`                   | 選択済み native build・stage 更新（アプリ資産のbuildなし）      |
 

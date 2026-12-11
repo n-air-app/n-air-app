@@ -15,7 +15,7 @@
     "compile-tests": "tsc -p test --noEmit false",
     "dev": "run-p --race dev:*",
     "dev:server": "webpack-cli serve --progress --hot --mode development",
-    "dev:start": "cross-env DEV_SERVER=\"http://localhost:8080/index.dev.html\" node bin/start-bridge.js unstable",
+    "dev:start": "node scripts/wait-for-dev-server.js http://localhost:8080/index.dev.html && cross-env DEV_SERVER=\"http://localhost:8080/index.dev.html\" node bin/start-bridge.js unstable",
     "format": "eslint --fix . && stylelint --fix app/**/*.{vue,css,less} && sort-package-json",
     "install:dist": "node scripts/install-dist.js",
     "lint": "eslint . && stylelint app/**/*.{vue,css,less}",

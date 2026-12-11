@@ -359,7 +359,7 @@ export class TcpServerService
     });
 
     socket.on('error', (e: NodeJS.ErrnoException) => {
-      if (e.code === 'EPIPE' || e.code === 'ERR_STREAM_WRITE_AFTER_END') {
+      if (e.code && TcpServerService.DISCONNECT_ERROR_CODES.includes(e.code)) {
         // Expected errors from closed/ended connections
         console.debug('TCP Server: Socket was disconnected', e);
         this.onDisconnectHandler(client);
@@ -372,6 +372,15 @@ export class TcpServerService
   private authorizeClient(client: IClient) {
     client.isAuthorized = true;
   }
+
+  // クライアント側の切断で起きるソケットエラー。アプリの不具合ではないので切断として扱う。
+  // ECONNRESET / ECONNABORTED は、応答を待たずにクライアントが終了したときなどに起きる
+  private static readonly DISCONNECT_ERROR_CODES = [
+    'EPIPE',
+    'ERR_STREAM_WRITE_AFTER_END',
+    'ECONNRESET',
+    'ECONNABORTED',
+  ];
 
   private static readonly HTTP_METHOD_PREFIXES = [
     'GET ',
