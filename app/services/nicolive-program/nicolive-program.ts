@@ -28,6 +28,8 @@ export interface ScheduleSummaryItem {
   status: Schedule['status'];
   /** 番組タイトル。取得できなかった場合は undefined */
   title?: string;
+  thumbnailUrl?: string;
+  isMemberOnly?: boolean;
   /** 放送開始(予定)時刻 (秒) */
   onAirBeginAt: number;
   /** 放送終了予定時刻 (秒) */
@@ -305,11 +307,15 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
 
     const toItem = async (s: Schedule): Promise<ScheduleSummaryItem | null> => {
       let title: string | undefined;
+      let thumbnailUrl: string | undefined;
+      let isMemberOnly: boolean | undefined;
       let status = s.status;
       try {
         const res = await this.client.fetchProgram(s.nicoliveProgramId);
         if (isOk(res)) {
           title = res.value.title ?? undefined;
+          thumbnailUrl = res.value.socialGroup?.thumbnailUrl;
+          isMemberOnly = res.value.isMemberOnly;
           // 番組表APIは終了の反映が遅れることがあるため、番組情報APIの状態を優先する
           status = res.value.status;
         } else if (res.diag?.httpStatus === 404) {
@@ -324,6 +330,8 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
         nicoliveProgramId: s.nicoliveProgramId,
         status,
         title,
+        thumbnailUrl,
+        isMemberOnly,
         onAirBeginAt: s.onAirBeginAt,
         onAirEndAt: s.onAirEndAt,
       };

@@ -1,4 +1,5 @@
 import CommentViewer from 'components/nicolive-area/CommentViewer.vue';
+import NicoliveSnackbar from 'components/nicolive-area/NicoliveSnackbar.vue';
 import ProgramInfo from 'components/nicolive-area/ProgramInfo.vue';
 import ProgramStatistics from 'components/nicolive-area/ProgramStatistics.vue';
 import ToolBar from 'components/nicolive-area/ToolBar.vue';
@@ -15,6 +16,7 @@ import {
   NicoliveFailure,
   openErrorDialogFromFailure,
 } from 'services/nicolive-program/NicoliveFailure';
+import { SnackbarService } from 'services/snackbar';
 import { formatCountdown } from 'util/countdown';
 import { defineComponent } from 'vue';
 
@@ -30,6 +32,7 @@ export default defineComponent({
   components: {
     ProgramInfo,
     CommentViewer,
+    NicoliveSnackbar,
     ProgramStatistics,
     ToolBar,
     PerformanceMetrics,
@@ -40,7 +43,6 @@ export default defineComponent({
       isFetching: false,
       isLoadingSummary: false,
       summary: null as ScheduleSummary | null,
-      summaryError: false,
       onWindowFocus: null as (() => void) | null,
       /** 予約番組のカウントダウン用の現在時刻 (秒、サーバー時刻補正済み) */
       nowSec: 0,
@@ -91,6 +93,21 @@ export default defineComponent({
       return Boolean(this.summary?.current);
     },
 
+    programCards(): ScheduleSummaryItem[] {
+      return [this.summary?.current, this.summary?.reserved].filter(program => program != null);
+    },
+
+    showCreateProgram(): boolean {
+      return !this.hasCurrentProgram && !this.isCountdownVisible;
+    },
+
+    nicoliveAreaIntro(): string {
+      if (this.summary?.current?.status === 'test') return this.t('testFound');
+      if (this.hasCurrentProgram) return this.t('currentFound');
+      if (this.isCountdownVisible) return this.t('reservedSoon');
+      return this.t('intro');
+    },
+
     /** 予約番組が表示されていて、カウントダウンを動かすべきか */
     isCountdownActive(): boolean {
       return !this.hasProgram && Boolean(this.summary?.reserved);
@@ -130,22 +147,38 @@ export default defineComponent({
 
   methods: {
     t(key: string): string {
-      return $t(`nicolive-program.scheduleSummary.${key}`);
+      return $t(`nicolive-program.programOverview.${key}`);
     },
 
-    itemLabel(item: ScheduleSummaryItem): string {
-      if (item.status === 'reserved') return this.t('reserved');
-      return this.t(item.status === 'test' ? 'test' : 'current');
+    programStatusLabel(program: ScheduleSummaryItem): string {
+      if (program.status === 'onAir') return 'LIVE';
+      return this.t(program.status === 'test' ? 'test' : 'reservedStatus');
     },
 
-    formatRange(item: ScheduleSummaryItem): string {
-      const fmt = 'yyyy/MM/dd HH:mm';
-      const start = DateTime.fromSeconds(item.onAirBeginAt).toFormat(fmt);
-      if (item.status === 'reserved') {
-        return $t('nicolive-program.scheduleSummary.reservedStart', { start });
+    programStartTimeLabel(program: ScheduleSummaryItem): string {
+      if (program.status === 'reserved' && this.isCountdownVisible) {
+        return $t('nicolive-program.programOverview.countdown', { time: this.reservedCountdown });
       }
-      const end = DateTime.fromSeconds(item.onAirEndAt).toFormat(fmt);
-      return $t('nicolive-program.scheduleSummary.schedule', { start, end });
+      const start = DateTime.fromSeconds(program.onAirBeginAt).toFormat('yyyy/M/d HH:mm');
+      return $t('nicolive-program.programOverview.start', { start });
+    },
+
+    programActionLabel(program: ScheduleSummaryItem): string {
+      if (program.status !== 'reserved') return this.t('fetchCurrent');
+      if (this.hasCurrentProgram) return this.t('reservedUnavailable');
+      return this.t(this.isCountdownVisible ? 'fetchReserved' : 'fetchUpcoming');
+    },
+
+    hideProgramThumbnail(event: Event): void {
+      if (event.currentTarget instanceof HTMLImageElement) event.currentTarget.hidden = true;
+    },
+
+    showProgramFetchError(retry: () => void): void {
+      SnackbarService.instance().show({
+        position: 'niconico',
+        message: this.t('loadFailed'),
+        action: { label: this.t('retry'), onClick: retry },
+      });
     },
 
     currentSeconds(): number {
@@ -184,11 +217,9 @@ export default defineComponent({
       this.isLoadingSummary = true;
       try {
         this.summary = await NicoliveProgramService.instance().fetchScheduleSummary();
-        this.summaryError = false;
       } catch (caught) {
-        // 自動確認の失敗ではダイアログを出さず、表示だけ控えめに知らせる
         console.warn('[NicoliveArea] fetchScheduleSummary failed', caught);
-        this.summaryError = true;
+        this.showProgramFetchError(() => { void this.refreshSummary(); });
       } finally {
         this.isLoadingSummary = false;
       }
@@ -257,7 +288,15 @@ export default defineComponent({
           await this.refreshSummary();
         }
       } catch (caught) {
-        if (caught instanceof NicoliveFailure) {
+        if (targetProgramId) {
+          this.showProgramFetchError(() => {
+            if (this.hasProgram || this.isFetching) return;
+            const available = this.summary?.current?.nicoliveProgramId === targetProgramId
+              || (!this.hasCurrentProgram && this.summary?.reserved?.nicoliveProgramId === targetProgramId);
+            if (available) void this.prepareProgram(targetProgramId);
+            else void this.refreshSummary();
+          });
+        } else if (caught instanceof NicoliveFailure) {
           await openErrorDialogFromFailure(caught);
         } else {
           console.error(caught);

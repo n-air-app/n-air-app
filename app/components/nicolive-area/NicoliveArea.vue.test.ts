@@ -4,12 +4,14 @@ import {
 } from 'services/nicolive-program/NicoliveFailure';
 
 jest.mock('components/nicolive-area/CommentViewer.vue', () => ({}));
+jest.mock('components/nicolive-area/NicoliveSnackbar.vue', () => ({}));
 jest.mock('components/nicolive-area/ProgramInfo.vue', () => ({}));
 jest.mock('components/nicolive-area/ProgramStatistics.vue', () => ({}));
 jest.mock('components/nicolive-area/ToolBar.vue', () => ({}));
 jest.mock('components/studio/PerformanceMetrics.vue', () => ({}));
 jest.mock('services/customization', () => ({}));
 jest.mock('services/i18n', () => ({ $t: (key: string) => key }));
+jest.mock('services/snackbar', () => ({ SnackbarService: { instance: jest.fn() } }));
 jest.mock('services/nicolive-program/NicoliveFailure', () => ({
   NicoliveFailure: class {
     constructor(
@@ -140,6 +142,26 @@ describe('NicoliveArea.prepareProgram', () => {
     },
   );
 
+  test('指定した番組の取得エラーは再取得できるようにする', async () => {
+    const failure = new NicoliveFailure('network_error', 'fetchProgram', 'failed');
+    programService.fetchProgram.mockRejectedValue(failure);
+    const ctx = {
+      isFetching: false,
+      hasProgram: false,
+      hasCurrentProgram: true,
+      summary: { current: { nicoliveProgramId: 'lv123' }, reserved: null },
+      showProgramFetchError: jest.fn(),
+      prepareProgram: jest.fn(),
+    };
+
+    await NicoliveArea.methods.prepareProgram.call(ctx, 'lv123');
+
+    expect(openErrorDialogFromFailure).not.toHaveBeenCalled();
+    expect(ctx.showProgramFetchError).toHaveBeenCalledWith(expect.any(Function));
+    ctx.showProgramFetchError.mock.calls[0][0]();
+    expect(ctx.prepareProgram).toHaveBeenCalledWith('lv123');
+  });
+
   test.each(['network_error', 'http_error', 'logic'] as const)(
     '番組作成が %s で失敗した場合もエラーを表示する',
     async (type) => {
@@ -241,7 +263,6 @@ describe('NicoliveArea.refreshSummary', () => {
     await NicoliveArea.methods.refreshSummary.call(context);
 
     expect(context.summary).toBe(summary);
-    expect(context.summaryError).toBe(false);
     expect(context.isLoadingSummary).toBe(false);
   });
 
@@ -257,11 +278,19 @@ describe('NicoliveArea.refreshSummary', () => {
   test('失敗してもダイアログは出さずエラー表示にする', async () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     programService.fetchScheduleSummary.mockReset().mockRejectedValue(new Error('x'));
-    const context: any = { isLoadingSummary: false, isFetching: false, hasProgram: false };
+    const context = {
+      isLoadingSummary: false,
+      isFetching: false,
+      hasProgram: false,
+      showProgramFetchError: jest.fn(),
+      refreshSummary: jest.fn(),
+    };
 
     await NicoliveArea.methods.refreshSummary.call(context);
 
-    expect(context.summaryError).toBe(true);
+    expect(context.showProgramFetchError).toHaveBeenCalledWith(expect.any(Function));
+    context.showProgramFetchError.mock.calls[0][0]();
+    expect(context.refreshSummary).toHaveBeenCalledTimes(1);
     expect(context.isLoadingSummary).toBe(false);
   });
 });
@@ -273,6 +302,17 @@ describe('NicoliveArea 予約番組のカウントダウン', () => {
     reserved: { nicoliveProgramId: 'lv1', status: 'reserved', onAirBeginAt: BEGIN, onAirEndAt: BEGIN + 3600 },
   };
   const computed = NicoliveArea.computed;
+
+  test.each([
+    [false, false, true],
+    [false, true, false],
+    [true, false, false],
+    [true, true, false],
+  ])('放送中=%s、予約番組の開始間近=%s のとき番組作成ボタンを表示するか: %s',
+    (hasCurrentProgram, isCountdownVisible, visible) => {
+      expect(computed.showCreateProgram.call({ hasCurrentProgram, isCountdownVisible })).toBe(visible);
+    },
+  );
 
   function setNow(sec: number) {
     programService.correctedNowMs.mockReturnValue(sec * 1000);
