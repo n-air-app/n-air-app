@@ -222,7 +222,7 @@ export default defineComponent({
       NicoliveProgramService.instance().togglePanelOpened();
     },
 
-    /** 既存番組の有無にかかわらず新規番組を作成する */
+    /** 放送中・開始前の番組がない場合に新規番組を作成する */
     async createNewProgram(): Promise<void> {
       if (this.isFetching || this.isLoadingSummary || this.hasCurrentProgram) return;
       try {
