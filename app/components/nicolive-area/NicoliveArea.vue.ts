@@ -93,6 +93,10 @@ export default defineComponent({
       return Boolean(this.summary?.current);
     },
 
+    hasLiveAndReservedPrograms(): boolean {
+      return this.summary?.current?.status === 'onAir' && Boolean(this.summary?.reserved);
+    },
+
     programCards(): ScheduleSummaryItem[] {
       return [this.summary?.current, this.summary?.reserved].filter(program => program != null);
     },
@@ -150,23 +154,12 @@ export default defineComponent({
       return $t(`nicolive-program.programOverview.${key}`);
     },
 
-    programStatusLabel(program: ScheduleSummaryItem): string {
-      if (program.status === 'onAir') return 'LIVE';
-      return this.t(program.status === 'test' ? 'test' : 'reservedStatus');
-    },
-
     programStartTimeLabel(program: ScheduleSummaryItem): string {
       if (program.status === 'reserved' && this.isCountdownVisible) {
         return $t('nicolive-program.programOverview.countdown', { time: this.reservedCountdown });
       }
       const start = DateTime.fromSeconds(program.onAirBeginAt).toFormat('yyyy/M/d HH:mm');
       return $t('nicolive-program.programOverview.start', { start });
-    },
-
-    programActionLabel(program: ScheduleSummaryItem): string {
-      if (program.status !== 'reserved') return this.t('fetchCurrent');
-      if (this.hasCurrentProgram) return this.t('reservedUnavailable');
-      return this.t(this.isCountdownVisible ? 'fetchReserved' : 'fetchUpcoming');
     },
 
     hideProgramThumbnail(event: Event): void {

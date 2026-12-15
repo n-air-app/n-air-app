@@ -60,9 +60,7 @@
                           @error="hideProgramThumbnail"
                         />
                         <div class="program-badges">
-                          <span class="program-status" :class="{ 'program-status--live': program.status === 'onAir' }">
-                            {{ programStatusLabel(program) }}
-                          </span>
+                          <span v-if="program.status === 'onAir'" class="program-status">LIVE</span>
                           <span v-if="program.isMemberOnly">{{ t('limited') }}</span>
                         </div>
                       </div>
@@ -74,14 +72,24 @@
                     <button
                       type="button"
                       class="basic-button program-action"
-                      :class="{ 'program-action--live': program.status !== 'reserved' }"
+                      :class="{
+                        'program-action--live': program.status === 'onAir',
+                        'program-action--reserved-unavailable':
+                          program.status === 'reserved' && hasCurrentProgram,
+                      }"
                       data-size="md"
                       :data-variant="program.status === 'reserved' && showCreateProgram ? 'light' : 'filled'"
                       data-radius="sm"
                       :disabled="isFetching || (program.status === 'reserved' && hasCurrentProgram)"
                       @click="prepareProgram(program.nicoliveProgramId)"
                     >
-                      {{ programActionLabel(program) }}
+                      <template v-if="program.status === 'reserved' && hasLiveAndReservedPrograms">
+                        {{ t('reservedUnavailable') }}
+                      </template>
+                      <template v-else-if="program.status === 'reserved' && hasCurrentProgram">
+                        {{ t('reservedUnavailableBeforeStart') }}
+                      </template>
+                      <template v-else>{{ t('fetchProgram') }}</template>
                     </button>
                   </div>
                 </template>
@@ -282,12 +290,8 @@
 
   .program-status {
     color: var(--color-object-emphasis-high);
-    background-color: #252525;
+    background-color: var(--fill-on-air);
     border: 0;
-  }
-
-  .program-status--live {
-    background-color: #d71d43;
   }
 }
 
@@ -351,8 +355,15 @@
 }
 
 .program-action--live {
-  --color-base: var(--color-external-nico-red);
+  --color-base: var(--fill-on-air);
   --color-text: var(--color-object-emphasis-high);
+}
+
+.program-action--reserved-unavailable:disabled {
+  --color-bg: var(--gray-900);
+  --color-text: var(--color-object-emphasis-high);
+
+  opacity: var(--opacity-disabled);
 }
 
 .nicolive-area-refresh {
