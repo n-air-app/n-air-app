@@ -355,6 +355,7 @@ function setupMock() {
   };
   jest.doMock('@electron/remote', () => ({
     BrowserWindow,
+    getCurrentWindow: () => ({ id: 1 }),
     shell: {
       openExternal,
     },
