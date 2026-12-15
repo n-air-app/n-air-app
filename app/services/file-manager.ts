@@ -29,17 +29,20 @@ function diskFullErrorCode(e: unknown): 'ENOSPC' | 'EDQUOT' | undefined {
   return code === 'ENOSPC' || code === 'EDQUOT' ? code : undefined;
 }
 
+/** Sentry のタグ用に、エラーコード(ENOENT/EPERM/EBUSY など)を取り出す */
+function errorCode(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' ? code : 'unknown';
+}
+
 /**
- * 書き込み失敗をログに残す。renderer の console.error は Sentry へ送信されるため、
- * 自動保存のたびに再発する容量不足は console.warn に留め、Sentry への報告は
- * notifyDiskFull の1回だけにする。
+ * 書き込み失敗をログに残す。renderer の console.error は Sentry へ送信されるが、
+ * 1回の保存で最大11回試行するうえ、メッセージにユーザー名入りのパスが含まれ
+ * ユーザーごとに別 issue になってしまうため、試行ごとの失敗は console.warn に留める。
+ * Sentry への報告は flush のリトライ切れ(または notifyDiskFull)の1回にまとめる。
  */
 function logWriteError(err: unknown) {
-  if (diskFullErrorCode(err)) {
-    console.warn(err);
-  } else {
-    console.error(err);
-  }
+  console.warn(err);
 }
 
 /**
@@ -190,9 +193,10 @@ export class FileManagerService extends Service {
       } else if (tries > 0) {
         await this.flush(filePath, tries - 1);
       } else {
+        // 試行ごとの失敗は Sentry に送らないので、最後の失敗の原因をここに載せる。
         SentryReport.message('FileManagerService', 'flush', 'Ran out of retries writing file', {
-          tags: { tries: String(tries) },
-          extra: { filePath, fileVersion: version },
+          tags: { tries: String(tries), code: errorCode(e) },
+          extra: { filePath, fileVersion: version, error: e instanceof Error ? e.message : String(e) },
           fingerprint: ['FileManagerService', 'flush', 'RunOutOfRetries'],
         });
       }
