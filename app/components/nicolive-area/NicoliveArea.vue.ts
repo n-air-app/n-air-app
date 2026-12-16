@@ -70,6 +70,11 @@ export default defineComponent({
       }
     },
 
+    // 閉じてもコンポーネントはアンマウントされず概要が残るため、開いたときに再取得する
+    opened(isOpened: boolean) {
+      if (isOpened && !this.hasProgram) this.refreshSummary();
+    },
+
     // 予約番組が表示されている間だけカウントダウンのタイマーを動かす
     isCountdownActive(active: boolean) {
       if (active) this.startCountdown();

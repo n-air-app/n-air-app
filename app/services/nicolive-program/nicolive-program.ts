@@ -299,6 +299,10 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
     if (!isOk(schedulesResponse)) {
       throw NicoliveFailure.fromClientError('fetchProgramSchedules', schedulesResponse);
     }
+    // 番組を取得する前でもカウントダウン(correctedNowMs)がサーバー時刻基準になるよう補正を反映する
+    if (schedulesResponse.serverDateMs !== undefined) {
+      this.setState({ serverClockOffsetSec: calcServerClockOffsetSec(schedulesResponse) });
+    }
     const userSchedules = schedulesResponse.value.filter((s) => s.socialGroupId.startsWith('co'));
     const currentCandidates = userSchedules.filter((s) => s.status === 'test' || s.status === 'onAir');
     const reservedCandidates = userSchedules

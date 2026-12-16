@@ -295,6 +295,20 @@ describe('NicoliveArea.refreshSummary', () => {
   });
 });
 
+describe('NicoliveArea パネルを開いたとき', () => {
+  test.each([
+    [true, false, 1],
+    [true, true, 0],
+    [false, false, 0],
+  ])('opened=%s, hasProgram=%s なら概要を %i 回再取得する', (opened, hasProgram, times) => {
+    const context = { hasProgram, refreshSummary: jest.fn() };
+
+    NicoliveArea.watch.opened.call(context, opened);
+
+    expect(context.refreshSummary).toHaveBeenCalledTimes(times);
+  });
+});
+
 describe('NicoliveArea 予約番組のカウントダウン', () => {
   const BEGIN = 10_000;
   const reservedSummary = {

@@ -415,6 +415,30 @@ describe('fetchScheduleSummary', () => {
     expect(result.reserved?.nicoliveProgramId).toBe('lv1');
     expect(result.reserved?.title).toBeUndefined();
   });
+
+  test('番組表レスポンスの Date からサーバー時刻補正を反映する', async () => {
+    const SERVER_NOW = 1_000_000;
+    const OFFSET = 5; // clientが5秒進んでいる
+    jest.spyOn(Date, 'now').mockReturnValue(SERVER_NOW + OFFSET * 1000);
+    const instance = prepare([], {});
+    (instance.client.fetchProgramSchedules as jest.Mock).mockResolvedValue({
+      ok: true,
+      value: [],
+      serverDateMs: SERVER_NOW,
+    });
+
+    await instance.fetchScheduleSummary();
+
+    expect((instance as any).setState).toHaveBeenCalledWith({ serverClockOffsetSec: OFFSET });
+  });
+
+  test('番組表レスポンスに Date がなければサーバー時刻補正を変更しない', async () => {
+    const instance = prepare([], {});
+
+    await instance.fetchScheduleSummary();
+
+    expect((instance as any).setState).not.toHaveBeenCalled();
+  });
 });
 
 test('fetchProgram:testのときはshowPlaceholderをtrueにする', async () => {
