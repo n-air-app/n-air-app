@@ -1,27 +1,40 @@
 # ネイティブ依存の管理・更新
 
-ネイティブ依存を更新するときは、この一覧から対象の定義元を確認してください。
+ネイティブ依存やビルド済み ZIP を更新するときは、目的から編集先を選んでください。
 バージョン・取得元・コミット・サイズ・SHA256 は各 manifest を正本とし、
 実装やこの文書へ同じ値を転記しません。pnpm 管理の依存は、ルートまたは
 `bin/package.json` と対応する lockfile で管理します。
 
-## 定義元
+## 目的別の編集先
 
-| 対象                                                           | 正本                                                                                                                                       | 更新する情報                                                                                                                |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| OBS・OBS SDK・prebuilt dependencies・Qt SDK・Windows toolchain | [obs-official-inputs.json](obs-bridge/official/obs-official-inputs.json)                                                                    | source tag/commit、runtime archive、SDK archive、inventory hash、除外 module、FFmpeg DLL 名、VS/MSVC/Windows SDK/CMake 条件 |
-| ビルド用 Node SDK・対応する実行 Node・nlohmann/json            | [obs-bridge-setup-inputs.json](obs-bridge/scripts/obs-bridge-setup-inputs.json)                                                            | Node の対応範囲・SDK version、JSON header の URL/サイズ/hash                                                                |
-| NDI plugin                                                     | [inputs.json](obs-bridge/plugins/ndi/inputs.json)                                                                                          | 本家 source repository/revision、module 名、リポジトリ内コンパイル単位 |
-| motion-transition plugin                                       | [inputs.json](obs-bridge/plugins/motion/inputs.json)                                                                                       | 本家 source repository/revision、module 名、リポジトリ内コンパイル単位 |
-| NDI・motion の build target/module                              | 各 [inputs.json](obs-bridge/plugins/ndi/inputs.json)、[motion inputs.json](obs-bridge/plugins/motion/inputs.json)                           | 各 plugin の manifest が target/module を所有。`build.cmake` は同じ plugin directory 内で build を定義                      |
-| プラグイン provider の統合                                      | [deploy-registry.json](obs-bridge/plugins/deploy-registry.json)                                                                            | plugin 名と provider module の参照                                                                                            |
-| Spout plugin・Spout SDK・helper・locale・license               | [inputs.json](obs-bridge/plugins/spout/inputs.json)                                                                                        | source commit、SDK path、配置先、各資産のサイズ/hash                                                                        |
-| RTVC plugin/runtime・oneMKL                                    | [inputs.json](obs-bridge/plugins/rtvc/inputs.json)                                                                                         | 各 version、取得元、archive と配置ファイルの pin                                                                            |
-| provider・URL 配布 DLL                                          | [deploy-registry.json](obs-bridge/plugins/deploy-registry.json)                                                                            | provider、HTTPS URL、byte 数、SHA256、OBS plugin 配置先                                                                     |
-| プレビュー資産・license | [obs-upstream-preview-inputs.json](obs-bridge/official/obs-upstream-preview-inputs.json)、[preview-resources/](obs-bridge/official/preview-resources/) | リポジトリ内資産、出典 revision/URL、サイズ/hash（外部取得なし） |
-| リポジトリ内の NDI ソース・locale・license | [source/](obs-bridge/plugins/ndi/source/)、[README.md](obs-bridge/plugins/ndi/README.md) | 本家ソースと公開 OBS API / headless 互換修正。外部 checkout・置換パッチなし |
-| リポジトリ内の Spout 入力ソース・locale・license | [source/](obs-bridge/plugins/spout/source/)、[README.md](obs-bridge/plugins/spout/README.md) | 本家入力部分と保存設定互換。SDK のみ独立取得 |
-| リポジトリ内の Motion ソース・locale・license | [source/](obs-bridge/plugins/motion/source/)、[README.md](obs-bridge/plugins/motion/README.md) | 本家の必要部分と N Air 互換修正。外部取得・派生ソース・文字列置換パッチなし |
+### OBS 本体・SDK・ビルド環境を更新する
+
+| 更新したいもの | 正本 | 更新する情報 |
+| --- | --- | --- |
+| OBS 本体・OBS SDK・prebuilt dependencies・Qt SDK | [obs-official-inputs.json](obs-bridge/official/obs-official-inputs.json) | source tag/commit、runtime/SDK archive、inventory hash、除外 module、FFmpeg DLL 名 |
+| VS・MSVC・Windows SDK・CMake | [obs-official-inputs.json](obs-bridge/official/obs-official-inputs.json) | toolchain 条件 |
+| ビルド用 Node SDK・対応する実行 Node・nlohmann/json | [obs-bridge-setup-inputs.json](obs-bridge/scripts/obs-bridge-setup-inputs.json) | Node の対応範囲・SDK version、JSON header の URL/サイズ/hash |
+| OBS のプレビュー資産・license | [プレビュー資産 manifest](obs-bridge/official/obs-upstream-preview-inputs.json)、[preview-resources/](obs-bridge/official/preview-resources/) | リポジトリ内資産、出典 revision/URL、サイズ/hash（外部取得なし） |
+
+### プラグインを更新する
+
+| 更新したいもの | 正本 | 更新する情報 |
+| --- | --- | --- |
+| NDI | [NDI manifest](obs-bridge/plugins/ndi/inputs.json)、[ソースと更新時の注意](obs-bridge/plugins/ndi/README.md) | 上流 revision、ビルド対象、ソース・locale・license。外部 NDI Runtime は別管理 |
+| Motion | [Motion manifest](obs-bridge/plugins/motion/inputs.json)、[ソースと更新時の注意](obs-bridge/plugins/motion/README.md) | 上流 revision、ビルド対象、ソース・locale・license |
+| Spout | [Spout manifest](obs-bridge/plugins/spout/inputs.json)、[ソースと更新時の注意](obs-bridge/plugins/spout/README.md) | 上流 commit、SDK、ソース・helper・locale・license と配置先 |
+| RTVC・oneMKL | [RTVC manifest](obs-bridge/plugins/rtvc/inputs.json) | プラグインとランタイムの version、取得する配布物と展開後の配置ファイルの pin |
+| provider の登録・URL から直接取得する DLL | [deploy-registry.json](obs-bridge/plugins/deploy-registry.json) | plugin 名と provider module の参照。直接取得する DLL は HTTPS URL、サイズ、SHA256、配置先 |
+
+NDI・Motion の target/module 名は各 manifest が所有し、ビルド処理は同じプラグインディレクトリの `build.cmake` が定義します。
+
+### ビルド済み ZIP を差し替える
+
+開発・配布で共用する ZIP の pin は [obs-bridge-prebuilt.json](obs-bridge/scripts/obs-bridge-prebuilt.json)、
+アップロード先の設定は [obs-bridge-upload.json](obs-bridge/scripts/obs-bridge-upload.json) が正本です。
+これはビルド入力とは別です。ZIP の更新は [共用 ZIP のアップロード手順](../docs/obs-bridge-prebuilt.md#共用-zip-をアップロードする) に従ってください。
+
+## 設定の参照先と注意点
 
 OBS の既定入力・ビルド先名、バージョン判定、toolchain 表示は
 `obs-bridge/official/obs-official-config.cjs` が OBS manifest から導出します。
@@ -45,7 +58,7 @@ renderer と CMake も同じ manifest を参照します。履歴保存用の旧
 
 ## 更新手順
 
-1. 上表から対象 manifest を選び、source revision、配布 archive、SDK、license、
+1. 目的別の表から対象 manifest を選び、source revision、配布 archive、SDK、license、
    個別配置ファイルの情報を一組として更新します。version 文字列だけの変更で対応済みとはしません。
 2. ABI・配置構成が変わる場合は、取得/deploy 処理、CMake、アプリの runtime 契約も更新します。
    Spout・NDI・motion・RTVC は OBS と別管理ですが、新しい OBS SDK との互換性確認が必要です。
