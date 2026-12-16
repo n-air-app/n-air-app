@@ -30,7 +30,6 @@ const config = {
     'index.html',
     'main.js',
     'main-process/*.js',
-    'obs-api',
     // Product runtime only; package verification and development tooling stay in scripts/.
     'native/obs-bridge/runtime/bridge-runtime.cjs',
     'native/obs-bridge/official/obs-official-config.cjs',

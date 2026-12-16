@@ -1,6 +1,6 @@
 exports.__esModule = true;
-const { loadProductObs } = require('../app/obs/product-loader');
-const { installMainBridgeRpc, createChildBridgeRpc } = require('../app/obs/product-rpc');
+const { loadProductObs } = require('./product-loader');
+const { installMainBridgeRpc, createChildBridgeRpc } = require('./product-rpc');
 const obs = loadProductObs({
   environment: window['require']('process').env,
   get mainWindow() {

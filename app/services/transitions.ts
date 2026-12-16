@@ -1,4 +1,5 @@
 import { IObsListOption, TObsFormData, TObsValue } from 'components/obs/inputs/ObsInput';
+import * as obs from 'obs/api';
 import { Subject } from 'rxjs';
 import { Inject } from 'services/core/injector';
 import { mutation, StatefulService } from 'services/core/stateful-service';
@@ -11,8 +12,6 @@ import { WindowsService } from 'services/windows';
 import { getKeys } from 'util/getKeys';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
-
-import * as obs from '../../obs-api';
 
 export enum ETransitionType {
   Cut = 'cut_transition',

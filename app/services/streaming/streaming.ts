@@ -1,6 +1,7 @@
 import * as remote from '@electron/remote';
 import * as Sentry from '@sentry/vue';
 import { DateTime } from 'luxon';
+import * as obs from 'obs/api';
 import { Subject } from 'rxjs';
 import { Inject } from 'services/core/injector';
 import { mutation, StatefulService } from 'services/core/stateful-service';
@@ -29,7 +30,6 @@ import {
   summarizeChangedKeys,
 } from 'util/stream-start-diagnostics';
 
-import * as obs from '../../../obs-api';
 import { RtvcStateService } from '../../services/rtvcStateService';
 import { CustomcastUsageService } from '../custom-cast-usage';
 import { NVoiceCharacterUsageService } from '../nvoice-character-usage';
@@ -114,7 +114,7 @@ export class StreamingService
 
   powerSaveId: number;
 
-  // OBS_service_startStreaming() は戻り値を持たず(obs-api.d.ts参照)、成否は
+  // OBS_service_startStreaming() は戻り値を持たず、成否は
   // OBS_service_connectOutputSignals のシグナルのみで通知される。何らかの理由で
   // シグナルが一度も来ないまま配信開始前の状態に戻ってしまうケースがあり、その場合
   // ダイアログも Sentry 報告も一切発生しない「完全な沈黙」になる。この無反応状態を

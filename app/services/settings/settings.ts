@@ -12,6 +12,7 @@ import {
   TObsValue,
 } from 'components/obs/inputs/ObsInput';
 import cloneDeep from 'lodash/cloneDeep';
+import * as obs from 'obs/api';
 import { AppService } from 'services/app';
 import { AudioService, E_AUDIO_CHANNELS } from 'services/audio';
 import { mutation, StatefulService } from 'services/core/stateful-service';
@@ -30,7 +31,6 @@ import { SentryReport } from 'util/sentry-report';
 import { noteSettingsChangeWhileFailing } from 'util/stream-start-diagnostics';
 import { toRaw } from 'vue';
 
-import * as obs from '../../../obs-api';
 import { Inject } from '../core/injector';
 import { VideoSettingsService } from '../settings-v2';
 import Utils from '../utils';

@@ -17,6 +17,7 @@ import OneOffWindow from 'components/windows/OneOffWindow.vue';
 import tooltipDirective from 'directives/tooltip';
 import electron from 'electron';
 import { Settings } from 'luxon';
+import * as obs from 'obs/api';
 import { setupGlobalContextMenuForEditableElement } from 'util/menus/GlobalMenu';
 import { filterNoiseErrorEvent } from 'util/sentry-noise-filter';
 import { markObsOp } from 'util/sentry-obs-breadcrumb';
@@ -24,8 +25,6 @@ import { SentryReport } from 'util/sentry-report';
 import { groupRequestErrorEvent } from 'util/sentry-request-error';
 import { createApp } from 'vue';
 import { createI18n, type Locale, type Path } from 'vue-i18n';
-
-import * as obs from '../obs-api';
 
 import { AppService } from './services/app';
 import Utils from './services/utils';

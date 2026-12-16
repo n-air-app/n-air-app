@@ -2,6 +2,7 @@ import * as fs from 'fs';
 
 import merge from 'lodash/merge';
 import uniqBy from 'lodash/uniqBy';
+import * as obs from 'obs/api';
 import { filter, startWith } from 'rxjs';
 import { mutation, ServiceHelper } from 'services/core';
 import { Inject } from 'services/core/injector';
@@ -14,8 +15,6 @@ import { observeUntilStable } from 'util/observeUntilStable';
 import { assertIsDefined } from 'util/properties-type-guards';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
-
-import * as obs from '../../../obs-api';
 
 import {
   EBlendingMethod,

@@ -35,7 +35,7 @@ jest.mock('services/core/service-helper', () => ({
 
 const setup = createSetupFunction();
 
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   addItems: jest.fn(),
   EScaleType: { Disable: 0 },
   EBlendingMode: { Normal: 0 },
@@ -67,7 +67,7 @@ describe('Scene: nullable OBS additions', () => {
 
   test('addItemsの失敗したスロットを消費して次の成功項目との対応を維持する', () => {
     const { scene } = prepare({ itemIds: [], obsItemIds: [] });
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     obs.addItems.mockReturnValue([null, { id: 42, position: { x: 1, y: 2 } }]);
 
     scene.addSources([
@@ -94,7 +94,7 @@ describe('Scene: restoring item attributes', () => {
         return this.video?.canvasId === 'horizontal' ? { x: 13, y: 4 } : { x: 12, y: 0 };
       },
     };
-    require('../../../obs-api').addItems.mockReturnValue([nativeItem]);
+    require('obs/api').addItems.mockReturnValue([nativeItem]);
     const findItem = jest.fn(() => nativeItem);
     Object.assign(obsScene, { findItem });
 
@@ -119,7 +119,7 @@ describe('Scene: restoring item attributes', () => {
   test('OBSのコンテキスト設定に失敗しても登録済みの項目は既定値で残し、失敗を伝える', () => {
     const { scene } = prepare({ itemIds: [], obsItemIds: [], videoContext: {} });
     const error = new Error('OBS video context failed');
-    require('../../../obs-api').addItems.mockReturnValue([{
+    require('obs/api').addItems.mockReturnValue([{
       id: 42,
       position: { x: 3, y: 4 },
       set video(_value: unknown) { throw error; },

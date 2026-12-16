@@ -1,6 +1,7 @@
 import * as remote from '@electron/remote';
 import * as Sentry from '@sentry/vue';
-import type { PerformanceFrameCounters, PerformanceSnapshot } from 'obs/performance-facade';
+import * as obs from 'obs/api';
+import type { PerformanceFrameCounters } from 'obs/performance-facade';
 import { Subscription } from 'rxjs';
 import { Inject } from 'services/core/injector';
 import { mutation, StatefulService } from 'services/core/stateful-service';
@@ -12,8 +13,6 @@ import { getKeys } from 'util/getKeys';
 import { isObsBackendIpcLost } from 'util/obs-ipc-error';
 import { getLastObsOp } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
-
-import * as obs from '../../../obs-api';
 
 export type StreamQuality = 'GOOD' | 'FAIR' | 'POOR';
 
@@ -36,11 +35,6 @@ interface IPerformanceState {
 }
 
 const STATS_UPDATE_INTERVAL = 2 * 1000;
-
-// Bridge-only extension; the legacy OSN declarations and statistics shape stay unchanged.
-type PerformanceNodeObs = typeof obs.NodeObs & {
-  OBS_API_getPerformanceSnapshot?(context?: obs.IVideo): PerformanceSnapshot;
-};
 
 // Keeps a store of up-to-date performance metrics
 export class PerformanceService extends StatefulService<IPerformanceState> {
@@ -134,7 +128,7 @@ export class PerformanceService extends StatefulService<IPerformanceState> {
       };
     }
     try {
-      const nodeObs = obs.NodeObs as PerformanceNodeObs;
+      const nodeObs = obs.NodeObs;
       const snapshot = typeof nodeObs.OBS_API_getPerformanceSnapshot === 'function'
         ? nodeObs.OBS_API_getPerformanceSnapshot(this.videoSettingsService.contexts.horizontal ?? undefined)
         : undefined;

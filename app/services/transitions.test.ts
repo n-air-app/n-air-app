@@ -7,7 +7,7 @@ jest.mock('services/scenes', () => ({}));
 jest.mock('services/scene-collections', () => ({}));
 jest.mock('services/windows', () => ({}));
 jest.mock('services/sources/properties-managers/default-manager', () => ({ DefaultManager: jest.fn() }));
-jest.mock('../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   TransitionFactory: { create: jest.fn() },
   Global: { getOutputSource: jest.fn(), setOutputSource: jest.fn() },
   ESceneDupType: { Copy: 1 },
@@ -31,7 +31,7 @@ function prepare() {
   const { TransitionsService, ETransitionType } = require('./transitions');
   const instance = TransitionsService.instance();
   instance.state = { transitions: [], connections: [], defaultTransitionId: null, studioMode: false };
-  const obs = require('../../obs-api');
+  const obs = require('obs/api');
   const { DefaultManager } = require('services/sources/properties-managers/default-manager');
   return { instance, obs, DefaultManager, ETransitionType };
 }

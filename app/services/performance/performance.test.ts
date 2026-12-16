@@ -50,7 +50,7 @@ jest.mock('services/obs-ipc-health', () => ({}));
 jest.mock('util/obs-ipc-error', () => ({
   isObsBackendIpcLost: jest.fn(() => false),
 }));
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   NodeObs: {},
   Global: {
     laggedFrames: 0,
@@ -86,7 +86,7 @@ test('frame stats resolve the horizontal context once per sample and read each l
   Object.defineProperty(instance.videoSettingsService.contexts, 'horizontal', {
     configurable: true, get: horizontal,
   });
-  const obs = require('../../../obs-api');
+  const obs = require('obs/api');
   const lagged = jest.fn(() => 0);
   const rendered = jest.fn(() => 0);
   Object.defineProperties(obs.Global, {
@@ -108,7 +108,7 @@ describe('bridge performance snapshot and legacy fallback', () => {
     const { PerformanceService } = require('./performance');
     const instance = PerformanceService.instance();
     instance.state = { ...PerformanceService.initialState };
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     const statistics = { CPU: 1, numberDroppedFrames: 2, percentageDroppedFrames: 3,
       streamingBandwidth: 4, frameRate: 30 };
     obs.NodeObs.OBS_API_getPerformanceStatistics = jest.fn(() => statistics);
@@ -192,7 +192,7 @@ test.each(['lagged', 'rendered', 'skipped', 'encoded'] as const)('legacy %s coun
   setup();
   const { PerformanceService } = require('./performance');
   const instance = PerformanceService.instance();
-  const obs = require('../../../obs-api');
+  const obs = require('obs/api');
   const target = field === 'lagged' || field === 'rendered'
     ? obs.Global : instance.videoSettingsService.contexts.horizontal;
   const property = { lagged: 'laggedFrames', rendered: 'totalFrames',
@@ -425,7 +425,7 @@ describe('Zero Bandwidth Alert', () => {
     // mock 環境では state が自動初期化されないため明示的に設定する
     // (SET_PERFORMANCE_STATS が破壊的更新するため initialState 自体ではなくコピーを渡す)
     instance.state = { ...PerformanceService.initialState };
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     obs.NodeObs.OBS_API_getPerformanceStatistics = jest.fn(() => ({
       CPU: 0,
       numberDroppedFrames: 0,
@@ -491,7 +491,7 @@ describe('OBS バックエンド IPC 切断の検知', () => {
     const { PerformanceService } = require('./performance');
     const instance = PerformanceService.instance();
     instance.state = { ...PerformanceService.initialState };
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     obs.NodeObs.OBS_API_getPerformanceStatistics = jest.fn(impl);
     return { instance, obsIpcHealthService };
   }
@@ -555,7 +555,7 @@ describe('readFrameStats', () => {
     const { PerformanceService } = require('./performance');
     const instance = PerformanceService.instance();
     instance.state = { ...PerformanceService.initialState };
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     obs.NodeObs.OBS_API_getPerformanceStatistics = jest.fn(() => ({
       CPU: 0,
       numberDroppedFrames: 0,

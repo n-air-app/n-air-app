@@ -308,7 +308,7 @@ jest.mock('services/core/service-helper', () => ({
 jest.mock('services/core/service-initialization-observer', () => ({
   InitAfter: () => () => {},
 }));
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   InputFactory: { types: jest.fn().mockReturnValue([]) },
   NodeObs: { RegisterSourceCallback: jest.fn() },
   Global: { setOutputSource: jest.fn() },

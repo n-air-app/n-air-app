@@ -1,7 +1,7 @@
 import { NamedPipeClient } from './NamedPipeClient';
 import { SubstreamClient } from './SubstreamClient';
 
-jest.mock('../../../obs-api', () => ({ NodeObs: {} }));
+jest.mock('obs/api', () => ({ NodeObs: {} }));
 jest.mock('./NamedPipeClient');
 
 beforeEach(() => jest.clearAllMocks());

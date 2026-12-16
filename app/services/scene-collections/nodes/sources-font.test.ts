@@ -7,7 +7,7 @@ jest.mock('services/scenes', () => ({}));
 jest.mock('services/sources', () => ({}));
 jest.mock('services/utils', () => ({}));
 jest.mock('services/core/injector', () => ({ Inject: () => () => {} }));
-jest.mock('../../../../obs-api', () => ({ EFontStyle: { Bold: 1, Italic: 2 } }));
+jest.mock('obs/api', () => ({ EFontStyle: { Bold: 1, Italic: 2 } }));
 jest.mock('./node', () => ({ Node: class {} }));
 jest.mock('./hotkeys', () => ({}));
 

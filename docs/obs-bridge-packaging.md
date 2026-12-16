@@ -64,7 +64,7 @@ receipt の書換えや runtime バイトの修復で検証を迂回しないで
 
 ```text
 Electron main（配布環境設定・renderer監視・ダンプ保存先準備）
-  ├─ main renderer / アプリサービス / obs-api
+  ├─ main renderer / アプリサービス / obs/api
   │    └─ app-owned facade / BridgeSession
   │         └─ obs_bridge.node（同期要求・イベント・切断）
   │              └─ obs_backend.exe（別プロセス）

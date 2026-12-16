@@ -5,7 +5,7 @@ jest.mock('../core', () => ({
   Inject: () => () => {}, mutation: () => () => {}, ServiceHelper: () => () => {},
 }));
 jest.mock('./index', () => ({}));
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   EPropertyType: { Button: 8 },
 }));
 

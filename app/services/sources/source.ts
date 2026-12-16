@@ -1,11 +1,11 @@
 import { TObsFormData } from 'components/obs/inputs/ObsInput';
 import cloneDeep from 'lodash/cloneDeep';
 import isEqual from 'lodash/isEqual';
+import * as obs from 'obs/api';
 import Utils from 'services/utils';
 import { assertIsDefined, isButtonProperty } from 'util/properties-type-guards';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 
-import * as obs from '../../../obs-api';
 import { Inject, mutation, ServiceHelper } from '../core';
 
 import {

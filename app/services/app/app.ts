@@ -1,5 +1,6 @@
 import * as remote from '@electron/remote';
 import electron from 'electron';
+import * as obs from 'obs/api';
 import { Subscription } from 'rxjs';
 import { IpcServerService } from 'services/api/ipc-server';
 import { TcpServerService } from 'services/api/tcp-server';
@@ -24,8 +25,6 @@ import { UserService } from 'services/user';
 import Utils, { uuidv4 } from 'services/utils';
 import { WindowsService } from 'services/windows';
 import { sleep } from 'util/sleep';
-
-import * as obs from '../../../obs-api';
 
 interface IAppState {
   loading: boolean;

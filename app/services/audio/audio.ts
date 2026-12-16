@@ -5,6 +5,7 @@ import {
   IObsNumberInputValue,
   TObsFormData,
 } from 'components/obs/inputs/ObsInput';
+import * as obs from 'obs/api';
 import { EMPTY, Observable, Subject } from 'rxjs';
 import { InitAfter, Inject, mutation, ServiceHelper, StatefulService } from 'services/core';
 import { $t } from 'services/i18n';
@@ -14,8 +15,6 @@ import Utils, { uuidv4 } from 'services/utils';
 import { WindowsService } from 'services/windows';
 import { getKeys } from 'util/getKeys';
 import { isListProperty } from 'util/properties-type-guards';
-
-import * as obs from '../../../obs-api';
 
 import {
   IAudioDevice,

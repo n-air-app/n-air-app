@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/vue';
+import * as obs from 'obs/api';
 import { AudioService, DEFAULT_AUDIO_MIXERS } from 'services/audio';
 import { $t } from 'services/i18n';
 import { ScenesService } from 'services/scenes';
@@ -11,7 +12,6 @@ import {
 import Utils from 'services/utils';
 import * as fi from 'util/font-info';
 
-import * as obs from '../../../../obs-api';
 import { Inject } from '../../core/injector';
 
 import { HotkeysNode } from './hotkeys';

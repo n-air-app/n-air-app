@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as Sentry from '@sentry/vue';
 import { TObsValue } from 'components/obs/inputs/ObsInput';
 import cloneDeep from 'lodash/cloneDeep';
+import * as obs from 'obs/api';
 import { Subject } from 'rxjs';
 import { InitAfter } from 'services/core';
 import { Inject } from 'services/core/injector';
@@ -18,7 +19,6 @@ import namingHelpers from 'util/NamingHelpers';
 import { getLastObsOp, markObsOp } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
 
-import * as obs from '../../../obs-api';
 import { RtvcStateService } from '../../services/rtvcStateService';
 import { AudioService } from '../audio';
 

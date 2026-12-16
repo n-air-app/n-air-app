@@ -1,4 +1,6 @@
 import * as Sentry from '@sentry/vue';
+import * as obs from 'obs/api';
+import { IVideo } from 'obs/api';
 import { Subject } from 'rxjs';
 import { InitAfter } from 'services/core';
 import { Inject } from 'services/core/injector';
@@ -12,8 +14,6 @@ import { WindowsService } from 'services/windows';
 import namingHelpers from 'util/NamingHelpers';
 import { markObsOp } from 'util/sentry-obs-breadcrumb';
 
-import * as obs from '../../../obs-api';
-import { IVideo } from '../../../obs-api';
 import { RtvcStateService } from '../../services/rtvcStateService';
 
 import { EBlendingMethod, EBlendingMode, EScaleType, Scene, SceneItem } from './index';

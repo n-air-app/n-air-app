@@ -5,7 +5,7 @@ import { SourcesNode } from './sources';
 import { TransitionsNode } from './transitions';
 
 // Root/child-node imports may use OBS values, not a product runtime in Jest.
-jest.mock('../../../../obs-api', () => require('obs/compatibility-values'));
+jest.mock('obs/api', () => require('obs/compatibility-values'));
 jest.mock('electron', () => ({}));
 jest.mock('@electron/remote', () => ({}));
 jest.mock('services/core/injector', () => ({

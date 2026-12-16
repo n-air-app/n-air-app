@@ -29,7 +29,7 @@ jest.mock('util/sentry-report', () => ({
   },
 }));
 
-// OBS ネイティブモジュールのモック（sources.ts は '../../../obs-api' で import している）
+// OBS ネイティブモジュールのモック（sources.ts は 'obs/api' で import している）
 const mockCreate = jest.fn();
 const mockGetVideoDevices = jest.fn().mockReturnValue([]);
 const mockInputTypes = jest.fn().mockReturnValue([]);
@@ -41,7 +41,7 @@ jest.mock('services/ipc-wrapper', () => ({
     getCpuModel: () => 'test CPU',
   },
 }));
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   InputFactory: {
     create: (...args: any[]) => mockCreate(...args),
     types: () => mockInputTypes(),
@@ -336,7 +336,7 @@ describe('removeSource', () => {
 
   test('channel が設定されたソースで setOutputSource が throw しても REMOVE_SOURCE まで到達する', () => {
     const { instance } = setupRemoveSourceInstance({ channel: 1 });
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     obs.Global.setOutputSource.mockImplementation(() => {
       throw new Error('Failed to make IPC call, verify IPC status.');
     });

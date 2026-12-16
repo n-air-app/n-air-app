@@ -1,4 +1,5 @@
-import { NodeObs } from '../../../obs-api';
+import { NodeObs } from 'obs/api';
+
 import { SubstreamCommand } from '../../obs/substream-facade';
 
 export class SubstreamClient {

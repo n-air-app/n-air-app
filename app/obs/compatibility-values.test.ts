@@ -41,10 +41,10 @@ test('every public enum is supplied by the independent runtime values module', (
   const enumNames = declarations.filter(ts.isEnumDeclaration).map(statement => statement.name.text);
   expect(Object.keys(compatibilityValues).sort()).toEqual(enumNames.sort());
   expect(Object.keys(compatibilityValues).sort()).toEqual(Object.keys(expected).sort());
-  const api = readFileSync(resolve(__dirname, '../../obs-api/obs-api.d.ts'), 'utf8');
+  const api = readFileSync(resolve(__dirname, 'api.d.ts'), 'utf8');
   const exports = ts.createSourceFile('api.d.ts', api, ts.ScriptTarget.Latest, true).statements
     .filter(ts.isExportDeclaration).map(statement => (statement.moduleSpecifier as ts.StringLiteral).text);
-  expect(exports).toEqual(['../app/obs/compatibility-contract', '../app/obs/compatibility-values']);
+  expect(exports).toEqual(['./compatibility-contract', './compatibility-values']);
 });
 
 test.each(Object.keys(expected) as (keyof typeof expected)[])('%s retains exact members, values and reverse mappings', name => {

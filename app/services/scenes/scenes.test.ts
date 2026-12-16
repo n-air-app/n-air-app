@@ -21,7 +21,7 @@ jest.mock('util/sentry-obs-breadcrumb', () => ({
   assertObsObjectDefined: jest.fn(),
 }));
 
-jest.mock('../../../obs-api', () => ({ SceneFactory: { create: jest.fn() } }));
+jest.mock('obs/api', () => ({ SceneFactory: { create: jest.fn() } }));
 
 jest.mock('services/core/stateful-service');
 jest.mock('services/core/injector');
@@ -56,7 +56,7 @@ beforeEach(() => {
 test('OBSシーン生成失敗時にstateやイベントへ追加しない', () => {
   const addSource = jest.fn();
   setup({ injectee: { SourcesService: { addSource } } });
-  require('../../../obs-api').SceneFactory.create.mockReturnValue(null);
+  require('obs/api').SceneFactory.create.mockReturnValue(null);
   const instance = require('./scenes').ScenesService.instance();
   const added = jest.spyOn(instance.sceneAdded, 'next');
   expect(() => instance.createScene('Failed', { sceneId: 'failed' })).toThrow('Failed to create OBS scene');

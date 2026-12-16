@@ -286,7 +286,7 @@ OSN 依存撤去の実装を、性能・機能同等性の受入完了と扱わ�
 
 #### 確定した置換契約
 
-- [obs-api/index.js](../obs-api/index.js) はOSNのexportを転送する境界。基点のnamespace importをTypeScript ASTで調べると23ファイルから `NodeObs` の35メンバーを参照する。ただしこれは全API数ではない。Input/Scene/Filter/Transition/Fader/Volmeter、Global、IPC、addItems/getSourcesSize、named importのVideo/VideoFactory、各オブジェクトのメソッド・プロパティとenumも対象。コメントや型参照を含む単純な文字列件数を実装進捗に使わない。
+- 基点の `obs-api/index.js` はOSNのexportを転送する境界。基点のnamespace importをTypeScript ASTで調べると23ファイルから `NodeObs` の35メンバーを参照する。ただしこれは全API数ではない。Input/Scene/Filter/Transition/Fader/Volmeter、Global、IPC、addItems/getSourcesSize、named importのVideo/VideoFactory、各オブジェクトのメソッド・プロパティとenumも対象。コメントや型参照を含む単純な文字列件数を実装進捗に使わない。
 - 起動は `IPC.host` と `OBS_API_initAPI` の同期結果で分岐し、InputFactory.create/fromName、Scene.findItem、settings/properties取得も同期値を要求する。既存サービスをPromise化して回避すると変更が再びアプリ全体へ広がる。
 - [既存sources保存](../app/services/scene-collections/nodes/sources.ts) は `save()` の後に `settings` を取得する。OSNのSource.Saveは `obs_source_save` を実行するため、単なるキャッシュ返却では同等にならない。共有ソース、フィルター、音声、配置の保存責務は既存N Airへ残す。
 - OSNのInput.FromNameは名前検索で一時取得したlibobs参照を解放して既存UIDを返す。Source.Releaseは入力・シーン・transitionで処理が異なり、シーンではitemを除去する。wrapper GC時に一律releaseする設計やreleaseを一律deleteへ変換する設計は不可。factory生成時の所有参照、borrowed wrapper、filterの親への移譲、itemの寿命を区別する必要がある。

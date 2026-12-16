@@ -10,7 +10,7 @@ jest.mock('services/core/injector', () => ({ Inject: () => () => {} }));
 jest.mock('./node', () => ({ Node: class {} }));
 jest.mock('./hotkeys', () => ({}));
 jest.mock('./sources-util', () => ({ applyPathConvertForPreset: (_type: string, settings: object) => settings }));
-jest.mock('../../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   InputFactory: { create: jest.fn() },
   FilterFactory: { create: jest.fn() },
   EDeinterlaceMode: { Disable: 0 },
@@ -18,7 +18,7 @@ jest.mock('../../../../obs-api', () => ({
 }));
 
 const node = require('./sources').SourcesNode.prototype;
-const obs = require('../../../../obs-api');
+const obs = require('obs/api');
 
 beforeEach(() => jest.clearAllMocks());
 

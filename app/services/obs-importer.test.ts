@@ -6,7 +6,7 @@ jest.mock('services/settings', () => ({}));
 jest.mock('services/source-filters', () => ({}));
 jest.mock('services/sources', () => ({}));
 jest.mock('services/transitions', () => ({}));
-jest.mock('../../obs-api', () => ({}));
+jest.mock('obs/api', () => ({}));
 
 test('インポートしたフィルターの参照が無い場合に明示的に失敗する', () => {
   const importer = require('./obs-importer').ObsImporterService.prototype;

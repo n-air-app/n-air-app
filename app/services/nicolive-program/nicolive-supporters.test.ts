@@ -13,7 +13,7 @@ const setup = createSetupFunction({
 });
 
 // Partial client mocks still import i18n; never load the native OBS runtime here.
-jest.mock('../../../obs-api', () => require('obs/compatibility-values'));
+jest.mock('obs/api', () => require('obs/compatibility-values'));
 jest.mock('util/menus/Menu', () => ({}));
 
 beforeEach(() => {

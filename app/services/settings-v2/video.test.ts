@@ -1,4 +1,4 @@
-import type { IVideoInfo } from '../../../obs-api';
+import type { IVideoInfo } from 'obs/api';
 
 jest.mock('services/core/stateful-service', () => ({
   StatefulService: class {
@@ -24,7 +24,7 @@ jest.mock('rxjs', () => ({ Subject: class { next() {} } }));
 
 const mockVideoFactory = { create: jest.fn() };
 const mockVideo = {};
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   EColorSpace: { CS709: 1 },
   EFPSType: { Integer: 0 },
   ERangeType: { Full: 0 },

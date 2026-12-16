@@ -28,7 +28,7 @@ export function createChildBridgeRpc(): any {
     connect: () => { root = client.root(); return EIPCError.NORMAL_EXIT; },
     disconnect: () => { root = undefined; },
   } };
-  // obs-api copies enumerable exports before IPC.connect; constructing them must never query the owner.
+  // The API entry copies enumerable exports before IPC.connect; constructing them must never query the owner.
   for (const name of ['NodeObs', 'InputFactory', 'FilterFactory', 'SceneFactory', 'TransitionFactory',
     'VideoFactory', 'Global', 'FaderFactory', 'VolmeterFactory']) {
     facade[name] = new Proxy({}, {

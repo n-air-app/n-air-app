@@ -27,7 +27,7 @@ jest.mock('services/sources', () => {
   };
 });
 
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   InputFactory: { create: jest.fn() },
   FaderFactory: { create: jest.fn() },
   VolmeterFactory: { create: jest.fn() },
@@ -67,7 +67,7 @@ beforeEach(() => {
 describe('AudioService.getDevices', () => {
   function prepareDevices() {
     setup({ injectee: { SourcesService: makeSourcesServiceMock() } });
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     const instance = require('./audio').AudioService.instance();
     return { obs, instance };
   }
@@ -133,7 +133,7 @@ describe('AudioService の音声リソース管理', () => {
     setup({ injectee: { SourcesService: sourcesService } });
     const instance = require('./audio').AudioService.instance();
     instance.state = { audioSources: {} };
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     const volmeter = { attach: jest.fn(), detach: jest.fn(), destroy: jest.fn() };
     const fader = { attach: jest.fn(), detach: jest.fn(), destroy: jest.fn() };
     obs.VolmeterFactory.create.mockReturnValue(volmeter);
@@ -259,7 +259,7 @@ describe('AudioService: sourceUpdated での reroute_audio 判定', () => {
       instance.audioSourceUpdated.next({ sourceId: 'src1' });
       clock.tick(1001);
       expect(instance.getDevices).not.toHaveBeenCalled();
-      expect(require('../../../obs-api').InputFactory.create).not.toHaveBeenCalled();
+      expect(require('obs/api').InputFactory.create).not.toHaveBeenCalled();
     } finally {
       clock.uninstall();
     }

@@ -6,12 +6,12 @@ import {
   TObsFormData,
   TObsValue,
 } from 'components/obs/inputs/ObsInput';
+import * as obs from 'obs/api';
 import { EOrderMovement } from 'obs/compatibility-values';
 import { $t } from 'services/i18n';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
 
-import * as obs from '../../obs-api';
 import namingHelpers from '../util/NamingHelpers';
 
 import { InitAfter } from './core';

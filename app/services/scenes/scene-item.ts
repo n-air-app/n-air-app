@@ -1,5 +1,6 @@
 import { TObsFormData } from 'components/obs/inputs/ObsInput';
 import merge from 'lodash/merge';
+import * as obs from 'obs/api';
 import { TDisplayType, VideoSettingsService } from 'services/settings-v2';
 import { ISource, SourcesService, TSourceType } from 'services/sources';
 import { VideoService } from 'services/video';
@@ -8,7 +9,6 @@ import { CenteringAxis, ScalableRectangle } from 'util/ScalableRectangle';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { toRaw } from 'vue';
 
-import * as obs from '../../../obs-api';
 import { Inject, mutation, ServiceHelper } from '../core';
 import Utils from '../utils';
 
@@ -24,7 +24,7 @@ import {
 import { SceneItemNode } from './scene-node';
 import { TSceneNodeType } from './scenes';
 
-export { EBlendingMethod, EBlendingMode, EScaleType } from '../../../obs-api';
+export { EBlendingMethod, EBlendingMode, EScaleType } from 'obs/api';
 
 /**
  * A SceneItem is a source that contains

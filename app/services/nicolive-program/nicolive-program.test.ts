@@ -123,7 +123,7 @@ const setup = createSetupFunction({
 
 jest.mock('services/user', () => ({ UserService: {} }));
 // Keep transitive service imports outside the product/native OBS loader.
-jest.mock('../../../obs-api', () => require('obs/compatibility-values'));
+jest.mock('obs/api', () => require('obs/compatibility-values'));
 jest.mock('services/nicolive-program/state', () => ({ NicoliveProgramStateService: {} }));
 jest.mock('services/i18n', () => ({
   $t: (x: any) => x,

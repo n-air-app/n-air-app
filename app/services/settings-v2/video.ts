@@ -1,9 +1,9 @@
 import debounce from 'lodash/debounce';
+import { EColorSpace, EFPSType, ERangeType, EScaleType, EVideoFormat, IVideo, IVideoInfo, Video, VideoFactory } from 'obs/api';
 import { Subject } from 'rxjs';
 import { getKeys } from 'util/getKeys';
 import { markObsOp } from 'util/sentry-obs-breadcrumb';
 
-import { EColorSpace, EFPSType, ERangeType, EScaleType, EVideoFormat, IVideo, IVideoInfo, Video, VideoFactory } from '../../../obs-api';
 import { mutation, StatefulService } from '../core/stateful-service';
 
 /**

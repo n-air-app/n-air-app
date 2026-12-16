@@ -47,7 +47,6 @@ jobs:
               - 'app/**'
               - 'media/**'
               - 'nvoice/**'
-              - 'obs-api/**'
               - 'test/**'
               - 'updater/**'
               - 'vendor/**'

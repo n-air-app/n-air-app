@@ -1,3 +1,4 @@
+import * as obs from 'obs/api';
 import { $t } from 'services/i18n/index';
 import {
   isButtonProperty,
@@ -8,8 +9,6 @@ import {
   isPathProperty,
   isTextProperty,
 } from 'util/properties-type-guards';
-
-import * as obs from '../../../../obs-api';
 
 /**
  * all possible OBS properties types

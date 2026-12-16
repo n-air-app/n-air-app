@@ -4,7 +4,7 @@ import { createSetupFunction } from 'util/test-setup';
 jest.mock('services/core/stateful-service');
 jest.mock('services/core/injector');
 jest.mock('services/core/service-helper', () => ({ ServiceHelper: () => () => {} }));
-jest.mock('../../../obs-api', () => require('obs/compatibility-values'));
+jest.mock('obs/api', () => require('obs/compatibility-values'));
 
 const setup = createSetupFunction();
 

@@ -1,7 +1,7 @@
-import type { ISource } from '../../../../obs-api';
+import type { ISource } from 'obs/api';
 
 jest.mock('services/i18n/index', () => ({ $t: (_key: string, options: { fallback: string }) => options.fallback }));
-jest.mock('../../../../obs-api', () => ({ EPropertyType: { Button: 8 } }));
+jest.mock('obs/api', () => ({ EPropertyType: { Button: 8 } }));
 
 import { getPropertiesFormData, setPropertiesFormData } from './ObsInput';
 

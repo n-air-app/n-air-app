@@ -3,7 +3,7 @@ import { createSourceFacade } from 'obs/source-facade';
 import { Subject } from 'rxjs';
 import { createSetupFunction } from 'util/test-setup';
 
-jest.mock('../../../../obs-api', () => require('obs/compatibility-values'));
+jest.mock('obs/api', () => require('obs/compatibility-values'));
 jest.mock('services/core/stateful-service');
 jest.mock('services/core/injector');
 jest.mock('services/i18n', () => ({ $t: (key: string) => key }));

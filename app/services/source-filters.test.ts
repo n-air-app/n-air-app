@@ -7,14 +7,14 @@ jest.mock('services/sources', () => ({}));
 jest.mock('services/windows', () => ({}));
 jest.mock('util/sentry-obs-breadcrumb', () => ({}));
 jest.mock('util/sentry-report', () => ({}));
-jest.mock('../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   FilterFactory: { types: jest.fn(), create: jest.fn() },
   Global: { getOutputFlagsFromId: jest.fn() },
   ESourceOutputFlags: { Audio: 2, Video: 1, Async: 4 },
 }));
 
 const service = require('./source-filters').SourceFiltersService.prototype;
-const obs = require('../../obs-api');
+const obs = require('obs/api');
 const versioned = ['mask_filter', 'color_filter', 'color_key_filter', 'sharpness_filter', 'chroma_key_filter', 'noise_suppress_filter'];
 
 beforeEach(() => jest.clearAllMocks());

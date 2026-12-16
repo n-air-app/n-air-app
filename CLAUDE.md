@@ -259,7 +259,7 @@ pnpm format         # ESLint fix + Stylelint fix + sort-package-json
 - `app/components/windows/` - Window management
 
 **OBS Integration:** App-owned synchronous types/enums in `app/obs/compatibility-contract.ts`
-and `compatibility-values.ts`, exposed through `obs-api`. The communication-only
+and `compatibility-values.ts`, exposed through `obs/api` in the renderer. The communication-only
 `obs_bridge.node` talks to separate `obs_backend.exe` / official libobs; the main
 window owns the backend and child windows use reference/service RPC.
 
