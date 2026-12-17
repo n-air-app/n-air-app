@@ -6,7 +6,7 @@ import { TcpServerService } from 'services/api/tcp-server';
 import { AppService } from 'services/app';
 import { CustomizationService } from 'services/customization';
 import { $t } from 'services/i18n';
-import { LOUDNESS_METER_SUPPORTED, LoudnessService } from 'services/loudness';
+import { isLoudnessMeterSupported, LoudnessService } from 'services/loudness';
 import { OnboardingService } from 'services/onboarding';
 import { EStreamingState, StreamingService } from 'services/streaming';
 import { UserService } from 'services/user';
@@ -27,7 +27,7 @@ export default defineComponent({
     return {
       cacheUploading: false,
       showCacheId: false,
-      loudnessMeterSupported: LOUDNESS_METER_SUPPORTED,
+      loudnessMeterSupported: isLoudnessMeterSupported(),
     };
   },
   computed: {

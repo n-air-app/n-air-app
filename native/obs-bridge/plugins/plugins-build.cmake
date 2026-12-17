@@ -75,9 +75,11 @@ foreach(plugin IN LISTS compiled_plugins)
 endforeach()
 
 if(OBS_BRIDGE_DEVELOPMENT)
+  set(plugin_deploy_outputs "${official_root}/obs-plugins/64bit/win-spout.dll")
   set(plugin_asset_commands)
   set(plugin_asset_dependencies)
   foreach(plugin IN LISTS compiled_plugins)
+    list(APPEND plugin_deploy_outputs "${official_root}/${${plugin}_deploy_destination}")
     set(repository_source "${CMAKE_CURRENT_LIST_DIR}/${plugin}/source")
     if(EXISTS "${repository_source}")
       file(GLOB_RECURSE repository_assets CONFIGURE_DEPENDS "${repository_source}/*")
@@ -90,8 +92,10 @@ if(OBS_BRIDGE_DEVELOPMENT)
     endif()
   endforeach()
   file(GLOB_RECURSE spout_assets CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/spout/source/data/*")
-  set(official_runtime_stamp "${CMAKE_BINARY_DIR}/development-runtime-deployed.stamp")
+  # A new runtime directory must redeploy, even if all built DLLs are unchanged.
+  set(official_runtime_stamp "${official_root}/development-runtime-deployed.stamp")
   add_custom_command(OUTPUT "${official_runtime_stamp}"
+    BYPRODUCTS ${plugin_deploy_outputs}
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:obs_official_spout>"
       "${official_root}/obs-plugins/64bit/win-spout.dll"
     ${plugin_deploy_commands}

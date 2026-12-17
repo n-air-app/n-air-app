@@ -103,6 +103,7 @@ if(OBS_USE_OFFICIAL_RUNTIME)
     src/displays.cpp
     src/outputs.cpp
     src/substream.cpp
+    src/loudness.cpp
     src/performance.cpp
     src/source-cache.cpp
     src/source-events.cpp)
@@ -115,6 +116,12 @@ if(OBS_USE_OFFICIAL_RUNTIME)
   obs_bridge_optimize(obs_backend)
   target_include_directories(obs_backend PRIVATE ${OBS_BRIDGE_INCLUDES} "${JSON_INCLUDE_DIR}")
   target_link_libraries(obs_backend PRIVATE ${OBS_BRIDGE_LIBRARY} ole32 oleaut32 strmiids user32 gdi32)
+  set(ebur128 "${CMAKE_CURRENT_SOURCE_DIR}/vendor/thirdparty/libebur128")
+  add_library(nair_ebur128 STATIC "${ebur128}/ebur128.c")
+  target_compile_features(nair_ebur128 PRIVATE c_std_11)
+  target_include_directories(nair_ebur128 PUBLIC "${ebur128}" PRIVATE "${ebur128}/queue")
+  target_compile_definitions(nair_ebur128 PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(obs_backend PRIVATE nair_ebur128)
   if(OBS_USE_STOCK_API)
     target_compile_definitions(obs_backend PRIVATE NAIR_OBS_UPSTREAM=1)
     target_sources(obs_backend PRIVATE src/replay-output.cpp)

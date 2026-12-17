@@ -5,6 +5,7 @@ import { compatibilityValues } from './compatibility-values';
 import { createDisplayFacade } from './display-facade';
 import { createGlobalFacade } from './global-facade';
 import { createLifecycleFacade } from './lifecycle-facade';
+import { createLoudnessFacade } from './loudness-facade';
 import { createOutputFacade } from './output-facade';
 import { createPerformanceFacade } from './performance-facade';
 import { createSceneFacade } from './scene-facade';
@@ -53,6 +54,7 @@ export function createCompatibilityFacade(session: BridgeSession, runtimeDirecto
       ...bindNodeObs(display.NodeObs),
       ...createOutputFacade(session),
       ...createPerformanceFacade(session),
+      ...createLoudnessFacade(session),
       ...createSubstreamFacade(session),
       RegisterSourceCallback: sourceCallbacks.RegisterSourceCallback.bind(sourceCallbacks),
       RemoveSourceCallback: sourceCallbacks.RemoveSourceCallback.bind(sourceCallbacks),

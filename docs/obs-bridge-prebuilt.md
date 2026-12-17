@@ -1,6 +1,6 @@
 # OBS Bridge のビルド済み ZIP ガイド
 
-配布検証済みの OBS Bridge を ZIP にして、開発起動、ローカルパッケージ、公開・社内配布で共用します。ZIP の利用側ではネイティブのビルドは不要です。従来の開発専用 ZIP は起動には使えますが、パッケージには使えません。
+配布検証済みの OBS Bridge を ZIP にして、開発起動、ローカルパッケージ、公開・社内配布で共用します。現在の native 入力に対応する ZIP があれば、利用側でネイティブをビルドする必要はありません。
 
 ## ZIP を取得して起動する
 
@@ -11,7 +11,7 @@ pnpm compile
 pnpm start
 ```
 
-`pnpm compile` は `native:compile` で作成したローカルステージを優先します。ローカルステージがなければ、[取得設定](../native/obs-bridge/scripts/obs-bridge-prebuilt.json)の `url` と `sha256` で指定した ZIP を使います。同じ版の展開済みステージがあれば、検証して再利用します。
+`pnpm compile` は `native:compile` で作成したローカルステージを優先します。ローカルステージがなければ、[取得設定](../native/obs-bridge/scripts/obs-bridge-prebuilt.json)の `url` と `sha256` で指定した ZIP を使います。ただし、ビルド時の native 入力ハッシュ `nativeSha256` が現在のソース・ビルド設定・依存ピンなどに一致する場合に限ります。ハッシュがない旧ピンや一致しないピンは、展開済みでも起動・パッケージには使われません。自動ビルドは行いません。
 
 ZIP を取得する場合は、SHA-256 を照合してから展開し、マニフェストと全ファイルを検証します。配置先は `native:compile` と同じ `.local/obs-bridge-stage/resources/obs-bridge` です。進捗は標準エラーに表示します。`pnpm start` はダウンロードせず、そのステージで起動します。起動せずに検証するには `pnpm start --check-only` を使います。
 
@@ -54,7 +54,7 @@ pnpm run package:local
 
 ネイティブを変更したら、通常の `pnpm native:compile` でビルドし、`pnpm native:upload` で共用 ZIP を更新してください。アップロード後に更新される[取得設定](../native/obs-bridge/scripts/obs-bridge-prebuilt.json)は、ネイティブの変更と同じ PR に含めてください。
 
-`native:upload` は選択済みのビルドを使います。検証済みの公式ランタイムを一時ディレクトリにコピーし、ビルド済み DLL を配置して配布用の記録を作り、検証します。再コンパイルや環境変数の指定は不要です。既存のランタイムと検証記録は変更しません。まず ZIP の作成・再展開・検証を試せます。
+`native:upload` は選択済みのビルドを使います。`native:compile` が記録した入力ハッシュと成果物ハッシュを照合し、入力または成果物が変わっていれば再ビルドを要求します。検証済みの公式ランタイムを一時ディレクトリにコピーし、ビルド済み DLL を配置して配布用の記録を作り、検証します。既存のランタイムと検証記録は変更しません。まず ZIP の作成・再展開・検証を試せます。
 
 ```powershell
 pnpm native:upload --dry-run
@@ -68,4 +68,4 @@ ZIP には製品パッケージと同じ OBS Bridge の内容を入れます。�
 pnpm native:upload
 ```
 
-実アップロードに成功すると、取得設定の `url` と `sha256` が自動で更新されます。dry-run やアップロード失敗時は取得設定を変更しません。
+実アップロードに成功すると、取得設定の `url`、`sha256`、`nativeSha256` が自動で更新されます。dry-run やアップロード失敗時は取得設定を変更しません。

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const common = require('./obs-bridge-setup-common.cjs');
+const { assertCurrentPrebuilt } = require('./native-build-fingerprint.cjs');
 const { verifyPackagedBridge } = require('../runtime/bridge-runtime.cjs');
 const { copyBridgePackage, withUploadPackage, assertPublicationReady, withDevelopmentStage,
   developmentResources, readStageReceipt, stageReceiptPath } = require('./obs-bridge-package');
@@ -47,6 +48,7 @@ function verifyReleaseManifest(manifest) {
 
 function preparePrebuiltPackage({ root = common.root, pin = pinned } = {}) {
   validatePin(pin);
+  assertCurrentPrebuilt(pin);
   const resources = developmentResources(root);
   const directory = path.join(resources, 'obs-bridge');
   const archive = cachedArchive(resources);
@@ -81,6 +83,7 @@ async function ensurePrebuilt({ root = common.root, pin = pinned, fetchArchive =
   }
   if (pin?.url === null && pin.sha256 === null) throw new Error('OBS bridge prebuilt: 配布版は未登録です。pnpm run native:setup → pnpm run native:compile を実行してください。');
   validatePin(pin);
+  assertCurrentPrebuilt(pin);
   const cache = cachedArchive(resources);
   common.assertNoLinks(cache);
   if (previous?.archiveSha256 === pin.sha256 && fs.existsSync(directory)) {
@@ -162,10 +165,11 @@ function upload(args, { withPackage = withUploadPackage, run = common.run, now =
   progress('ネイティブビルドの成果物を確認しています。');
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-bridge-upload-'));
   try {
-    const manifestSha256 = withPackage(plan => {
+    const { manifestSha256, nativeSha256 } = withPackage(plan => {
       verifyReleaseManifest(plan.manifest);
+      assertCurrentPrebuilt(plan);
       copyBridgePackage(plan, temporary);
-      return plan.manifestSha256;
+      return { manifestSha256: plan.manifestSha256, nativeSha256: plan.nativeSha256 };
     });
     const archive = path.join(temporary, name(id));
     progress(`ZIP を作成しています: ${name(id)}`);
@@ -177,7 +181,8 @@ function upload(args, { withPackage = withUploadPackage, run = common.run, now =
     verifyPackagedBridge(path.join(contents, 'obs-bridge'), manifestSha256);
     if (fs.statSync(archive).size > maxArchiveBytes) throw new Error('OBS bridge prebuilt: ZIP exceeds upload size limit');
     const url = `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${name(id)}`;
-    const pin = validatePin({ url, sha256: common.digest(archive) });
+    const pin = validatePin({ url, sha256: common.digest(archive), nativeSha256 });
+    assertCurrentPrebuilt(pin);
     if (!dryRun) {
       common.assertNoLinks(configFile);
       const pending = fs.mkdtempSync(path.join(path.dirname(configFile), '.prebuilt-settings-'));

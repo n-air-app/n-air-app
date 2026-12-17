@@ -3,7 +3,7 @@ import MixerLoudness from 'components/studio/MixerLoudness.vue';
 import { AudioService } from 'services/audio';
 import { CompactModeService } from 'services/compact-mode';
 import { $t } from 'services/i18n';
-import { LOUDNESS_METER_SUPPORTED, LoudnessService } from 'services/loudness';
+import { isLoudnessMeterSupported, LoudnessService } from 'services/loudness';
 import { Menu } from 'util/menus/Menu';
 import { defineComponent } from 'vue';
 
@@ -21,7 +21,7 @@ export default defineComponent({
 
   computed: {
     showLoudnessPanel(): boolean {
-      return LOUDNESS_METER_SUPPORTED && LoudnessService.instance().showPanel;
+      return LoudnessService.instance().showPanel && isLoudnessMeterSupported();
     },
 
     audioSources() {

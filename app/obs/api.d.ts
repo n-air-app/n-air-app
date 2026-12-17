@@ -1,6 +1,7 @@
 import type { IVideo } from './compatibility-contract';
 import type { EOutputCode, EVideoCodes } from './compatibility-values';
 import type { DisplayFacade } from './display-facade';
+import type { createLoudnessFacade } from './loudness-facade';
 import type { createOutputFacade } from './output-facade';
 import type { PerformanceSnapshot, PerformanceStatistics } from './performance-facade';
 import type { SceneVector } from './scene-facade';
@@ -46,6 +47,7 @@ export interface IObsVolmeterCallbackInfo {
 }
 
 export const NodeObs: ReturnType<typeof createSubstreamFacade>
+  & ReturnType<typeof createLoudnessFacade>
   & Pick<ReturnType<typeof createOutputFacade>, 'OBS_service_getLastRecording' | 'OBS_service_splitFile'>
   & Pick<DisplayFacade, 'OBS_content_setDayTheme' | 'OBS_content_setCropOutlineColor' | 'OBS_content_setDrawRotationHandle'> & {
     OBS_API_initAPI(

@@ -103,6 +103,12 @@ function fixture(t) {
     runtime: { version: '24.14.0', arch: 'x64', platform: 'win32' },
     nodeExecutable: path.join(tools, 'node.exe'), env: { PATH: 'caller path', KEEP: 'caller value' },
     log: message => logs.push(message),
+    nativeInputSha256: () => 'a'.repeat(64),
+    recordNativeBuild(directory, fingerprint) {
+      assert.equal(directory, binary);
+      assert.equal(fingerprint, 'a'.repeat(64));
+      write(path.join(binary, '.nair-native-build.json'), fingerprint);
+    },
     prepareDevelopmentRuntime(options) { preparations.push(options); },
     spawnSync(executable, args, options) {
       calls.push({ executable, args, options });
@@ -137,6 +143,15 @@ test('Node guard accepts exactly supported Windows x64 versions', () => {
   }
 });
 
+test('does not record or stage a native build when sources change during compilation', t => {
+  const f = fixture(t);
+  const fingerprints = ['a'.repeat(64), 'b'.repeat(64)];
+  f.deps.nativeInputSha256 = () => fingerprints.shift();
+  assert.throws(() => execution.invokeCompile({ root: f.root }, f.deps), /inputs changed during the build/);
+  assert.equal(fs.existsSync(path.join(f.binary, '.nair-native-build.json')), false);
+  assert.equal(f.calls.some(call => call.args.includes('development-stage')), false);
+});
+
 test('compile defaults to official selection; prepare/configure/build/save/development stage order and cwd', t => {
   const f = fixture(t);
   const original = process.cwd();
@@ -145,6 +160,7 @@ test('compile defaults to official selection; prepare/configure/build/save/devel
     assert.deepEqual(f.preparations, [{ binaryDirectory: f.binary }]);
     const marker = path.join(f.binary, '.nair-configure-state.json');
     assert.equal(fs.existsSync(marker), args[1] === 'development-stage');
+    assert.equal(fs.existsSync(path.join(f.binary, '.nair-native-build.json')), args[1] === 'development-stage');
     return spawn(executable, args, options);
   };
   execution.invokeCompile({ root: f.root }, f.deps);

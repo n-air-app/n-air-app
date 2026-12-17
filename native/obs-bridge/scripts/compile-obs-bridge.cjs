@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { nativeInputSha256, recordNativeBuild } = require('./native-build-fingerprint.cjs');
 const selectionApi = require('./obs-bridge-selection.cjs');
 const { supportsNodeVersion, describeNodePolicy } = require('./node-runtime-policy.cjs');
 
@@ -14,7 +15,7 @@ const DEFAULT_ROOT = path.resolve(__dirname, '../../..');
 
 function createDependencies(overrides = {}) {
   return {
-    fs, spawnSync, readSelection: selectionApi.readSelection,
+    fs, spawnSync, readSelection: selectionApi.readSelection, nativeInputSha256, recordNativeBuild,
     prepareDevelopmentRuntime: require('../official/prepare-obs-development-runtime.cjs').prepareDevelopmentRuntime,
     runtime: { version: process.versions.node, arch: process.arch, platform: process.platform },
     nodeExecutable: process.execPath, env: process.env,
@@ -295,6 +296,7 @@ function invokeCommand(executable, args, cwd, stage, deps = createDependencies()
 
 function buildBridge(root, cmake, presetName, deps = createDependencies()) {
   const native = path.join(root, 'native', 'obs-bridge');
+  const nativeSha256 = deps.nativeInputSha256(root);
   deps.log(`[native:compile] CMake構成の変更を確認: ${presetName}`);
   requireExecutionPreset(root, presetName, 'buildPresets', deps);
   const state = getConfigureState(root, cmake, presetName, deps);
@@ -310,6 +312,8 @@ function buildBridge(root, cmake, presetName, deps = createDependencies()) {
   saveConfigureState(state, deps);
   const document = getPresetDocument(path.join(native, 'CMakeUserPresets.json'), presetName, deps);
   const binary = presetBinary(root, document.configurePresets.find(item => item.name === presetName));
+  if (deps.nativeInputSha256(root) !== nativeSha256) throw new Error('Native inputs changed during the build; rerun native:compile');
+  deps.recordNativeBuild(binary, nativeSha256);
   deps.log('[native:compile] ビルド成果物を開発用ランタイムに配置');
   invokeCommand(deps.nodeExecutable, [path.join(root, 'native', 'obs-bridge', 'scripts', 'obs-bridge-package-cli.js'),
     'development-stage', binary], root, 'Native stage', deps);

@@ -1,21 +1,21 @@
 import * as Sentry from '@sentry/vue';
+import { NodeObs } from 'obs/api';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
 import { Inject, mutation, PersistentStatefulService } from 'services/core';
 import { $t } from 'services/i18n';
 import { SettingsService } from 'services/settings';
 import { ISourceFilter, SourceFiltersService } from 'services/source-filters';
-import { NamedPipeClient } from 'services/substream/NamedPipeClient';
 
 import { nextGainStep, prevGainStep } from './loudness-gain';
 import { loudnessLevel, nextOffTarget } from './loudness-level';
 
-// 公式 OBS ブリッジに対応した計測プラグインはまだ同梱していない。
-// OBS 標準のゲインフィルターによる調整は独立して利用できる。
-export const LOUDNESS_METER_SUPPORTED = false;
+export function isLoudnessMeterSupported(): boolean {
+  return NodeObs.OBS_loudness_supported();
+}
 
 /**
- * nair-loudness.dll (n-air-app/loudness) と通信してラウドネスを取得する。
+ * 公式 OBS バックエンドで計測した配信ミックスのラウドネス。
  * EBU R 128 / ITU-R BS.1770 準拠。単位は LUFS (range のみ LU)。
  * 値が確定していない (計測開始直後・無音) 項目は null。
  */
@@ -34,7 +34,6 @@ interface ILoudnessState {
   showPanel: boolean;
 }
 
-const PIPE_NAME = '\\\\.\\pipe\\NAirLoudness';
 const POLL_INTERVAL_MS = 200;
 
 const EMPTY_LOUDNESS: ILoudness = {
@@ -44,8 +43,6 @@ const EMPTY_LOUDNESS: ILoudness = {
   range: null,
 };
 
-type RpcResult = { [name: string]: any };
-
 export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   @Inject() private settingsService: SettingsService;
   @Inject() private sourceFiltersService: SourceFiltersService;
@@ -54,8 +51,6 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     targetLufs: -15,
     showPanel: true,
   };
-
-  private client = new NamedPipeClient(PIPE_NAME);
 
   private loudnessSubject = new BehaviorSubject<ILoudness>(EMPTY_LOUDNESS);
   /** 配信トラックのラウドネス */
@@ -116,15 +111,17 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   }
 
   /** 計測を止める */
-  disable(): void {
-    if (!this.running) return;
-    this.running = false;
-    this.lifecycle = this.lifecycle.then(() => this.stop());
+  disable(): Promise<void> {
+    if (this.running) {
+      this.running = false;
+      this.lifecycle = this.lifecycle.then(() => this.stop());
+    }
+    return this.lifecycle;
   }
 
   /**
    * 配信に乗る音声トラック (0 始まり)。
-  * 公式 OBS ブリッジの配信出力と同じ規則:
+    * 公式 OBS ブリッジの配信出力と同じ規則:
    * シンプルモードは 0 固定、詳細モードは AdvOut.TrackIndex - 1。
    * native の設定読み出しを避けるため、SettingsService の state (保存時に更新される) から読む
    */
@@ -187,8 +184,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   private async start(): Promise<void> {
     if (!this.running || this.meterId !== null) return;
     try {
-      // 前回の接続で作ったメーターが残っていても、ここで掃除する
-      await this.call('destroyAll');
+      // 所有レンダラーを再読み込みした場合に残ったメーターもリセットする
+      NodeObs.OBS_loudness_call('destroyAll');
       await this.createMeter();
     } catch (e) {
       this.reportUnavailable(e);
@@ -205,7 +202,6 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
       this.pollTimer = null;
     }
     await this.destroyMeter();
-    this.client.close();
     this.loudnessSubject.next(EMPTY_LOUDNESS);
     this.offTargetSubject.next(false);
     if (this.statusSubject.getValue() !== 'unavailable') {
@@ -215,7 +211,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
 
   private async createMeter(): Promise<void> {
     const track = this.getStreamingTrack();
-    const res = await this.call('create', { type: 'track', track });
+    const res = NodeObs.OBS_loudness_call('create', track);
+    if (!res || !Number.isSafeInteger(res.meterId)) throw new Error('Invalid loudness meter ID');
     this.meterId = res.meterId;
     this.meterTrack = track;
   }
@@ -226,9 +223,9 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     this.meterId = null;
     this.meterTrack = null;
     try {
-      await this.call('destroy', { meterId });
+      NodeObs.OBS_loudness_call('destroy', meterId);
     } catch {
-      // 切断済みならプラグイン側の再接続時に destroyAll で片付く
+      // 切断済みならバックエンド終了時に片付く
     }
   }
 
@@ -249,7 +246,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
         await this.destroyMeter();
         await this.createMeter();
       }
-      const res = await this.call('get', { meterId: this.meterId });
+      const res = NodeObs.OBS_loudness_call('get', this.meterId ?? undefined);
+      if (!res) throw new Error('Missing loudness snapshot');
       const loudness: ILoudness = {
         momentary: res.momentary ?? null,
         shortTerm: res.shortTerm ?? null,
@@ -260,6 +258,7 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
       const level = loudnessLevel(loudness.shortTerm, this.targetLufs);
       this.offTargetSubject.next(nextOffTarget(this.offTargetSubject.getValue(), level));
     } catch (e) {
+      await this.destroyMeter();
       this.reportUnavailable(e);
       return;
     }
@@ -267,22 +266,14 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     if (this.running) this.schedulePoll();
   }
 
-  private async call(fn: string, arg: RpcResult = {}): Promise<RpcResult> {
-    const res = await this.client.callEx(fn, arg);
-    if (res.error) throw new Error(`nair-loudness ${fn}: ${res.error}`);
-    return res;
-  }
-
-  // 旧 DLL 版の計測を有効にした場合の接続エラー。公式 OBS 版では計測を無効にしている。
   private reportUnavailable(e: unknown): void {
     this.meterId = null;
     this.meterTrack = null;
-    this.client.close();
     this.loudnessSubject.next(EMPTY_LOUDNESS);
     this.offTargetSubject.next(false);
     if (this.statusSubject.getValue() === 'unavailable') return;
     this.statusSubject.next('unavailable');
-    console.error('LoudnessService: nair-loudness is not available', e);
+    console.error('LoudnessService: OBS loudness meter is not available', e);
     Sentry.withScope((scope) => {
       scope.setFingerprint(['nair-loudness-unavailable']);
       Sentry.captureException(e);

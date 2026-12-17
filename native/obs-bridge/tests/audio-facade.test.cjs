@@ -30,7 +30,8 @@ function loadFacades() {
     loaded._compile(compiled.outputText, filename);
     return loaded.exports;
   }
-  return { ...load('bridge-session'), ...load('native-transport'), ...load('source-facade'), ...load('audio-facade') };
+  return { ...load('bridge-session'), ...load('native-transport'), ...load('source-facade'),
+    ...load('audio-facade'), ...load('loudness-facade') };
 }
 
 async function until(predicate, message) {
@@ -283,4 +284,66 @@ test('audio facade controls real fader volume and device-free meter lifecycle wi
   }
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures, 'Audio test and media cleanup failed');
+});
+
+test('loudness facade reads the real OBS mix and releases it without a dedicated plugin', async () => {
+  const directory = path.join(__dirname, `.loudness-facade-${randomUUID()}`);
+  mkdirSync(directory);
+  const { BridgeSession, NativeBridgeTransport, createLoudnessFacade } = loadFacades();
+  const session = new BridgeSession('loudness-integration',
+    new NativeBridgeTransport(addon, process.env.OBS_BRIDGE_BACKEND, [], 10000));
+  const failures = [];
+  try {
+    session.request('backend.init', ['ja-JP', directory, runtime]);
+    const reset = () => session.request('backend.resetAudio', [{ samplesPerSec: 48000, speakers: 2 }]);
+    assert.equal(reset(), true);
+    const { OBS_loudness_supported, OBS_loudness_call: call } = createLoudnessFacade(session);
+    assert.equal(OBS_loudness_supported(), true);
+    assert.throws(() => call('get', 0), { code: 'invalid_reference' });
+    assert.throws(() => call('create', 6), { code: 'invalid_argument' });
+
+    const wav = path.join(directory, 'tone.wav');
+    writeTone(wav);
+    const media = session.request('source.create', ['ffmpeg_source', 'loudness-tone', {
+      is_local_file: true, local_file: wav, looping: true, restart_on_activate: false,
+    }]);
+    session.request('source.set', [media.id, 'audioMixers', 1]);
+    session.request('global.setOutputSource', [0, media.id]);
+    const { meterId } = call('create', 0);
+    assert.equal(call('get', meterId).shortTerm, null);
+    const near = (value, expected) => Number.isFinite(value) && Math.abs(value - expected) < 0.3;
+    await until(() => near(call('get', meterId).shortTerm, -12), 'Stereo tone was not approximately -12 LUFS');
+
+    const { meterId: silent } = call('create', 1);
+    assert.throws(() => call('get', meterId), { code: 'invalid_reference' });
+    call('destroy', meterId);
+    assert.equal(call('get', silent).momentary, null);
+    assert.equal(reset(), true);
+    assert.equal(call('get', silent).shortTerm, null);
+    call('destroy', silent);
+    assert.throws(() => call('get', silent), { code: 'invalid_reference' });
+    assert.equal(reset(), true);
+    session.request('global.setOutputSource', [0, null]);
+    session.request('source.release', [media.id]);
+    call('create', 0); // Shutdown also has to detach the audio callback and join its worker.
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    session.close();
+    // The transport returns before the backend releases the file.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        rmSync(directory, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (attempt >= 50) {
+          failures.push(error);
+          break;
+        }
+        await delay(100);
+      }
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'Loudness test and media cleanup failed');
 });

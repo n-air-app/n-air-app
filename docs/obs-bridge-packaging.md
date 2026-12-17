@@ -1028,6 +1028,11 @@ SDK source 内で見つかったすべての LICENSE / COPYING / NOTICE / COPYRI
 DeckLink SDK、Syphon、RNNoise、librtmp、QSV の license / clarification が含まれます。
 原典全体の保存なので使用していない platform の表示も意図的に残します。
 
+配信トラックのラウドネスは `obs_backend.exe` 内で計測し、専用プラグイン DLL は配布しません。
+静的リンクする libebur128 1.2.6（MIT）と Windows ビルドで使う BSD の `queue.h` の権利表示を
+`licenses/libebur128/` に収録します。原典と固定リビジョンは
+[vendor/README.md](../native/obs-bridge/vendor/README.md) を参照してください。
+
 既存 obs-studio-node 0.25.56 package と mux runtime は resources の画像 / PSD を持ちますが、
 独立した license / notice ファイルは見つかりませんでした。SDK `dependencies\*.dll.txt` は
 UTF-16 の DLL import 一覧であり、license 本文ではありません。これを許諾根拠として扱いません。

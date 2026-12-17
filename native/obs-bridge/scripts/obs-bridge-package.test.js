@@ -712,6 +712,25 @@ test('normal launch delegates stage verification to Electron', () => {
   expect(() => withDevelopmentStage(options, () => {})).toThrow(/asset hash mismatch/);
 });
 
+test('development stage excludes the internal plugin deployment stamp', () => {
+  const stamp = 'development-runtime-deployed.stamp';
+  put(path.join(build, 'development-runtime', stamp), '');
+  withDevelopmentStage({ build, resources }, ({ directory }) => {
+    expect(fs.existsSync(path.join(directory, 'runtime', stamp))).toBe(false);
+  });
+});
+
+test('development stage includes the static loudness library notices', () => {
+  withDevelopmentStage({ build, resources }, ({ directory }) => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package-manifest.json'), 'utf8'));
+    for (const name of ['libebur128-MIT.txt', 'queue.h']) {
+      const file = path.join('licenses', 'libebur128', name);
+      expect(manifest.files).toEqual(expect.arrayContaining([expect.objectContaining({ path: file })]));
+      expect(fs.readFileSync(path.join(directory, file), 'utf8')).toMatch(/copyright/i);
+    }
+  });
+});
+
 test('development reuse rejects publication-ready manifests even with a matching receipt digest', () => {
   const options = { build, resources, reuseExisting: true };
   withDevelopmentStage(options, () => {});

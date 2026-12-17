@@ -21,6 +21,7 @@
 #include "displays.hpp"
 #include "outputs.hpp"
 #include "substream.hpp"
+#include "loudness.hpp"
 #include "performance.hpp"
 #include "source-events.hpp"
 #include "event-queue.hpp"
@@ -81,6 +82,7 @@ namespace
     std::unique_ptr<EventQueue> events;
     std::unique_ptr<Outputs> outputs;
     std::unique_ptr<Substream> substream;
+    bridge_backend::Loudness loudness;
     std::unique_ptr<PerformanceStatistics> performance;
     std::unique_ptr<SourceEvents> sourceEvents;
     std::unique_ptr<bridge_source_cache::SourceCache> sourceCache;
@@ -956,6 +958,7 @@ namespace
       performance.reset();
       if (substream)
         substream->Shutdown(shutdownDeadline);
+      loudness.Stop();
       substream.reset();
       if (outputs)
         outputs->Stop(shutdownDeadline);
@@ -1351,7 +1354,7 @@ namespace
         if (operation == "backend.resetAudioContext")
         {
           auto audio = ConfigAudio();
-          if (!obs_reset_audio2(&audio))
+          if (!loudness.ResetAudio(audio))
             throw Error("audio_init_failed", "Cannot reset audio context");
         }
         else
@@ -1398,11 +1401,13 @@ namespace
         if (rate < 8000 || rate > 192000 || speakers < SPEAKERS_MONO ||
             speakers > SPEAKERS_7POINT1 || speakers == 7)
           throw Error("invalid_argument", "Invalid audio configuration");
-        obs_audio_info info{};
+        obs_audio_info2 info{};
         info.samples_per_sec = rate;
         info.speakers = static_cast<speaker_layout>(speakers);
-        return obs_reset_audio(&info);
+        return loudness.ResetAudio(info);
       }
+      if (operation.rfind("loudness.", 0) == 0)
+        return loudness.Operation(operation, args);
       if (operation.rfind("substream.", 0) == 0)
         return substream->Operation(operation, args);
       if (operation.rfind("output.", 0) == 0)

@@ -1,3 +1,11 @@
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { AudioService } from 'services/audio';
+import { LoudnessService } from 'services/loudness';
+import { ScenesService } from 'services/scenes';
+
+import { getApiClient } from '../helpers/api-client';
 import { focusMain } from '../helpers/modules/core';
 import { addScene } from '../helpers/modules/scenes';
 import {
@@ -9,6 +17,73 @@ import {
 import { test, useWebdriver } from '../helpers/webdriver';
 
 useWebdriver();
+
+test('Mixer loudness classifies synthetic audio and highlights off-target gain', async (t) => {
+  const browser = t.context.app.client;
+  const api = await getApiClient();
+  const audio = api.getResource<AudioService>('AudioService');
+  const loudness = api.getResource<LoudnessService>('LoudnessService');
+  for (const source of audio.getSourcesForCurrentScene()) source.setMuted(true);
+
+  const file = path.join(t.context.cacheDir, 'loudness-tone.wav');
+  const frames = 48000 * 16;
+  const data = Buffer.alloc(44 + frames * 4);
+  data.write('RIFF', 0);
+  data.writeUInt32LE(data.length - 8, 4);
+  data.write('WAVEfmt ', 8);
+  data.writeUInt32LE(16, 16);
+  data.writeUInt16LE(1, 20);
+  data.writeUInt16LE(2, 22);
+  data.writeUInt32LE(48000, 24);
+  data.writeUInt32LE(192000, 28);
+  data.writeUInt16LE(4, 32);
+  data.writeUInt16LE(16, 34);
+  data.write('data', 36);
+  data.writeUInt32LE(frames * 4, 40);
+  for (let frame = 0; frame < frames; frame++) {
+    const sample = Math.round(32767 * 0.177828 * Math.sin(2 * Math.PI * frame / 48));
+    data.writeInt16LE(sample, 44 + frame * 4);
+    data.writeInt16LE(sample, 46 + frame * 4);
+  }
+  writeFileSync(file, data);
+
+  const scene = api.getResource<ScenesService>('ScenesService').activeScene;
+  const source = scene.createAndAddSource('Loudness test tone', 'ffmpeg_source', {
+    is_local_file: true, local_file: file, looping: true, close_when_inactive: false,
+  })!;
+  const mixerGain = '[data-test-source-name="Loudness test tone"] .gain';
+  const panel = await browser.$('.mixer-loudness');
+  const warningColor = await browser.execute(() => {
+    const swatch = document.createElement('span');
+    swatch.style.color = 'var(--color-yellow)';
+    document.body.append(swatch);
+    const color = getComputedStyle(swatch).color;
+    swatch.remove();
+    return color;
+  });
+  for (const [level, label, db, expected] of [
+    ['ok', '適切', 0, -15], ['low', '小さい', -12, -27], ['high', '大きい', 6, -9],
+  ] as const) {
+    loudness.setGain(source.sourceId, db);
+    await browser.waitUntil(async () => {
+      const reading = Number(await panel.$('.number').getText());
+      return Math.abs(reading - expected) < 0.3;
+    }, { timeout: 12000, timeoutMsg: `Expected short-term loudness near ${expected} LUFS` });
+    await browser.$(`.mixer-loudness.level-${level}`).waitForDisplayed({ timeout: 3000 });
+    t.is(await panel.$('.message').getText(), label);
+    if (level !== 'ok') {
+      await browser.$(`${mixerGain}.attention`).waitForDisplayed({ timeout: 3000 });
+      for (const element of [panel.$('.number'), browser.$(`${mixerGain} .gain-value`)]) {
+        t.is(await browser.execute(node => getComputedStyle(node).color, await element), warningColor);
+      }
+    }
+  }
+  loudness.setShowPanel(false);
+  await panel.waitForExist({ reverse: true });
+  await browser.$(`${mixerGain}.attention`).waitForExist({ reverse: true });
+  loudness.setShowPanel(true);
+  await browser.$('.mixer-loudness.level-high').waitForDisplayed({ timeout: 12000 });
+});
 
 test('Adding and removing a AudioSource', async (t) => {
   const client = t.context.app.client;

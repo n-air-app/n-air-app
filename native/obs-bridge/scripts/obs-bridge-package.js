@@ -96,12 +96,17 @@ function prepareDevelopmentPackage(options = {}) {
   // interpret plugin origin receipts. Keep plugin binaries, data and licenses.
   for (const file of walk(runtimeRoot)) {
     const name = path.basename(file).toLowerCase();
+    if (file === 'development-runtime-deployed.stamp') continue;
     if (file === path.join('bin', '64bit', 'obs_backend.exe')) continue;
     if (name !== 'official-runtime-provenance.json'
       && /(?:provenance|receipt|origin).*\.json$/.test(name)) continue;
     if (deployRuntimeAsset(file)) add(path.join(runtimeRoot, file), path.join('runtime', file));
   }
   add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
+  for (const file of ['LICENSES/libebur128-MIT.txt', 'libebur128/queue/sys/queue.h']) {
+    add(path.join(root, 'native', 'obs-bridge', 'vendor', 'thirdparty', file),
+      path.join('licenses', 'libebur128', path.basename(file)));
+  }
   add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
   const manifest = { version: 1, backend: 'bridge', supplier: 'official', development: true,
     runtimeDirectory: 'runtime/bin/64bit',
@@ -256,13 +261,19 @@ function verifyPackageBuild(build, runtime, options, cachedRuntime = runtime) {
 
 function withUploadPackage(action) {
   const build = selectedBuild({});
+  const { requireCurrentNativeBuild } = require('./native-build-fingerprint.cjs');
+  const nativeSha256 = requireCurrentNativeBuild(build);
+  const uploadPlan = plan => {
+    if (requireCurrentNativeBuild(build) !== nativeSha256) throw new Error('Native build changed during package preparation');
+    return action({ ...plan, nativeSha256 });
+  };
   const marker = path.join(build, 'bridge-runtime-path.txt');
-  if (process.env.NAIR_OBS_BRIDGE_RUNTIME || !fs.existsSync(marker)) return action(prepareBridgePackage({ build }));
+  if (process.env.NAIR_OBS_BRIDGE_RUNTIME || !fs.existsSync(marker)) return uploadPlan(prepareBridgePackage({ build }));
   const configuredRuntime = fs.readFileSync(requireFile(marker), 'utf8').trim();
   const development = path.join(build, 'development-runtime');
   const developmentBin = path.join(development, 'bin', '64bit');
   if (!path.isAbsolute(configuredRuntime) || path.resolve(configuredRuntime) !== developmentBin) {
-    return action(prepareBridgePackage({ build }));
+    return uploadPlan(prepareBridgePackage({ build }));
   }
   const official = path.join(build, 'official-runtime');
   const inputs = verifyPackageBuild(build, path.join(official, 'bin', '64bit'), {}, developmentBin);
@@ -284,7 +295,7 @@ function withUploadPackage(action) {
         throw new Error(`Bridge package: development runtime differs from verified upload runtime: ${file}`);
       }
     }
-    return action(officialPackagePlan(build, verified));
+    return uploadPlan(officialPackagePlan(build, verified));
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }
@@ -317,6 +328,10 @@ function officialPackagePlan(build, verified) {
     add(source, path.join('licenses', 'build-inputs', file));
   }
   add(path.join(root, 'LICENSE'), path.join('licenses', 'N-Air-GPL-3.0.txt'));
+  for (const file of ['LICENSES/libebur128-MIT.txt', 'libebur128/queue/sys/queue.h']) {
+    add(path.join(root, 'native', 'obs-bridge', 'vendor', 'thirdparty', file),
+      path.join('licenses', 'libebur128', path.basename(file)));
+  }
   add(path.join(root, 'docs', 'obs-bridge-packaging.md'), path.join('licenses', 'PACKAGING-NOTICES.md'));
   const manifest = { version: 1, backend: 'bridge', supplier: 'official', runtimeDirectory: 'runtime/bin/64bit',
     sdk: { repository: verified.pins.source.repository, tag: verified.pins.source.tag,
@@ -392,10 +407,11 @@ function withDevelopmentStage(options, action) {
   const receiptPath = stageReceiptPath(resources);
   const receipt = options.reuseExisting && fs.existsSync(directory) ? readStageReceipt(resources) : undefined;
   if (receipt?.archiveSha256 && !options.build && !process.env.NAIR_OBS_BRIDGE_BUILD) {
-    const { sha256 } = require('./obs-bridge-prebuilt.json');
-    if (sha256 !== receipt.archiveSha256) {
+    const pin = require('./obs-bridge-prebuilt.json');
+    if (pin.sha256 !== receipt.archiveSha256) {
       throw new Error('Bridge stage: prebuilt does not match the current pin; run pnpm compile');
     }
+    require('./native-build-fingerprint.cjs').assertCurrentPrebuilt(pin);
     return useStage(receipt.manifestSha256);
   }
   options = { ...options, build: selectedBuild(options) };
