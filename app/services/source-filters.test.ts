@@ -57,22 +57,28 @@ test.each(['color_filter', 'color_filter_v2'])('保存済みfilter %s はIDを�
   const filter = { update: jest.fn(), release: jest.fn() };
   const input = { addFilter: jest.fn(), findFilter: jest.fn(() => filter) };
   obs.FilterFactory.create.mockReturnValue(filter);
-  const target = { sourcesService: { getSource: () => ({ getObsInput: () => input }) } };
+  const filtersChanged = { next: jest.fn(() => expect(filter.release).toHaveBeenCalledTimes(1)) };
+  const target = { sourcesService: { getSource: () => ({ getObsInput: () => input }) }, filtersChanged };
   const settings = { opacity: 50 };
   expect(service.add.call(target, 'source', id, 'Saved', settings)).toBe(filter);
   expect(obs.FilterFactory.create).toHaveBeenCalledWith(id, 'Saved', settings);
   expect(filter.release).toHaveBeenCalledTimes(1);
+  expect(filter.update).not.toHaveBeenCalled();
+  expect(filtersChanged.next).toHaveBeenCalledWith('source');
 });
 
 export {};
 
 test('filter追加が拒否されても生成参照を解放する', () => {
   const filter = { release: jest.fn() };
+  const filtersChanged = { next: jest.fn() };
   obs.FilterFactory.create.mockReturnValue(filter);
   expect(() => service.add.call({
     sourcesService: { getSource: () => ({ getObsInput: () => ({ addFilter: () => { throw new Error('rejected'); } }) }) },
+    filtersChanged,
   }, 'source', 'color_filter', 'Saved', {})).toThrow('rejected');
   expect(filter.release).toHaveBeenCalledTimes(1);
+  expect(filtersChanged.next).not.toHaveBeenCalled();
 });
 
 test('保存snapshotはsave hook後の設定を取得する', () => {
@@ -85,15 +91,40 @@ test('保存snapshotはsave hook後の設定を取得する', () => {
 });
 
 test('貼付はdisabled・重複名回避・sidechainのID対応を保持する', () => {
-  const filter = { enabled: true };
-  const add = jest.fn(() => filter);
+  const add = jest.fn();
   const settings = { sidechain_source: 'old-mic' };
   service.pasteFilters.call({ add, suggestName: () => 'Compressor (2)' }, 'source', [
     { type: 'compressor_filter', name: 'Compressor', visible: false, settings },
   ], { 'old-mic': 'new-mic' });
-  expect(add).toHaveBeenCalledWith('source', 'compressor_filter', 'Compressor (2)', { sidechain_source: 'new-mic' });
-  expect(filter.enabled).toBe(false);
+  expect(add).toHaveBeenCalledWith('source', 'compressor_filter', 'Compressor (2)', { sidechain_source: 'new-mic' }, false);
   expect(settings.sidechain_source).toBe('old-mic');
+});
+
+test.each([false, true])('ゲインフィルターの貼付は有効状態 %s を反映してから一度だけ通知する', (visible) => {
+  const filter = { enabled: true, id: 'gain_filter', name: 'Gain', settings: { db: 6 }, release: jest.fn() };
+  const attached: Array<typeof filter> = [];
+  const input = {
+    filters: attached,
+    addFilter: jest.fn((added: typeof filter) => {
+      expect(added.enabled).toBe(visible);
+      attached.push(added);
+    }),
+    findFilter: (name: string) => attached.find(added => added.name === name),
+  };
+  obs.FilterFactory.create.mockReturnValue(filter);
+  const sourcesService = { getSource: () => ({ getObsInput: () => input }) };
+  const filtersChanged = { next: jest.fn((sourceId: string) => {
+    expect(service.getFilters.call({ sourcesService }, sourceId)).toEqual([
+      { type: 'gain_filter', name: 'Gain', visible, settings: { db: 6 } },
+    ]);
+  }) };
+
+  service.pasteFilters.call({ sourcesService, filtersChanged, add: service.add, suggestName: () => 'Gain' }, 'source', [
+    { type: 'gain_filter', name: 'Gain', visible, settings: { db: 6 } },
+  ]);
+
+  expect(filtersChanged.next).toHaveBeenCalledTimes(1);
+  expect(filtersChanged.next).toHaveBeenCalledWith('source');
 });
 
 test('復元用IDには旧版と現行版を両方含める', () => {
@@ -119,8 +150,10 @@ test.each([['S1', 2, ['A1', 'S2', 'S1', 'S3']], ['S3', -2, ['S1', 'S3', 'A1', 'S
         liveOrder.unshift(filter);
       }),
     };
-    service.setOrder.call({ sourcesService: { getSource: () => ({ getObsInput: () => input }) } }, 'source', name, delta);
+    const filtersChanged = { next: jest.fn() };
+    service.setOrder.call({ sourcesService: { getSource: () => ({ getObsInput: () => input }) }, filtersChanged }, 'source', name, delta);
     expect(liveOrder.map((filter) => filter.name)).toEqual(expected);
+    expect(filtersChanged.next).toHaveBeenCalledWith('source');
   },
 );
 

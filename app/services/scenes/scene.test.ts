@@ -273,3 +273,29 @@ describe('Scene.reconcileNodeOrderWithObs (via moveNodes)', () => {
     );
   });
 });
+
+describe('Scene.removeItem', () => {
+  test('OBS側とstateから削除し、OSN専用の getItems() による再取得はしない', () => {
+    const { scene, obsScene } = prepare({
+      itemIds: [
+        { sceneItemId: 'item1', sourceId: 'source1', obsSceneItemId: 1 },
+        { sceneItemId: 'item2', sourceId: 'source2', obsSceneItemId: 2 },
+      ],
+      obsItemIds: [2, 1],
+    });
+    const obsSceneItem = { remove: jest.fn() };
+    jest.spyOn(scene, 'getItem').mockReturnValue({
+      getModel: () => ({ sceneItemId: 'item1' }),
+      isSelected: () => false,
+      getObsSceneItem: () => obsSceneItem,
+    });
+    scene.scenesService.itemRemoved = { next: jest.fn() };
+
+    scene.removeItem('item1');
+
+    expect(obsSceneItem.remove).toHaveBeenCalledTimes(1);
+    expect(obsScene.getItems).not.toHaveBeenCalled();
+    expect(scene.state.nodes.map((node: { id: string }) => node.id)).toEqual(['item2']);
+    expect(scene.scenesService.itemRemoved.next).toHaveBeenCalledWith({ sceneItemId: 'item1' });
+  });
+});

@@ -7,7 +7,9 @@ import {
   TObsValue,
 } from 'components/obs/inputs/ObsInput';
 import * as obs from 'obs/api';
+import type { IFilter } from 'obs/compatibility-contract';
 import { EOrderMovement } from 'obs/compatibility-values';
+import { Subject } from 'rxjs';
 import { $t } from 'services/i18n';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
@@ -68,6 +70,9 @@ export class SourceFiltersService extends Service {
 
   @Inject()
   windowsService: WindowsService;
+
+  /** フィルタの追加・削除・設定変更・並べ替えがあったソースの ID */
+  filtersChanged = new Subject<string>();
 
   getTypesList(): IObsListOption<TSourceFilterType>[] {
     const obsAvailableTypes = obs.FilterFactory.types();
@@ -149,20 +154,24 @@ export class SourceFiltersService extends Service {
     filterType: TSourceFilterType,
     filterName: string,
     settings?: Dictionary<TObsValue>,
+    enabled?: boolean,
   ) {
     const source = this.sourcesService.getSource(sourceId)!;
     const obsFilter = obs.FilterFactory.create(filterType, filterName, settings || {});
     if (!obsFilter) throw new Error(`Failed to create OBS filter: ${filterName} (${filterType})`);
 
+    let filterReference: IFilter | undefined;
     try {
+      if (enabled !== undefined) obsFilter.enabled = enabled;
       const obsSource = source.getObsInput();
       obsSource.addFilter(obsFilter);
-      const filterReference = obsSource.findFilter(filterName);
+      filterReference = obsSource.findFilter(filterName);
       if (!filterReference) throw new Error(`Failed to attach OBS filter: ${filterName} (${filterType})`);
-      return filterReference;
     } finally {
       obsFilter.release();
     }
+    this.filtersChanged.next(sourceId);
+    return filterReference;
   }
 
   copyFilters(fromSourceId: string, toSourceId: string) {
@@ -176,8 +185,7 @@ export class SourceFiltersService extends Service {
       if (typeof sidechain === 'string' && sourceIdMap[sidechain]) {
         settings.sidechain_source = sourceIdMap[sidechain];
       }
-      const added = this.add(sourceId, filter.type, this.suggestName(sourceId, filter.name), settings);
-      added.enabled = filter.visible;
+      this.add(sourceId, filter.type, this.suggestName(sourceId, filter.name), settings, filter.visible);
     });
   }
 
@@ -191,11 +199,18 @@ export class SourceFiltersService extends Service {
     const obsFilter = this.getObsFilter(sourceId, filterName);
     const source = this.sourcesService.getSource(sourceId)!;
     source.getObsInput().removeFilter(obsFilter);
+    this.filtersChanged.next(sourceId);
   }
 
   setPropertiesFormData(sourceId: string, filterName: string, properties: TObsFormData) {
     if (!filterName) return;
     setPropertiesFormData(this.getObsFilter(sourceId, filterName), properties);
+    this.filtersChanged.next(sourceId);
+  }
+
+  updateSettings(sourceId: string, filterName: string, settings: Dictionary<TObsValue>) {
+    this.getObsFilter(sourceId, filterName).update(settings);
+    this.filtersChanged.next(sourceId);
   }
 
   getFilters(sourceId: string): ISourceFilter[] {
@@ -221,6 +236,7 @@ export class SourceFiltersService extends Service {
 
   setVisibility(sourceId: string, filterName: string, visible: boolean) {
     this.getObsFilter(sourceId, filterName).enabled = visible;
+    this.filtersChanged.next(sourceId);
   }
 
   getAddNewFormData(sourceId: string) {
@@ -288,6 +304,7 @@ export class SourceFiltersService extends Service {
     for (const orderedFilter of filters.reverse()) {
       obsInput.setFilterOrder(orderedFilter, EOrderMovement.Top);
     }
+    this.filtersChanged.next(sourceId);
   }
 
   showSourceFilters(sourceId: string, selectedFilterName = '') {
