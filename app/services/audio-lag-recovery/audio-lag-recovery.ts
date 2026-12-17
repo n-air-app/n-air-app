@@ -71,7 +71,10 @@ export class AudioLagRecoveryService extends Service {
   private startedAt = Date.now();
 
   private recoveries = new Map<string, number>();
-  private gaveUp = new Set<string>();
+  /** 諦めたソースの、諦めたときの OBS 側の同期オフセット (ms) */
+  private gaveUp = new Map<string, number>();
+  /** 諦めたことを Sentry に送ったソース */
+  private giveUpReported = new Set<string>();
   private reportCount = 0;
   private pollErrorLogged = false;
 
@@ -102,6 +105,7 @@ export class AudioLagRecoveryService extends Service {
         this.detector.reset();
         this.recoveries.clear();
         this.gaveUp.clear();
+        this.giveUpReported.clear();
       }
 
       const { size } = await fs.promises.stat(latest);
@@ -137,7 +141,6 @@ export class AudioLagRecoveryService extends Service {
     const source = this.sourcesService.getSource(sourceId);
     // ログには N Air が管理しないソース (設定画面の一時ソースなど) も出るので、それは無視する
     if (!source || !source.audio) return;
-    if (this.gaveUp.has(sourceId)) return;
 
     const audioSource = this.audioService.getSource(sourceId);
     if (!audioSource) return;
@@ -149,6 +152,17 @@ export class AudioLagRecoveryService extends Service {
       obsMs = AudioService.timeSpecToMs(obsInput.syncOffset);
     } catch (e) {
       console.warn('AudioLagRecoveryService: failed to read sync offset', e);
+      return;
+    }
+
+    // 諦めたあとにユーザーが音声遅延を変えると、OBS 側の値が変わり、上げた分も消える。
+    // そのときは諦めを解除して、次の検知から新しい値で判定し直す。
+    // 今回の検知は変える前に出た行を含みうる (遅れ幅が古い) ので使わない。
+    // 検知のあとの待ち時間 (cooldownMs) のあいだに、残りの古い行も読み捨てられる。
+    // 値が変わっていなければ、何度検知しても結果は同じなので何もしない
+    const gaveUpAtMs = this.gaveUp.get(sourceId);
+    if (gaveUpAtMs !== undefined) {
+      if (gaveUpAtMs !== obsMs) this.gaveUp.delete(sourceId);
       return;
     }
 
@@ -165,9 +179,14 @@ export class AudioLagRecoveryService extends Service {
     };
 
     if (plan.nextObsMs === null) {
-      this.gaveUp.add(sourceId);
+      this.gaveUp.set(sourceId, obsMs);
       console.warn('AudioLagRecoveryService: gave up recovering lagging audio source', report);
-      this.report('give-up', 'audio lagging source could not be recovered', report);
+      // 音声遅延を変えるたびに諦め直すことがあるので、Sentry にはソースごとに1回だけ送る。
+      // ダイアログは、まだ音が乗っていないことを知らせるために毎回出す
+      if (!this.giveUpReported.has(sourceId)) {
+        this.giveUpReported.add(sourceId);
+        this.report('give-up', 'audio lagging source could not be recovered', report);
+      }
       this.notifyGaveUp(source.name).catch((e) => {
         console.warn('AudioLagRecoveryService: failed to show dialog', e);
       });
