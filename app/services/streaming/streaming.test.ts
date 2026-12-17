@@ -227,7 +227,95 @@ test('get instance', () => {
   expect(StreamingService.instance()).toBeInstanceOf(StreamingService);
 });
 
-test('toggleStreamingでstreamingStatusがofflineの場合', () => {
+describe('toggleStreaming(外部API用)', () => {
+  test('配信していなければ、配信開始ボタンと同じ toggleStreamingAsync で開始する', () => {
+    setup({
+      injectee: createInjectee(),
+      state: { StreamingService: { streamingStatus: EStreamingState.Offline } },
+    });
+
+    const { StreamingService } = require('./streaming');
+    const instance = StreamingService.instance();
+    instance.toggleStreamingAsync = jest.fn(() => Promise.resolve());
+    instance.toggleObsStreaming = jest.fn();
+
+    instance.toggleStreaming();
+
+    expect(instance.toggleStreamingAsync).toHaveBeenCalledTimes(1);
+    expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
+  });
+
+  test('startStreaming(非推奨)も同じ経路で開始する', () => {
+    setup({
+      injectee: createInjectee(),
+      state: { StreamingService: { streamingStatus: EStreamingState.Offline } },
+    });
+
+    const { StreamingService } = require('./streaming');
+    const instance = StreamingService.instance();
+    instance.toggleStreamingAsync = jest.fn(() => Promise.resolve());
+    instance.toggleObsStreaming = jest.fn();
+
+    instance.startStreaming();
+
+    expect(instance.toggleStreamingAsync).toHaveBeenCalledTimes(1);
+    expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
+  });
+
+  test('stopStreaming(非推奨)は配信していなければ何もしない(開始しない)', () => {
+    setup({
+      injectee: createInjectee(),
+      state: { StreamingService: { streamingStatus: EStreamingState.Offline } },
+    });
+
+    const { StreamingService } = require('./streaming');
+    const instance = StreamingService.instance();
+    instance.toggleStreamingAsync = jest.fn(() => Promise.resolve());
+    instance.toggleObsStreaming = jest.fn();
+
+    instance.stopStreaming();
+
+    expect(instance.toggleStreamingAsync).not.toHaveBeenCalled();
+    expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
+  });
+
+  test('stopStreaming(非推奨)は配信中なら止める', () => {
+    setup({
+      injectee: createInjectee(),
+      state: { StreamingService: { streamingStatus: EStreamingState.Live } },
+    });
+
+    const { StreamingService } = require('./streaming');
+    const instance = StreamingService.instance();
+    instance.toggleObsStreaming = jest.fn();
+
+    instance.stopStreaming();
+
+    expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([EStreamingState.Starting, EStreamingState.Live, EStreamingState.Reconnecting, EStreamingState.Ending])(
+    '%s なら OBS の配信を直接止める',
+    (streamingStatus) => {
+      setup({
+        injectee: createInjectee(),
+        state: { StreamingService: { streamingStatus } },
+      });
+
+      const { StreamingService } = require('./streaming');
+      const instance = StreamingService.instance();
+      instance.toggleStreamingAsync = jest.fn(() => Promise.resolve());
+      instance.toggleObsStreaming = jest.fn();
+
+      instance.toggleStreaming();
+
+      expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
+      expect(instance.toggleStreamingAsync).not.toHaveBeenCalled();
+    },
+  );
+});
+
+test('toggleObsStreamingでstreamingStatusがofflineの場合', () => {
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
@@ -255,7 +343,7 @@ test('toggleStreamingでstreamingStatusがofflineの場合', () => {
   const instance = StreamingService.instance();
 
   instance.toggleRecording = jest.fn();
-  instance.toggleStreaming();
+  instance.toggleObsStreaming();
   instance.handleOBSOutputSignal({ type: 'streaming', signal: 'start' });
 
   expect(instance.toggleRecording).not.toHaveBeenCalled();
@@ -263,7 +351,7 @@ test('toggleStreamingでstreamingStatusがofflineの場合', () => {
   expect(OBS_service_stopStreaming).not.toHaveBeenCalled();
 });
 
-test('toggleStreamingで配信開始処理が同期例外になった場合はエラーを表示してスリープ抑止を解除する', async () => {
+test('toggleObsStreamingで配信開始処理が同期例外になった場合はエラーを表示してスリープ抑止を解除する', async () => {
   const startError = new Error('failed to configure video output');
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn(() => { throw startError; });
@@ -293,7 +381,7 @@ test('toggleStreamingで配信開始処理が同期例外になった場合は�
   const showMessageBox = jest.spyOn(currentRemote.dialog, 'showMessageBox');
   jest.spyOn(currentRemote.powerSaveBlocker, 'start').mockReturnValue(123);
 
-  instance.toggleStreaming();
+  instance.toggleObsStreaming();
   await Promise.resolve();
 
   expect(OBS_service_startStreaming).not.toHaveBeenCalled();
@@ -310,7 +398,7 @@ test('toggleStreamingで配信開始処理が同期例外になった場合は�
 
 describe('配信開始無反応検知ウォッチドッグ', () => {
   // OBS_service_startStreaming() を呼んだ後、シグナルが一度も来ない異常系を再現するための
-  // セットアップ。既存の「toggleStreamingでstreamingStatusがofflineの場合」と同じOBSモック形。
+  // セットアップ。既存の「toggleObsStreamingでstreamingStatusがofflineの場合」と同じOBSモック形。
   function setupForWatchdog(injecteeOverrides: Parameters<typeof createInjectee>[0] = {}) {
     const OBS_service_startStreaming = jest.fn();
     const OBS_service_stopStreaming = jest.fn();
@@ -357,7 +445,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
     const { instance, currentRemote, getStreamStartFailure } = setupForWatchdog();
     const showMessageBox = jest.spyOn(currentRemote.dialog, 'showMessageBox');
 
-    instance.toggleStreaming();
+    instance.toggleObsStreaming();
     expect(getStreamStartFailure()).toBeNull(); // まだ武装中で発火していない
 
     await clock.tickAsync(15_000);
@@ -414,7 +502,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
     const { instance, currentRemote, getStreamStartFailure } = setupForWatchdog();
     const showMessageBox = jest.spyOn(currentRemote.dialog, 'showMessageBox');
 
-    instance.toggleStreaming();
+    instance.toggleObsStreaming();
     instance.handleOBSOutputSignal({ type: 'streaming', signal: 'starting' });
 
     await clock.tickAsync(15_000);
@@ -455,7 +543,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
     const showMessageBox = jest.spyOn(currentRemote.dialog, 'showMessageBox');
     jest.spyOn(currentRemote.powerSaveBlocker, 'start').mockReturnValue(123);
 
-    instance.toggleStreaming();
+    instance.toggleObsStreaming();
     await Promise.resolve();
     jest.clearAllMocks(); // 同期例外時に出る既存のダイアログ呼び出しはここでは見ない
 
@@ -483,7 +571,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
 
     const { instance, getStreamStartFailure } = setupForWatchdog({ getStreamEncoderSettings });
 
-    instance.toggleStreaming();
+    instance.toggleObsStreaming();
     await clock.tickAsync(15_000);
     expect(getStreamStartFailure()).not.toBeNull();
 
@@ -525,7 +613,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
 
     const { instance, getStreamStartFailure } = setupForWatchdog({ getStreamEncoderSettings });
 
-    instance.toggleStreaming();
+    instance.toggleObsStreaming();
     await clock.tickAsync(15_000);
     jest.clearAllMocks();
 
@@ -551,7 +639,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
     });
     const showMessageBox = jest.spyOn(currentRemote.dialog, 'showMessageBox');
 
-    instance.toggleStreaming();
+    instance.toggleObsStreaming();
     await clock.tickAsync(15_000);
 
     expect(showMessageBox).toHaveBeenCalledWith(
@@ -564,7 +652,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
   });
 });
 
-test('toggleStreamingでstreamingStatusがoffline、配信開始時に確認して、配信開始をやめる場合', () => {
+test('toggleObsStreamingでstreamingStatusがoffline、配信開始時に確認して、配信開始をやめる場合', () => {
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
@@ -595,7 +683,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始時に確認し�
 
   instance.toggleRecording = jest.fn();
   jest.spyOn(window, 'confirm').mockReturnValue(false);
-  instance.toggleStreaming();
+  instance.toggleObsStreaming();
 
   expect(window.confirm).toHaveBeenCalledTimes(1);
   expect(instance.toggleRecording).not.toHaveBeenCalled();
@@ -603,7 +691,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始時に確認し�
   expect(OBS_service_stopStreaming).not.toHaveBeenCalled();
 });
 
-test('toggleStreamingでstreamingStatusがoffline、配信開始時に確認して、配信を始める場合', () => {
+test('toggleObsStreamingでstreamingStatusがoffline、配信開始時に確認して、配信を始める場合', () => {
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
@@ -634,7 +722,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始時に確認し�
 
   instance.toggleRecording = jest.fn();
   jest.spyOn(window, 'confirm').mockReturnValue(true);
-  instance.toggleStreaming();
+  instance.toggleObsStreaming();
   instance.handleOBSOutputSignal({ type: 'streaming', signal: 'start' });
 
   expect(window.confirm).toHaveBeenCalledTimes(1);
@@ -643,7 +731,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始時に確認し�
   expect(OBS_service_stopStreaming).not.toHaveBeenCalled();
 });
 
-test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録画開始する場合', () => {
+test('toggleObsStreamingでstreamingStatusがoffline、配信開始と同時に録画開始する場合', () => {
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_connectOutputSignals = jest.fn();
@@ -677,7 +765,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
   const handler = OBS_service_connectOutputSignals.mock.calls[0][0];
 
   instance.toggleRecording = jest.fn();
-  instance.toggleStreaming();
+  instance.toggleObsStreaming();
   expect(typeof handler).toBe('function');
   handler({ type: 'streaming', signal: 'start' });
 
@@ -688,7 +776,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
 
 [EStreamingState.Starting, EStreamingState.Live, EStreamingState.Reconnecting].forEach(
   (streamingStatus) => {
-    test(`toggleStreamingでstreamingStatusが${streamingStatus}の場合`, () => {
+    test(`toggleObsStreamingでstreamingStatusが${streamingStatus}の場合`, () => {
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
@@ -714,7 +802,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
       const instance = StreamingService.instance();
 
       instance.toggleRecording = jest.fn();
-      instance.toggleStreaming();
+      instance.toggleObsStreaming();
 
       expect(instance.toggleRecording).not.toHaveBeenCalled();
       expect(OBS_service_startStreaming).not.toHaveBeenCalled();
@@ -722,7 +810,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
       expect(OBS_service_stopStreaming).toHaveBeenCalledWith(false);
     });
 
-    test(`toggleStreamingでstreamingStatusが${streamingStatus}、配信終了前に確認して、配信終了をやめる場合`, () => {
+    test(`toggleObsStreamingでstreamingStatusが${streamingStatus}、配信終了前に確認して、配信終了をやめる場合`, () => {
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
@@ -751,7 +839,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
 
       instance.toggleRecording = jest.fn();
       jest.spyOn(window, 'confirm').mockReturnValue(false);
-      instance.toggleStreaming();
+      instance.toggleObsStreaming();
 
       expect(window.confirm).toHaveBeenCalledTimes(1);
       expect(instance.toggleRecording).not.toHaveBeenCalled();
@@ -759,7 +847,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
       expect(OBS_service_stopStreaming).not.toHaveBeenCalled();
     });
 
-    test(`toggleStreamingでstreamingStatusが${streamingStatus}、配信終了前に確認して、配信終了する場合`, () => {
+    test(`toggleObsStreamingでstreamingStatusが${streamingStatus}、配信終了前に確認して、配信終了する場合`, () => {
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
@@ -788,7 +876,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
 
       instance.toggleRecording = jest.fn();
       jest.spyOn(window, 'confirm').mockReturnValue(true);
-      instance.toggleStreaming();
+      instance.toggleObsStreaming();
 
       expect(window.confirm).toHaveBeenCalledTimes(1);
       expect(instance.toggleRecording).not.toHaveBeenCalled();
@@ -797,7 +885,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
       expect(OBS_service_stopStreaming).toHaveBeenCalledWith(false);
     });
 
-    test(`toggleStreamingでstreamingStatusが${streamingStatus}、配信終了と同時に録画終了する場合`, () => {
+    test(`toggleObsStreamingでstreamingStatusが${streamingStatus}、配信終了と同時に録画終了する場合`, () => {
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
@@ -825,7 +913,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
       const instance = StreamingService.instance();
 
       instance.toggleRecording = jest.fn();
-      instance.toggleStreaming();
+      instance.toggleObsStreaming();
 
       expect(instance.toggleRecording).toHaveBeenCalledTimes(1);
       expect(OBS_service_startStreaming).not.toHaveBeenCalled();
@@ -835,7 +923,7 @@ test('toggleStreamingでstreamingStatusがoffline、配信開始と同時に録�
   },
 );
 
-test('toggleStreamingでstreamingStatusがendingの場合', () => {
+test('toggleObsStreamingでstreamingStatusがendingの場合', () => {
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_stopStreaming = jest.fn();
 
@@ -864,7 +952,7 @@ test('toggleStreamingでstreamingStatusがendingの場合', () => {
 
   instance.toggleRecording = jest.fn();
 
-  instance.toggleStreaming();
+  instance.toggleObsStreaming();
 
   expect(instance.toggleRecording).not.toHaveBeenCalled();
   expect(OBS_service_startStreaming).not.toHaveBeenCalled();
@@ -887,11 +975,11 @@ test('toggleStreamingAsyncでstreamingStatusがoffline以外の場合', async ()
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve('lv12345'));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
 
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   await instance.toggleStreamingAsync();
 
-  expect(instance.toggleStreaming).toHaveBeenCalledTimes(1);
+  expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
 });
 
 test('toggleStreamingAsyncの配信開始準備中は多重呼び出しを無視する', async () => {
@@ -917,7 +1005,7 @@ test('toggleStreamingAsyncの配信開始準備中は多重呼び出しを無視
   const instance = StreamingService.instance();
   instance.client.fetchOnairUserProgram = fetchOnairUserProgram;
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   const firstCall = instance.toggleStreamingAsync();
   const secondCall = instance.toggleStreamingAsync();
@@ -928,7 +1016,7 @@ test('toggleStreamingAsyncの配信開始準備中は多重呼び出しを無視
   await Promise.all([firstCall, secondCall]);
 
   expect(updateStreamSettings).toHaveBeenCalledTimes(1);
-  expect(instance.toggleStreaming).toHaveBeenCalledTimes(1);
+  expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
 });
 
 test('toggleStreamingAsyncでOBSの状態通知を待っている間は再実行しない', async () => {
@@ -984,11 +1072,11 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
 
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   await instance.toggleStreamingAsync();
 
-  expect(instance.toggleStreaming).toHaveBeenCalledTimes(1);
+  expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
 });
 
 test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログインしていて、アクションを求めている場合', async () => {
@@ -1023,14 +1111,14 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
     Promise.resolve({ ok: true, value: channels }),
   );
 
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   showWindow.mockClear();
 
   await instance.toggleStreamingAsync();
 
   // パネル未取得 + チャンネルあり → 種別選択ダイアログ
   expect(showWindow).toHaveBeenCalled();
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 test('toggleStreamingAsync: パネルで番組取得済みならチャンネル権限があってもダイアログなしで配信開始する', async () => {
@@ -1067,7 +1155,7 @@ test('toggleStreamingAsync: パネルで番組取得済みならチャンネル�
   instance.client.fetchOnairChannels = jest.fn(() =>
     Promise.resolve({ ok: true, value: channels }),
   );
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
   showWindow.mockClear();
 
@@ -1115,7 +1203,7 @@ test('toggleStreamingAsync: onairs/user が空でもパネル番組があれば�
       ],
     }),
   );
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
   showWindow.mockClear();
 
@@ -1147,7 +1235,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve(undefined));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
 
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
 
   jest.spyOn(remote.dialog, 'showMessageBox').mockImplementation(async function showMessageBox() {
@@ -1156,7 +1244,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
 
   await instance.toggleStreamingAsync();
 
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
   expect(instance.optimizeForNiconicoAndStartStreaming).not.toHaveBeenCalled();
 });
 
@@ -1180,7 +1268,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1188,7 +1276,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   await instance.toggleStreamingAsync();
   expect(updateStreamSettings).toHaveBeenCalledWith('lv12345');
   expect(instance.optimizeForNiconicoAndStartStreaming).toHaveBeenCalledTimes(1);
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログインしていて、番組が定まり(番組放送中+予約番組あり)、最適化を行う場合', async () => {
@@ -1211,7 +1299,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() =>
     Promise.resolve({
@@ -1224,7 +1312,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   await instance.toggleStreamingAsync();
   expect(updateStreamSettings).toHaveBeenCalledWith('lv12345');
   expect(instance.optimizeForNiconicoAndStartStreaming).toHaveBeenCalledTimes(1);
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログインしていて、番組が定まり(予約番組のみ)、最適化を行う場合', async () => {
@@ -1247,7 +1335,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() =>
     Promise.resolve({ nextProgramId: 'lv67890' }),
@@ -1258,7 +1346,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
 
   expect(updateStreamSettings).toHaveBeenCalledWith('lv67890');
   expect(instance.optimizeForNiconicoAndStartStreaming).toHaveBeenCalledTimes(1);
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログインしていて、番組が定まり、最適化を行わない場合', async () => {
@@ -1278,7 +1366,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
@@ -1287,7 +1375,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   await instance.toggleStreamingAsync();
 
   expect(instance.optimizeForNiconicoAndStartStreaming).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).toHaveBeenCalledTimes(1);
+  expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
 });
 
 test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログインしていて、番組取得にネットワークエラーで失敗した場合', async () => {
@@ -1311,7 +1399,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
@@ -1320,7 +1408,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   await instance.toggleStreamingAsync();
 
   expect(instance.optimizeForNiconicoAndStartStreaming).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログインしていて、番組取得にHTTPエラーで失敗した場合', async () => {
@@ -1344,7 +1432,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
   instance.optimizeForNiconicoAndStartStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
@@ -1353,7 +1441,7 @@ test('toggleStreamingAsyncでstreamingStatusがoffline、ニコニコにログ�
   await instance.toggleStreamingAsync();
 
   expect(instance.optimizeForNiconicoAndStartStreaming).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 const createInjecteeForOptimizeTest = ({
@@ -1405,7 +1493,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ有効
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1415,10 +1503,10 @@ test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ有効
 
   expect(showWindow).toHaveBeenCalledTimes(1);
   expect(injectee.SettingsService.optimizeForNiconico).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
-test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効・非録画中はoptimizeForNiconicoを即適用してtoggleStreamingを呼ぶ', async () => {
+test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効・非録画中はoptimizeForNiconicoを即適用してtoggleObsStreamingを呼ぶ', async () => {
   const injectee = createInjecteeForOptimizeTest({ showOptimizationDialogForNiconico: false });
   setup({
     injectee,
@@ -1432,7 +1520,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1442,7 +1530,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効
 
   expect(showWindow).not.toHaveBeenCalled();
   expect(injectee.SettingsService.optimizeForNiconico).toHaveBeenCalledTimes(1);
-  expect(instance.toggleStreaming).toHaveBeenCalledTimes(1);
+  expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
 });
 
 test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効・録画中はshowWindowを呼び即適用しない', async () => {
@@ -1459,7 +1547,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1469,10 +1557,10 @@ test('optimizeForNiconicoAndStartStreaming: 差分あり・ダイアログ無効
 
   expect(showWindow).toHaveBeenCalledTimes(1);
   expect(injectee.SettingsService.optimizeForNiconico).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
-test('optimizeForNiconicoAndStartStreaming: 差分なし・録画中でもtoggleStreamingを呼ぶ', async () => {
+test('optimizeForNiconicoAndStartStreaming: 差分なし・録画中でもtoggleObsStreamingを呼ぶ', async () => {
   const injectee = createInjecteeForOptimizeTest({ diffDelta: {}, showOptimizationDialogForNiconico: false });
   setup({
     injectee,
@@ -1486,7 +1574,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分なし・録画中でもtoggle
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1496,7 +1584,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分なし・録画中でもtoggle
 
   expect(showWindow).not.toHaveBeenCalled();
   expect(injectee.SettingsService.optimizeForNiconico).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).toHaveBeenCalledTimes(1);
+  expect(instance.toggleObsStreaming).toHaveBeenCalledTimes(1);
 });
 
 test('optimizeForNiconicoAndStartStreaming: 差分なし・canvasResolutionWarningあり・ダイアログ無効でもshowWindowを呼ぶ', async () => {
@@ -1521,7 +1609,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分なし・canvasResolutionWarni
 
   const { StreamingService } = require('./streaming');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1531,7 +1619,7 @@ test('optimizeForNiconicoAndStartStreaming: 差分なし・canvasResolutionWarni
 
   expect(showWindow).toHaveBeenCalledTimes(1);
   expect(injectee.SettingsService.optimizeForNiconico).not.toHaveBeenCalled();
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
 });
 
 test('optimizeForNiconicoAndStartStreaming: diffOptimizedSettingsが例外を投げてもtoggleStreamingAsyncがハングせず、エラーダイアログを表示する', async () => {
@@ -1554,7 +1642,7 @@ test('optimizeForNiconicoAndStartStreaming: diffOptimizedSettingsが例外を投
   const currentRemote = require('@electron/remote') as typeof remote;
   const errorSpy = jest.spyOn(SentryReport, 'error');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
@@ -1563,7 +1651,7 @@ test('optimizeForNiconicoAndStartStreaming: diffOptimizedSettingsが例外を投
   // unhandled rejection になり、テストの評価より後に発火してしまう。
   await instance.toggleStreamingAsync();
 
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
   expect(errorSpy).toHaveBeenCalledWith(
     'StreamingService',
     'optimizeForNiconicoAndStartStreaming',
@@ -1598,14 +1686,14 @@ test('optimizeForNiconicoAndStartStreaming: optimizeForNiconico(即時適用)が
   const currentRemote = require('@electron/remote') as typeof remote;
   const errorSpy = jest.spyOn(SentryReport, 'error');
   const instance = StreamingService.instance();
-  instance.toggleStreaming = jest.fn();
+  instance.toggleObsStreaming = jest.fn();
 
   instance.client.fetchOnairUserProgram = jest.fn(() => Promise.resolve({ programId: 'lv12345' }));
   instance.client.fetchOnairChannels = jest.fn(() => Promise.resolve({ ok: true, value: [] }));
 
   await instance.toggleStreamingAsync();
 
-  expect(instance.toggleStreaming).not.toHaveBeenCalled();
+  expect(instance.toggleObsStreaming).not.toHaveBeenCalled();
   expect(errorSpy).toHaveBeenCalledWith(
     'StreamingService',
     'optimizeForNiconicoAndStartStreaming',

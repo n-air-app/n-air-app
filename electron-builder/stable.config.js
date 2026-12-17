@@ -87,6 +87,10 @@ if (process.env.CERTIFICATE_SUBJECT_NAME) {
   // 中身が変わらない同梱 exe の署名結果をキャッシュして、署名し直す時間を省く
   // @ts-expect-error - 同上
   config.win.signtoolOptions.sign = require('./sign-with-cache.js').sign;
+  // Electron 同梱の ffmpeg.dll などを署名するため、DLL も署名関数に渡してもらう。
+  // 実際に署名するのはアプリ直下の未署名 DLL だけ（絞り込みは sign-with-cache.js 側で行う）
+  // @ts-expect-error - win は型定義上 readonly だが、動的に設定する必要がある
+  config.win.signExts = ['.dll'];
 }
 
 module.exports = config;

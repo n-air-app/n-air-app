@@ -14,6 +14,14 @@
 // - バージョンが埋め込まれるメイン exe、インストーラ、アンインストーラは毎回中身が変わるのでキャッシュしない。
 // - キャッシュの場所は既定で %LOCALAPPDATA%\n-air-app\sign-cache。`NAIR_SIGN_CACHE_DIR` で変更できる。
 //   キャッシュを捨てて署名し直したいときは、このディレクトリを消せばよい。
+//
+// DLL の署名:
+// - Electron 同梱の ffmpeg.dll などは署名なしで配布されていて、Smart App Control / WDAC が有効な環境では
+//   renderer が ffmpeg.dll の読み込みを拒否されて落ちることがある（Sentry N-AIR-APP-GT1、LastError 4551）。
+//   そこで `win.signExts` に .dll を加えて electron-builder から DLL も渡してもらう。
+// - ただし署名は1ファイル数秒かかるので、署名するのはアプリ直下（メイン exe と同じフォルダ）の DLL だけにする。
+//   obs-studio-node などの app.asar.unpacked 配下や extraFiles の DLL は、渡されても署名しない。
+// - d3dcompiler_47.dll など Microsoft が署名済みの DLL は、自社の証明書で上書きしないよう署名しない。
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -36,6 +44,53 @@ function shouldCache(filePath, { productFilename, version }) {
   if (basename.toLowerCase() === `${productFilename}.exe`.toLowerCase()) return false;
   if (basename.includes(version)) return false;
   return true;
+}
+
+/**
+ * PE ファイルに Authenticode 署名が埋め込まれているか（Certificate Table が空でないか）。
+ * PE として読めないファイルは「署名なし」として扱い、signtool に任せる。
+ * @param {string} filePath
+ */
+function hasEmbeddedSignature(filePath) {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    /** @param {number} position @param {number} length */
+    const read = (position, length) => {
+      const buf = Buffer.alloc(length);
+      return fs.readSync(fd, buf, 0, length, position) === length ? buf : null;
+    };
+    const dos = read(0, 0x40);
+    if (!dos || dos.toString('latin1', 0, 2) !== 'MZ') return false;
+    const peOffset = dos.readUInt32LE(0x3c);
+    const pe = read(peOffset, 24 + 2);
+    if (!pe || pe.toString('latin1', 0, 4) !== 'PE\0\0') return false;
+    const optionalHeaderOffset = peOffset + 24;
+    const isPe32Plus = pe.readUInt16LE(24) === 0x20b;
+    const dataDirectoryOffset = optionalHeaderOffset + (isPe32Plus ? 112 : 96);
+    // データディレクトリの index 4 が Certificate Table（各エントリは RVA/オフセット 4バイト + サイズ 4バイト）
+    const certificateTable = read(dataDirectoryOffset + 4 * 8, 8);
+    return certificateTable != null && certificateTable.readUInt32LE(4) > 0;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * electron-builder から渡されたファイルを実際に署名するか。
+ * exe は従来どおりすべて署名する。DLL はアプリ直下にあって、まだ署名されていないものだけ署名する。
+ * @param {string} filePath
+ * @param {{ productFilename: string }} appInfo
+ * @returns {{ sign: boolean, reason?: 'not in app root' | 'already signed' }}
+ */
+function decideSign(filePath, { productFilename }) {
+  if (path.extname(filePath).toLowerCase() !== '.dll') return { sign: true };
+  if (!fs.existsSync(path.join(path.dirname(filePath), `${productFilename}.exe`))) {
+    return { sign: false, reason: 'not in app root' };
+  }
+  if (hasEmbeddedSignature(filePath)) {
+    return { sign: false, reason: 'already signed' };
+  }
+  return { sign: true };
 }
 
 /**
@@ -166,6 +221,14 @@ async function sign(configuration, packager) {
     );
   }
   const { log } = require('electron-builder');
+  const decision = decideSign(configuration.path, packager.appInfo);
+  if (!decision.sign) {
+    // app.asar.unpacked 配下の DLL は数十個あるので、ログに出すのはアプリ直下で署名済みだったものだけにする
+    if (decision.reason === 'already signed') {
+      log.info({ file: path.basename(configuration.path) }, 'skip signing: already signed');
+    }
+    return;
+  }
   const manager = /** @type {import('app-builder-lib').WindowsSignToolManager} */ (
     /** @type {unknown} */ (await packager.signingManager.value)
   );
@@ -182,4 +245,11 @@ async function sign(configuration, packager) {
   await signer(configuration);
 }
 
-module.exports = { sign, createCachedSigner, shouldCache, computeCacheKey };
+module.exports = {
+  sign,
+  createCachedSigner,
+  shouldCache,
+  computeCacheKey,
+  decideSign,
+  hasEmbeddedSignature,
+};

@@ -1,11 +1,11 @@
-name: Add Issue or PR to Project v2
+name: Add Issue to Project v2
 
+# PR は Project #3 の組み込みワークフロー「Auto-add to project」で追加する。
+# GitHub は 2026-12-02 から公開リポジトリの pull_request_target を既定でブロックするため、
+# ここでは issues イベントのみを扱う。
 on:
   issues:
     types: [opened]
-  pull_request_target:
-    types: [opened]
-    branches: ['n-air_development']
 
 permissions: {}
 
@@ -35,22 +35,12 @@ jobs:
 
           echo "project_id=$PROJECT_ID" >> $GITHUB_OUTPUT
 
-      - name: Add Issue or PR to Project
+      - name: Add Issue to Project
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
-          ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
-          PR_NODE_ID: ${{ github.event.pull_request.node_id }}
+          CONTENT_ID: ${{ github.event.issue.node_id }}
           PROJECT_ID: ${{ steps.get_project.outputs.project_id }}
         run: |
-          ORG_NAME="n-air-app"
-          PROJECT_NUMBER=3
-
-          if [[ "${{ github.event_name }}" == "issues" ]]; then
-            CONTENT_ID="$ISSUE_NODE_ID"
-          else
-            CONTENT_ID="$PR_NODE_ID"
-          fi
-
           echo "Adding content ID: $CONTENT_ID to project ID: $PROJECT_ID"
 
           MUTATION='mutation($projectId: ID!, $contentId: ID!) {

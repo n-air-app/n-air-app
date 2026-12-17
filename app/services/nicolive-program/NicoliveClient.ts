@@ -812,6 +812,9 @@ export class NicoliveClient {
     const win = new BrowserWindow({
       width: 1200,
       height: 900,
+      // 親を指定してメインウィンドウの裏に回らないようにする
+      // (裏に隠れるとメインウィンドウが操作できず、原因が分からなくなるため)
+      parent: remote.getCurrentWindow(),
       webPreferences: {
         nodeIntegration: false,
         nodeIntegrationInWorker: false,
@@ -888,6 +891,8 @@ export class NicoliveClient {
     const win = new BrowserWindow({
       width: 1200,
       height: 900,
+      // 親を指定してメインウィンドウの裏に回らないようにする
+      parent: remote.getCurrentWindow(),
       webPreferences: {
         nodeIntegration: false,
         nodeIntegrationInWorker: false,
@@ -935,7 +940,9 @@ export class NicoliveClient {
             level: 'warning',
             extra: { url },
             tags: { programID },
-            fingerprint: ['editProgram', 'loadURL', url],
+            // URL には番組IDが入り、番組ごとに別 issue になってしまうため fingerprint には含めない
+            // (URL は extra、番組IDは tag で確認できる)
+            fingerprint: ['editProgram', 'loadURL'],
           });
         }
       });

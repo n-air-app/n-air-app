@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 
 import * as remote from '@electron/remote';
@@ -103,6 +104,58 @@ test('ENOSPCが繰り返し発生してもダイアログは1回だけ表示さ�
 
   expect(showMessageBox).toHaveBeenCalledTimes(1);
   expect(sentryMessage).toHaveBeenCalledTimes(1);
+
+  delete internals.files[filePath];
+  jest.restoreAllMocks();
+});
+
+// renderer の console.error は Sentry へ送信され、パス入りのメッセージでユーザーごとに
+// 別 issue になるため、試行ごとの書き込み失敗では使わない
+test.each(['ENOSPC', 'EDQUOT', 'EPERM', 'ENOENT'])('書き込み失敗(%s)は console.warn で記録する', async (code) => {
+  const internals = FileManagerService.instance() as unknown as IFileManagerInternals;
+  const err = Object.assign(new Error('write failed'), { code });
+  jest.spyOn(fs, 'writeFile').mockImplementation(((_path: string, _data: string, cb: (e: Error) => void) => {
+    cb(err);
+  }) as unknown as typeof fs.writeFile);
+  const consoleError = jest.spyOn(console, 'error').mockImplementation();
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation();
+
+  await expect(internals.writeFile(path.resolve('file-manager-log-test.json'), '{}')).rejects.toBe(err);
+
+  expect(consoleWarn).toHaveBeenCalledWith(err);
+  expect(consoleError).not.toHaveBeenCalled();
+
+  jest.restoreAllMocks();
+});
+
+test('リトライ切れの報告は1回だけで、最後の失敗のエラーコードを載せる', async () => {
+  const internals = FileManagerService.instance() as unknown as IFileManagerInternals;
+  const filePath = path.resolve('file-manager-retry-report-test.json');
+  internals.files[filePath] = {
+    data: '{}',
+    locked: false,
+    version: 0,
+    dirty: true,
+  };
+
+  const writeFile = jest.spyOn(internals, 'writeFile');
+  writeFile.mockRejectedValue(Object.assign(new Error('no such file'), { code: 'ENOENT' }));
+  const sentryMessage = jest.spyOn(SentryReport, 'message').mockImplementation();
+
+  await internals.flush(filePath, 2);
+
+  expect(writeFile).toHaveBeenCalledTimes(3);
+  expect(sentryMessage).toHaveBeenCalledTimes(1);
+  expect(sentryMessage).toHaveBeenCalledWith(
+    'FileManagerService',
+    'flush',
+    'Ran out of retries writing file',
+    expect.objectContaining({
+      tags: { tries: '0', code: 'ENOENT' },
+      extra: expect.objectContaining({ filePath, error: 'no such file' }),
+      fingerprint: ['FileManagerService', 'flush', 'RunOutOfRetries'],
+    }),
+  );
 
   delete internals.files[filePath];
   jest.restoreAllMocks();
