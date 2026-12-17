@@ -2,6 +2,9 @@
  * TODO(#1579): OSN 専用の暫定回避策 (issue #1609)。公式 OBS ベースのブリッジ (#1579) を取り込むときは、
  * services/audio-lag-recovery ディレクトリごと削除し、app-services.ts の登録も消すこと。
  * 関連箇所は `TODO(#1579)` で検索できる。
+ * #1579 のブランチではこのディレクトリを削除済み。n-air_development を取り込んだときに
+ * このファイルが変更/削除の競合になったら、変更を取り込まずに削除のほうを選ぶこと
+ * (#1579 では原因が解消しているので、この回避策は要らない)。
  *
  * obs-studio-node 0.25.56 同梱の libobs (Streamlabs 版 30.2.4sl41) は、obs_reset_audio2() で
  * 音声バッファリングの上限が 0 になってしまう (issue #1608)。そのため、ソースの音声が少しでも
@@ -33,15 +36,13 @@ import { WindowsService } from 'services/windows';
 import { StringDecoder } from 'string_decoder';
 import { SentryReport } from 'util/sentry-report';
 
-import { LagDetector, LineSplitter, parseLagLine, TLagTrigger } from './lag-detector';
+import * as obs from '../../../obs-api';
+
+import { LagDetector, LineSplitter, parseLagLine, planRecovery, TLagTrigger } from './lag-detector';
 
 const POLL_INTERVAL_MS = 1000;
 /** 1回の読み取りの上限。これを超えた分は次の読み取りに回す */
 const MAX_READ_BYTES = 4 * 1024 * 1024;
-/** 警告の遅れ幅に足す余裕 (ms)。音声の処理単位 (48kHz で約21ms) より少し大きくする */
-const MARGIN_MS = 30;
-/** 1つのソースで上げる同期オフセットの合計の上限 (ms)。これを超えるなら上げずに諦める */
-const MAX_TOTAL_BUMP_MS = 1000;
 /** 1回の起動で Sentry に送る回数の上限 */
 const MAX_REPORTS_PER_SESSION = 5;
 
@@ -57,6 +58,7 @@ async function findLatestLogFile(logDir: string): Promise<string | null> {
 
 @InitAfter('AudioService')
 export class AudioLagRecoveryService extends Service {
+  @Inject() private audioService: AudioService;
   @Inject() private sourcesService: SourcesService;
   @Inject() private streamingService: StreamingService;
   @Inject() private windowsService: WindowsService;
@@ -71,10 +73,11 @@ export class AudioLagRecoveryService extends Service {
   private polling = false;
   private startedAt = Date.now();
 
-  /** sourceId ごとの、上げた同期オフセットの合計 (ms) */
-  private bumps = new Map<string, number>();
   private recoveries = new Map<string, number>();
-  private gaveUp = new Set<string>();
+  /** 諦めたソースの、諦めたときの OBS 側の同期オフセットと保存値 (ms) */
+  private gaveUp = new Map<string, { obsMs: number; savedMs: number }>();
+  /** 諦めたことを Sentry に送ったソース */
+  private giveUpReported = new Set<string>();
   private reportCount = 0;
   private pollErrorLogged = false;
 
@@ -103,9 +106,9 @@ export class AudioLagRecoveryService extends Service {
         this.decoder = new StringDecoder('utf8');
         this.splitter.reset();
         this.detector.reset();
-        this.bumps.clear();
         this.recoveries.clear();
         this.gaveUp.clear();
+        this.giveUpReported.clear();
       }
 
       const { size } = await fs.promises.stat(latest);
@@ -141,25 +144,55 @@ export class AudioLagRecoveryService extends Service {
     const source = this.sourcesService.getSource(sourceId);
     // ログには N Air が管理しないソース (設定画面の一時ソースなど) も出るので、それは無視する
     if (!source || !source.audio) return;
-    if (this.gaveUp.has(sourceId)) return;
 
-    const addMs = Math.ceil(trigger.overByMs) + MARGIN_MS;
-    const totalMs = (this.bumps.get(sourceId) ?? 0) + addMs;
+    const audioSource = this.audioService.getSource(sourceId);
+    if (!audioSource) return;
+
+    let obsInput: obs.IInput;
+    let obsMs: number;
+    try {
+      obsInput = source.getObsInput();
+      obsMs = AudioService.timeSpecToMs(obsInput.syncOffset);
+    } catch (e) {
+      console.warn('AudioLagRecoveryService: failed to read sync offset', e);
+      return;
+    }
+
+    // 諦めたあとにユーザーが音声遅延を変えると、保存値と OBS 側の値が変わり、上げた分も消える。
+    // そのときは諦めを解除して、次の検知から新しい値で判定し直す。
+    // OBS 側の値だけを比べると、上げた後の値とたまたま同じ値に変えられたときに解除できないので、
+    // 保存値も比べる。
+    // 今回の検知は変える前に出た行を含みうる (遅れ幅が古い) ので使わない。
+    // 検知のあとの待ち時間 (cooldownMs) のあいだに、残りの古い行も読み捨てられる。
+    // 値が変わっていなければ、何度検知しても結果は同じなので何もしない
+    const savedMs = audioSource.syncOffset;
+    const gaveUpAt = this.gaveUp.get(sourceId);
+    if (gaveUpAt !== undefined) {
+      if (gaveUpAt.obsMs !== obsMs || gaveUpAt.savedMs !== savedMs) this.gaveUp.delete(sourceId);
+      return;
+    }
+
+    const plan = planRecovery(obsMs, savedMs, trigger.overByMs);
     const recoveryCount = (this.recoveries.get(sourceId) ?? 0) + 1;
     const report = {
       sourceType: source.type,
       overByMs: trigger.overByMs,
       count: trigger.count,
-      addMs,
-      totalBumpMs: totalMs,
+      addMs: plan.addMs,
+      totalBumpMs: plan.totalBumpMs,
       recoveryCount,
       logElapsedMs: trigger.elapsedMs,
     };
 
-    if (totalMs > MAX_TOTAL_BUMP_MS) {
-      this.gaveUp.add(sourceId);
+    if (plan.nextObsMs === null) {
+      this.gaveUp.set(sourceId, { obsMs, savedMs });
       console.warn('AudioLagRecoveryService: gave up recovering lagging audio source', report);
-      this.report('give-up', 'audio lagging source could not be recovered', report);
+      // 音声遅延を変えるたびに諦め直すことがあるので、Sentry にはソースごとに1回だけ送る。
+      // ダイアログは、まだ音が乗っていないことを知らせるために毎回出す
+      if (!this.giveUpReported.has(sourceId)) {
+        this.giveUpReported.add(sourceId);
+        this.report('give-up', 'audio lagging source could not be recovered', report);
+      }
       this.notifyGaveUp(source.name).catch((e) => {
         console.warn('AudioLagRecoveryService: failed to show dialog', e);
       });
@@ -167,15 +200,12 @@ export class AudioLagRecoveryService extends Service {
     }
 
     try {
-      const obsInput = source.getObsInput();
-      const currentMs = AudioService.timeSpecToMs(obsInput.syncOffset);
-      obsInput.syncOffset = AudioService.msToTimeSpec(currentMs + addMs);
+      obsInput.syncOffset = AudioService.msToTimeSpec(plan.nextObsMs);
     } catch (e) {
       console.warn('AudioLagRecoveryService: failed to update sync offset', e);
       return;
     }
 
-    this.bumps.set(sourceId, totalMs);
     this.recoveries.set(sourceId, recoveryCount);
     console.warn('AudioLagRecoveryService: recovered lagging audio source by sync offset', report);
     this.report('recover', 'audio lagging source recovered by sync offset', report);
