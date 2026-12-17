@@ -42,6 +42,7 @@ jest.mock('./comment/NicoadComment.vue', () => ({}));
 jest.mock('./comment/SystemMessage.vue', () => ({}));
 jest.mock('./CommentFilter.vue', () => ({}));
 jest.mock('./CommentForm.vue', () => ({}));
+jest.mock('./NicoliveSnackbar.vue', () => ({}));
 jest.mock('./SoundDetectorButton.vue', () => ({}));
 
 Object.defineProperty(globalThis.window, 'location', {

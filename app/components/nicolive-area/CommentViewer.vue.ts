@@ -37,6 +37,7 @@ import { SpeakingType } from './comment/SpeakingType';
 import SystemMessage from './comment/SystemMessage.vue';
 import CommentFilter from './CommentFilter.vue';
 import CommentForm from './CommentForm.vue';
+import NicoliveSnackbar from './NicoliveSnackbar.vue';
 import SoundDetectorButton from './SoundDetectorButton.vue';
 
 // data() に入れてもコンポーネント定義がリアクティブ化されないよう markRaw する
@@ -53,6 +54,7 @@ export default defineComponent({
 
   components: {
     CommentForm,
+    NicoliveSnackbar,
     CommentFilter,
     SoundDetectorButton,
     CommonComment,
@@ -85,8 +87,6 @@ export default defineComponent({
       commentMenuTarget: null as WrappedMessageWithComponent | null,
       componentMap,
       cleanup: undefined as (() => void) | undefined,
-      isSnackbarHovered: false,
-      snackbarTimeout: null as NodeJS.Timeout | null,
     };
   },
 
@@ -153,31 +153,6 @@ export default defineComponent({
       };
     },
 
-    snackbar(): {
-      message: string;
-      action: { label: string; onClick: () => void };
-      hideDelay: number;
-    } | null {
-      const latest = SnackbarService.instance().state.latest;
-      if (latest?.position === 'niconico' && latest.action) {
-        return latest as { message: string; action: { label: string; onClick: () => void }; hideDelay: number };
-      }
-      return null;
-    },
-  },
-
-  watch: {
-    snackbar() {
-      this.clearSnackbarTimeout();
-      if (this.snackbar) {
-        this.snackbarTimeout = setTimeout(() => {
-          this.snackbarTimeout = null;
-          if (!this.isSnackbarHovered) {
-            SnackbarService.instance().hide();
-          }
-        }, this.snackbar.hideDelay);
-      }
-    },
   },
 
   mounted() {
@@ -231,7 +206,6 @@ export default defineComponent({
       this.cleanup();
       this.cleanup = undefined;
     }
-    this.clearSnackbarTimeout();
     if (this.blockingSubscription) {
       this.blockingSubscription.unsubscribe();
       this.blockingSubscription = null;
@@ -548,26 +522,8 @@ export default defineComponent({
       remote.shell.openExternal(HostsService.instance().getModeratorSettingsURL());
     },
 
-    clearSnackbarTimeout() {
-      if (this.snackbarTimeout) {
-        clearTimeout(this.snackbarTimeout);
-        this.snackbarTimeout = null;
-      }
-    },
-
-    onSnackbarMouseLeave() {
-      this.isSnackbarHovered = false;
-      if (this.snackbar && this.snackbarTimeout === null) {
-        SnackbarService.instance().hide();
-      }
-    },
-
     openSnackbar(message: string, action?: { label: string; onClick: () => void }) {
       SnackbarService.instance().show({ position: 'niconico', message, action });
-    },
-
-    closeSnackbar() {
-      SnackbarService.instance().hide();
     },
 
   },

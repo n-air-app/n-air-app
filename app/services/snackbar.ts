@@ -6,7 +6,6 @@ export interface SnackbarState {
     message: string;
     action: {
       label: string;
-      onClick: () => void;
     } | undefined;
     hideDelay: number;
   } | null;
@@ -19,6 +18,8 @@ export class SnackbarService extends StatefulService<SnackbarState> {
     latest: null,
   };
 
+  private actionCallback: (() => void) | undefined;
+
   show({
     position,
     message,
@@ -30,25 +31,27 @@ export class SnackbarService extends StatefulService<SnackbarState> {
     action?: { label: string; onClick: () => void };
     hideDelay?: number;
   }) {
+    this.actionCallback = action?.onClick;
     this.setState({
       latest: {
         position,
         message,
-        action: action
-          ? {
-            label: action.label,
-            onClick: () => {
-              action.onClick();
-              this.hide(); // Hide snackbar after action is clicked
-            },
-          }
-          : undefined,
+        action: action ? { label: action.label } : undefined,
         hideDelay: hideDelay || DEFAULT_HIDE_DELAY,
       },
     });
   }
 
+  runAction(): void {
+    if (!this.state.latest?.action) return;
+
+    const action = this.actionCallback;
+    action?.();
+    this.hide();
+  }
+
   hide() {
+    this.actionCallback = undefined;
     this.setState({ latest: null });
   }
 

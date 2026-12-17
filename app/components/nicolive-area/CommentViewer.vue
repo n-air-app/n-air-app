@@ -113,35 +113,7 @@
         />
         <div class="sentinel" ref="sentinel"></div>
       </div>
-      <div
-        class="snackbar"
-        v-if="snackbar !== null"
-        @mouseenter="isSnackbarHovered = true"
-        @mouseleave="onSnackbarMouseLeave"
-      >
-        <span class="snackbar-message">{{ snackbar.message }}</span>
-        <button
-          v-if="snackbar.action"
-          class="basic-button"
-          data-size="xs"
-          data-variant="sabtle"
-          data-color="primary"
-          data-radius="sm"
-          @click="snackbar.action.onClick"
-        >
-          {{ snackbar.action.label }}
-        </button>
-        <button
-          class="action-icon"
-          data-size="sm"
-          data-variant="sabtle"
-          data-radius="sm"
-          data-color="secondary"
-          @click="closeSnackbar"
-        >
-          <i class="icon-close"></i>
-        </button>
-      </div>
+      <NicoliveSnackbar class="comment-snackbar" />
       <div class="floating-wrapper">
         <button
           type="button"
@@ -232,15 +204,10 @@
   pointer-events: none;
 }
 
-.snackbar {
-  .snackbar-styling();
-
-  position: absolute;
-  top: 8px;
-  right: 0;
-  left: 50%;
-  width: calc(100% - 16px);
-  transform: translateX(-50%);
+.comment-snackbar {
+  top: var(--spacing-sm);
+  right: var(--spacing-sm);
+  left: var(--spacing-sm);
 }
 
 .pinned {
