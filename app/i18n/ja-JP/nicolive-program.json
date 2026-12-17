@@ -1,4 +1,27 @@
 {
+  "programOverview": {
+    "current": "放送中の番組",
+    "intro": "このエリアではニコニコ生放送を\n配信するための機能が利用できます",
+    "currentFound": "放送中の番組があります",
+    "testFound": "開始前の番組があります",
+    "reservedSoon": "もうすぐ予約した番組の開始時間です",
+    "limited": "限定",
+    "countdown": "番組開始まであと {time}",
+    "reserved": "予約中の番組",
+    "untitled": "(タイトル不明)",
+    "timeRange": "{start} 〜 {end}",
+    "reservedStart": "開始予定: {start}",
+    "start": "{start} 開始",
+    "fetchProgram": "番組を取得",
+    "reservedUnavailable": "放送中の番組があるため取得できません",
+    "reservedUnavailableBeforeStart": "開始前の番組があるため取得できません",
+    "create": "番組を作成",
+    "refresh": "番組を取得",
+    "loadFailed": "番組の取得に失敗しました",
+    "none": "なし",
+    "retry": "再取得",
+    "dismiss": "閉じる"
+  },
   "errors": {
     "api": {
       "fetchProgramSchedules": {
