@@ -1,5 +1,13 @@
 // TODO(#1579): OSN 専用の暫定回避策のテスト。services/audio-lag-recovery ディレクトリごと削除する
-import { LagDetector, LineSplitter, parseElapsedMs, parseLagLine } from './lag-detector';
+import {
+  LagDetector,
+  LineSplitter,
+  MARGIN_MS,
+  MAX_TOTAL_BUMP_MS,
+  parseElapsedMs,
+  parseLagLine,
+  planRecovery,
+} from './lag-detector';
 
 const LAG_LINE =
   '[000:06:09:27.179.841.900][27304][Warning] Source wasapi_input_capture_f9894222-5dd2-4cc1-9d49-01ca70ebf6fb audio is lagging (over by 0.39 ms) at max audio buffering. Restarting source audio.';
@@ -101,5 +109,50 @@ describe('LagDetector', () => {
       if (b) triggers.push(b);
     }
     expect(triggers.map((t) => t.sourceName)).toEqual(['a']);
+  });
+});
+
+describe('planRecovery', () => {
+  test('遅れ幅を切り上げて余裕を足した分だけ上げる', () => {
+    expect(planRecovery(0, 0, 0.39)).toEqual({
+      addMs: 1 + MARGIN_MS,
+      totalBumpMs: 1 + MARGIN_MS,
+      nextObsMs: 1 + MARGIN_MS,
+    });
+  });
+
+  test('保存値に上乗せする', () => {
+    expect(planRecovery(100, 100, 10)).toEqual({
+      addMs: 10 + MARGIN_MS,
+      totalBumpMs: 10 + MARGIN_MS,
+      nextObsMs: 100 + 10 + MARGIN_MS,
+    });
+  });
+
+  test('前に上げた分 (OBS 側と保存値の差) も合計に数える', () => {
+    expect(planRecovery(140, 100, 10).totalBumpMs).toBe(40 + 10 + MARGIN_MS);
+  });
+
+  test('ユーザーが音声遅延を変えて OBS 側が保存値に揃うと、前に上げた分は数えない', () => {
+    // 900ms 上げたあと、ユーザーが音声遅延を 200ms に変えた
+    expect(planRecovery(200, 200, 10)).toEqual({
+      addMs: 10 + MARGIN_MS,
+      totalBumpMs: 10 + MARGIN_MS,
+      nextObsMs: 200 + 10 + MARGIN_MS,
+    });
+  });
+
+  test('合計が上限を超えるなら諦める', () => {
+    const plan = planRecovery(MAX_TOTAL_BUMP_MS - MARGIN_MS, 0, 1);
+    expect(plan.totalBumpMs).toBe(MAX_TOTAL_BUMP_MS + 1);
+    expect(plan.nextObsMs).toBeNull();
+  });
+
+  test('合計がちょうど上限なら上げる', () => {
+    expect(planRecovery(MAX_TOTAL_BUMP_MS - MARGIN_MS - 1, 0, 1).nextObsMs).toBe(MAX_TOTAL_BUMP_MS);
+  });
+
+  test('OBS 側が保存値より小さくても、上げ幅の合計は負にしない', () => {
+    expect(planRecovery(0, 100, 10).totalBumpMs).toBe(10 + MARGIN_MS);
   });
 });

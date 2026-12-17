@@ -116,3 +116,36 @@ export class LagDetector {
     this.cooldownUntil.clear();
   }
 }
+
+/** 警告の遅れ幅に足す余裕 (ms)。音声の処理単位 (48kHz で約21ms) より少し大きくする */
+export const MARGIN_MS = 30;
+/** 1つのソースで上げる同期オフセットの合計の上限 (ms)。これを超えるなら上げずに諦める */
+export const MAX_TOTAL_BUMP_MS = 1000;
+
+export type TRecoveryPlan = {
+  /** 今回上げる量 (ms) */
+  addMs: number;
+  /** 今回上げた後の、保存値からの上げ幅の合計 (ms) */
+  totalBumpMs: number;
+  /** OBS 側に設定する同期オフセット (ms)。諦めるときは null */
+  nextObsMs: number | null;
+};
+
+/**
+ * 同期オフセットをどれだけ上げるかを決める。
+ * 上げ幅の合計は、OBS 側の値と保存値 (AudioService の state) の差から求める。
+ * ユーザーが音声遅延を変えると OBS 側の値も保存値に揃うので、それまでに上げた分は数えない
+ * (上げた量を別に覚えておくと、消えた分まで数えて早く諦めてしまう)。
+ * @param obsMs OBS 側の今の同期オフセット (ms)
+ * @param savedMs 保存されている同期オフセット (ms)
+ * @param overByMs 警告の遅れ幅 (ms)
+ */
+export function planRecovery(obsMs: number, savedMs: number, overByMs: number): TRecoveryPlan {
+  const addMs = Math.ceil(overByMs) + MARGIN_MS;
+  const totalBumpMs = Math.max(0, obsMs - savedMs) + addMs;
+  return {
+    addMs,
+    totalBumpMs,
+    nextObsMs: totalBumpMs > MAX_TOTAL_BUMP_MS ? null : obsMs + addMs,
+  };
+}

@@ -33,15 +33,13 @@ import { WindowsService } from 'services/windows';
 import { StringDecoder } from 'string_decoder';
 import { SentryReport } from 'util/sentry-report';
 
-import { LagDetector, LineSplitter, parseLagLine, TLagTrigger } from './lag-detector';
+import * as obs from '../../../obs-api';
+
+import { LagDetector, LineSplitter, parseLagLine, planRecovery, TLagTrigger } from './lag-detector';
 
 const POLL_INTERVAL_MS = 1000;
 /** 1回の読み取りの上限。これを超えた分は次の読み取りに回す */
 const MAX_READ_BYTES = 4 * 1024 * 1024;
-/** 警告の遅れ幅に足す余裕 (ms)。音声の処理単位 (48kHz で約21ms) より少し大きくする */
-const MARGIN_MS = 30;
-/** 1つのソースで上げる同期オフセットの合計の上限 (ms)。これを超えるなら上げずに諦める */
-const MAX_TOTAL_BUMP_MS = 1000;
 /** 1回の起動で Sentry に送る回数の上限 */
 const MAX_REPORTS_PER_SESSION = 5;
 
@@ -57,6 +55,7 @@ async function findLatestLogFile(logDir: string): Promise<string | null> {
 
 @InitAfter('AudioService')
 export class AudioLagRecoveryService extends Service {
+  @Inject() private audioService: AudioService;
   @Inject() private sourcesService: SourcesService;
   @Inject() private streamingService: StreamingService;
   @Inject() private windowsService: WindowsService;
@@ -71,8 +70,6 @@ export class AudioLagRecoveryService extends Service {
   private polling = false;
   private startedAt = Date.now();
 
-  /** sourceId ごとの、上げた同期オフセットの合計 (ms) */
-  private bumps = new Map<string, number>();
   private recoveries = new Map<string, number>();
   private gaveUp = new Set<string>();
   private reportCount = 0;
@@ -103,7 +100,6 @@ export class AudioLagRecoveryService extends Service {
         this.decoder = new StringDecoder('utf8');
         this.splitter.reset();
         this.detector.reset();
-        this.bumps.clear();
         this.recoveries.clear();
         this.gaveUp.clear();
       }
@@ -143,20 +139,32 @@ export class AudioLagRecoveryService extends Service {
     if (!source || !source.audio) return;
     if (this.gaveUp.has(sourceId)) return;
 
-    const addMs = Math.ceil(trigger.overByMs) + MARGIN_MS;
-    const totalMs = (this.bumps.get(sourceId) ?? 0) + addMs;
+    const audioSource = this.audioService.getSource(sourceId);
+    if (!audioSource) return;
+
+    let obsInput: obs.IInput;
+    let obsMs: number;
+    try {
+      obsInput = source.getObsInput();
+      obsMs = AudioService.timeSpecToMs(obsInput.syncOffset);
+    } catch (e) {
+      console.warn('AudioLagRecoveryService: failed to read sync offset', e);
+      return;
+    }
+
+    const plan = planRecovery(obsMs, audioSource.syncOffset, trigger.overByMs);
     const recoveryCount = (this.recoveries.get(sourceId) ?? 0) + 1;
     const report = {
       sourceType: source.type,
       overByMs: trigger.overByMs,
       count: trigger.count,
-      addMs,
-      totalBumpMs: totalMs,
+      addMs: plan.addMs,
+      totalBumpMs: plan.totalBumpMs,
       recoveryCount,
       logElapsedMs: trigger.elapsedMs,
     };
 
-    if (totalMs > MAX_TOTAL_BUMP_MS) {
+    if (plan.nextObsMs === null) {
       this.gaveUp.add(sourceId);
       console.warn('AudioLagRecoveryService: gave up recovering lagging audio source', report);
       this.report('give-up', 'audio lagging source could not be recovered', report);
@@ -167,15 +175,12 @@ export class AudioLagRecoveryService extends Service {
     }
 
     try {
-      const obsInput = source.getObsInput();
-      const currentMs = AudioService.timeSpecToMs(obsInput.syncOffset);
-      obsInput.syncOffset = AudioService.msToTimeSpec(currentMs + addMs);
+      obsInput.syncOffset = AudioService.msToTimeSpec(plan.nextObsMs);
     } catch (e) {
       console.warn('AudioLagRecoveryService: failed to update sync offset', e);
       return;
     }
 
-    this.bumps.set(sourceId, totalMs);
     this.recoveries.set(sourceId, recoveryCount);
     console.warn('AudioLagRecoveryService: recovered lagging audio source by sync offset', report);
     this.report('recover', 'audio lagging source recovered by sync offset', report);
