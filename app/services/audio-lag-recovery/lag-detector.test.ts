@@ -1,4 +1,6 @@
 // TODO(#1579): OSN 専用の暫定回避策のテスト。services/audio-lag-recovery ディレクトリごと削除する
+// #1579 のブランチではこのディレクトリを削除済み。n-air_development を取り込んだときに
+// このファイルが変更/削除の競合になったら、変更を取り込まずに削除のほうを選ぶこと
 import {
   LagDetector,
   LineSplitter,
