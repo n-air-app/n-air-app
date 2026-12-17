@@ -71,8 +71,8 @@ export class AudioLagRecoveryService extends Service {
   private startedAt = Date.now();
 
   private recoveries = new Map<string, number>();
-  /** 諦めたソースの、諦めたときの OBS 側の同期オフセット (ms) */
-  private gaveUp = new Map<string, number>();
+  /** 諦めたソースの、諦めたときの OBS 側の同期オフセットと保存値 (ms) */
+  private gaveUp = new Map<string, { obsMs: number; savedMs: number }>();
   /** 諦めたことを Sentry に送ったソース */
   private giveUpReported = new Set<string>();
   private reportCount = 0;
@@ -155,18 +155,21 @@ export class AudioLagRecoveryService extends Service {
       return;
     }
 
-    // 諦めたあとにユーザーが音声遅延を変えると、OBS 側の値が変わり、上げた分も消える。
+    // 諦めたあとにユーザーが音声遅延を変えると、保存値と OBS 側の値が変わり、上げた分も消える。
     // そのときは諦めを解除して、次の検知から新しい値で判定し直す。
+    // OBS 側の値だけを比べると、上げた後の値とたまたま同じ値に変えられたときに解除できないので、
+    // 保存値も比べる。
     // 今回の検知は変える前に出た行を含みうる (遅れ幅が古い) ので使わない。
     // 検知のあとの待ち時間 (cooldownMs) のあいだに、残りの古い行も読み捨てられる。
     // 値が変わっていなければ、何度検知しても結果は同じなので何もしない
-    const gaveUpAtMs = this.gaveUp.get(sourceId);
-    if (gaveUpAtMs !== undefined) {
-      if (gaveUpAtMs !== obsMs) this.gaveUp.delete(sourceId);
+    const savedMs = audioSource.syncOffset;
+    const gaveUpAt = this.gaveUp.get(sourceId);
+    if (gaveUpAt !== undefined) {
+      if (gaveUpAt.obsMs !== obsMs || gaveUpAt.savedMs !== savedMs) this.gaveUp.delete(sourceId);
       return;
     }
 
-    const plan = planRecovery(obsMs, audioSource.syncOffset, trigger.overByMs);
+    const plan = planRecovery(obsMs, savedMs, trigger.overByMs);
     const recoveryCount = (this.recoveries.get(sourceId) ?? 0) + 1;
     const report = {
       sourceType: source.type,
@@ -179,7 +182,7 @@ export class AudioLagRecoveryService extends Service {
     };
 
     if (plan.nextObsMs === null) {
-      this.gaveUp.set(sourceId, obsMs);
+      this.gaveUp.set(sourceId, { obsMs, savedMs });
       console.warn('AudioLagRecoveryService: gave up recovering lagging audio source', report);
       // 音声遅延を変えるたびに諦め直すことがあるので、Sentry にはソースごとに1回だけ送る。
       // ダイアログは、まだ音が乗っていないことを知らせるために毎回出す
