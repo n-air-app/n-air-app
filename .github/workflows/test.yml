@@ -23,7 +23,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true') }}
+      # installer も含める。build check は app でゲートしているので、含めないと electron-builder/** などだけを変えた PR で build check が走らない
+      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true' || steps.filter.outputs.installer == 'true') }}
       bin: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.common == 'true' || steps.filter.outputs.bin == 'true' }}
       # build check をリリースと同じ圧縮で作るか。electron-builder の不具合で動かないインストーラができる事故は
       # electron-builder やその依存が変わったときに起きるので、そのときと、マージ後の push では圧縮する
