@@ -4,13 +4,8 @@ import { createSetupFunction } from 'util/test-setup';
 import type { ILoudness, LoudnessService, LoudnessStatus } from './loudness';
 
 const mockCallEx = jest.fn();
-const mockClose = jest.fn();
-
-jest.mock('services/substream/NamedPipeClient', () => ({
-  NamedPipeClient: jest.fn().mockImplementation(() => ({
-    callEx: (...args: unknown[]) => mockCallEx(...args),
-    close: () => mockClose(),
-  })),
+jest.mock('obs/api', () => ({
+  NodeObs: { OBS_loudness_call: (...args: unknown[]) => mockCallEx(...args) },
 }));
 
 const mockCaptureException = jest.fn();
@@ -20,6 +15,7 @@ jest.mock('@sentry/vue', () => ({
 }));
 
 jest.mock('services/settings', () => ({}));
+jest.mock('services/i18n', () => ({ $t: (key: string) => key }));
 
 type OutputState = { Mode?: string; TrackIndex?: number | string };
 
@@ -41,7 +37,6 @@ beforeEach(() => {
   jest.doMock('services/core/injector');
   clock = FakeTimers.install();
   mockCallEx.mockReset();
-  mockClose.mockReset();
   mockCaptureException.mockReset();
 });
 
@@ -56,20 +51,23 @@ function getService(output: OutputState = { Mode: 'Simple' }): LoudnessService {
   return LoudnessService.instance() as LoudnessService;
 }
 
-// プラグインの振る舞いを模した callEx。fn ごとに応答を返す
+// ブリッジ RPC の応答を模す
 function fakePlugin(get: () => Partial<ILoudness> & { error?: string } = () => ({})) {
   let nextId = 1;
-  mockCallEx.mockImplementation(async (fn: string) => {
+  mockCallEx.mockImplementation((fn: string) => {
     switch (fn) {
       case 'destroyAll':
       case 'destroy':
-        return { result: 'OK' };
+        return null;
       case 'create':
         return { meterId: nextId++ };
-      case 'get':
-        return get();
+      case 'get': {
+        const snapshot = get();
+        if (snapshot.error) throw new Error(snapshot.error);
+        return snapshot;
+      }
       default:
-        return { error: `unknown function: ${fn}` };
+        throw new Error(`Unknown command: ${fn}`);
     }
   });
 }
@@ -121,13 +119,13 @@ describe('enable / disable', () => {
     await flush();
 
     expect(callsOf('destroyAll')).toHaveLength(1);
-    expect(callsOf('create')).toEqual([['create', { type: 'track', track: 1 }]]);
+    expect(callsOf('create')).toEqual([['create', 1]]);
     expect(statuses.at(-1)).toBe('running');
 
     await clock.tickAsync(200);
     await flush();
 
-    expect(callsOf('get')).toEqual([['get', { meterId: 1 }]]);
+    expect(callsOf('get')).toEqual([['get', 1]]);
     expect(values.at(-1)).toEqual({ momentary: -20, shortTerm: -18.5, integrated: -19, range: 3 });
 
     await clock.tickAsync(200);
@@ -169,8 +167,7 @@ describe('enable / disable', () => {
 
     service.disable();
     await flush();
-    expect(callsOf('destroy')).toEqual([['destroy', { meterId: 1 }]]);
-    expect(mockClose).toHaveBeenCalled();
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
 
     const getCount = callsOf('get').length;
     await clock.tickAsync(1000);
@@ -186,7 +183,7 @@ describe('enable / disable', () => {
 
     service.setShowPanel(false);
     await flush();
-    expect(callsOf('destroy')).toEqual([['destroy', { meterId: 1 }]]);
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
   });
 
   test('disable の直後に enable したら止めずに続け、止まった後の enable では再開する', async () => {
@@ -208,7 +205,7 @@ describe('enable / disable', () => {
     expect(callsOf('create')).toHaveLength(2);
     await clock.tickAsync(200);
     await flush();
-    expect(callsOf('get').at(-1)).toEqual(['get', { meterId: 2 }]);
+    expect(callsOf('get').at(-1)).toEqual(['get', 2]);
   });
 
   test('配信トラックが変わったらメーターを作り直す', async () => {
@@ -217,7 +214,7 @@ describe('enable / disable', () => {
 
     service.enable();
     await flush();
-    expect(callsOf('create')).toEqual([['create', { type: 'track', track: 0 }]]);
+    expect(callsOf('create')).toEqual([['create', 0]]);
 
     // createSetupFunction は injectee をコピーするので、サービスが参照している方を書き換える
     const output = (service as any).settingsService.state.Output as OutputState;
@@ -226,9 +223,9 @@ describe('enable / disable', () => {
     await clock.tickAsync(200);
     await flush();
 
-    expect(callsOf('destroy')).toEqual([['destroy', { meterId: 1 }]]);
-    expect(callsOf('create').at(-1)).toEqual(['create', { type: 'track', track: 2 }]);
-    expect(callsOf('get').at(-1)).toEqual(['get', { meterId: 2 }]);
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
+    expect(callsOf('create').at(-1)).toEqual(['create', 2]);
+    expect(callsOf('get').at(-1)).toEqual(['get', 2]);
   });
 });
 
@@ -271,9 +268,9 @@ describe('offTarget', () => {
   });
 });
 
-describe('プラグインが使えないとき', () => {
+describe('バックエンドの計測が使えないとき', () => {
   test('接続できなければ unavailable にして Sentry に1回だけ送る', async () => {
-    mockCallEx.mockRejectedValue(new Error('connect ENOENT'));
+    mockCallEx.mockImplementation(() => { throw new Error('Backend unavailable'); });
     const service = getService();
     const statuses: LoudnessStatus[] = [];
     service.status.subscribe((s) => statuses.push(s));

@@ -11,7 +11,7 @@ jest.mock('@electron/remote', () => ({
 }));
 jest.mock('services/core/stateful-service');
 jest.mock('services/core/injector');
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   Global: {},
 }));
 jest.mock('services/app', () => ({}));

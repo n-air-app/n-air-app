@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 import { click, focusChild, focusMain } from '../helpers/modules/core';
 import { addScene } from '../helpers/modules/scenes';
 import {
@@ -28,6 +31,13 @@ test('rtvc Adding and removing source', async (t) => {
   await clickRemoveSource(sourceName);
 
   await waitForSourceExist(sourceName, true);
+
+  const dialogLog = path.join(t.context.cacheDir, 'message-boxes.jsonl');
+  const dialogs = fs.existsSync(dialogLog)
+    ? fs.readFileSync(dialogLog, 'utf8').trim().split('\n').filter(Boolean).map((line: string) => JSON.parse(line))
+    : [];
+  const errors = dialogs.filter((dialog: { type: string }) => ['warning', 'error'].includes(dialog.type));
+  t.true(errors.length === 0, `Unexpected RTVC dialogs: ${JSON.stringify(errors)}`);
 });
 
 test('rtvc Check conditions that can be added', async (t) => {

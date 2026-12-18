@@ -32,7 +32,7 @@
       </div>
     </div>
 
-    <div>
+    <div v-if="loudnessMeterSupported">
       <div class="section">
         <ObsBoolInput :value="showLoudnessPanelModel" @input="setShowLoudnessPanel" />
       </div>

@@ -11,7 +11,7 @@ test('Adding and removing a source filter', async (t) => {
   const filterName = 'Color Correction';
 
   await addSource('color_source', sourceName);
-  await addFilter(sourceName, 'color_filter', filterName);
+  await addFilter(sourceName, 'color_filter_v2', filterName);
   await openFiltersWindow(sourceName);
   await focusChild();
 

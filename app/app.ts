@@ -17,6 +17,7 @@ import OneOffWindow from 'components/windows/OneOffWindow.vue';
 import tooltipDirective from 'directives/tooltip';
 import electron from 'electron';
 import { Settings } from 'luxon';
+import * as obs from 'obs/api';
 import { setupGlobalContextMenuForEditableElement } from 'util/menus/GlobalMenu';
 import { filterNoiseErrorEvent } from 'util/sentry-noise-filter';
 import { markObsOp } from 'util/sentry-obs-breadcrumb';
@@ -24,8 +25,6 @@ import { SentryReport } from 'util/sentry-report';
 import { groupRequestErrorEvent } from 'util/sentry-request-error';
 import { createApp } from 'vue';
 import { createI18n, type Locale, type Path } from 'vue-i18n';
-
-import * as obs from '../obs-api';
 
 import { AppService } from './services/app';
 import Utils from './services/utils';
@@ -232,15 +231,8 @@ document.addEventListener('DOMContentLoaded', () => {
         );
       }
       obs.NodeObs.SetWorkingDirectory(
-        path.join(
-          remote.app.getAppPath().replace('app.asar', 'app.asar.unpacked'),
-          'node_modules',
-          'obs-studio-node',
-        ),
+        process.env.NAIR_OBS_BRIDGE_RUNTIME!,
       );
-
-      // Initialize crash handler
-      ipcRenderer.send('register-in-crash-handler', { pid: process.pid, critical: false });
 
       // await this.obsUserPluginsService.initialize();
 
@@ -261,8 +253,6 @@ document.addEventListener('DOMContentLoaded', () => {
       if (apiResult !== obs.EVideoCodes.Success) {
         const message = apiInitErrorResultToMessage(apiResult);
         showDialog(message);
-
-        ipcRenderer.send('unregister-in-crash-handler', { pid: process.pid });
 
         obs.NodeObs.InitShutdownSequence();
         obs.IPC.disconnect();

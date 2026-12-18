@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 
+import merge from 'lodash/merge';
 import uniqBy from 'lodash/uniqBy';
+import * as obs from 'obs/api';
 import { filter, startWith } from 'rxjs';
 import { mutation, ServiceHelper } from 'services/core';
 import { Inject } from 'services/core/injector';
@@ -14,12 +16,11 @@ import { assertIsDefined } from 'util/properties-type-guards';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { SentryReport } from 'util/sentry-report';
 
-import * as obs from '../../../obs-api';
-
 import {
   EBlendingMethod,
   EBlendingMode,
   EScaleType,
+  IPartialSettings,
   IScene,
   ISceneItem,
   ISceneItemFolder,
@@ -29,7 +30,6 @@ import {
   SceneItem,
   SceneItemFolder,
 } from './index';
-import { refreshSceneItemsCacheAfterRemove } from './scene-items-cache-workaround'; // TODO(#1579): 回避策の削除時にあわせて消す
 import { ScenesService } from './scenes';
 import { resolveTreeMove } from './tree-order';
 
@@ -166,7 +166,8 @@ export class Scene {
 
     const sceneItemId = options.id || uuidv4();
 
-    const obsSceneItem: obs.ISceneItem = this.getObsScene().add(source.getObsInput());
+    const obsSceneItem = this.getObsScene().add(source.getObsInput());
+    if (!obsSceneItem) return null;
 
     const display = 'horizontal';
     // assign context to scene item
@@ -309,8 +310,6 @@ export class Scene {
     const sceneItemModel = sceneItem.getModel();
     if (sceneItem.isSelected()) sceneItem.deselect();
     sceneItem.getObsSceneItem().remove();
-    // TODO(#1579): OSN 専用の暫定回避策 (issue #1613)。公式 OBS ベースのブリッジを取り込むときに削除する
-    refreshSceneItemsCacheAfterRemove(this.getObsScene());
     this.REMOVE_NODE_FROM_SCENE(sceneItemId);
     this.scenesService.itemRemoved.next(sceneItemModel);
   }
@@ -372,7 +371,7 @@ export class Scene {
         });
         return;
       }
-      obsScene.moveItem(currentIndex, index);
+      if (currentIndex !== index) obsScene.moveItem(currentIndex, index);
     });
   }
 
@@ -418,15 +417,15 @@ export class Scene {
         this.createFolder(nodeModel.name, { id: nodeModel.id });
       } else {
         const itemModel = nodeModel as ISceneItemInfo;
-        this.ADD_SOURCE_TO_SCENE(
-          itemModel.id,
-          itemModel.sourceId,
-          obsSceneItems[itemIndex].id,
-          display,
-          obsSceneItem.position,
-        );
-        this.getItem(itemModel.id)!.loadItemAttributes(itemModel);
         itemIndex++;
+        if (!obsSceneItem) {
+          SentryReport.message('Scene', 'addSources', 'Failed to add OBS scene item, skipping item', {
+            level: 'warning',
+            extra: { sceneId: this.id, sceneItemId: itemModel.id, sourceId: itemModel.sourceId },
+          });
+          return;
+        }
+        this.restoreSourceItem(itemModel, obsSceneItem, display);
       }
     });
 
@@ -435,6 +434,37 @@ export class Scene {
       if (nodeModel.sceneNodeType !== 'folder') return;
       this.getSelection(nodeModel.childrenIds).moveTo(this.id, nodeModel.id);
     });
+  }
+
+  private restoreSourceItem(item: ISceneItemInfo, obsItem: obs.ISceneItem, display: TDisplayType) {
+    const obsId = obsItem.id;
+    const initialPosition = obsItem.position;
+    let position: IVec2;
+    let settings: IPartialSettings;
+    try {
+      const context = this.videoSettingsService.contexts.horizontal;
+      if (context) obsItem.video = context;
+      position = context ? obsItem.position : initialPosition;
+      settings = {
+        transform: {
+          scale: { x: item.scaleX, y: item.scaleY },
+          rotation: item.rotation,
+          position: { x: item.x, y: item.y },
+          crop: item.crop,
+        },
+        visible: item.visible,
+        locked: !!item.locked,
+        scaleFilter: item.scaleFilter,
+        blendingMode: item.blendingMode,
+        blendingMethod: item.blendingMethod,
+        output: context ?? undefined,
+      };
+    } catch (error) {
+      // Keep the already-created item registered, as before, if attribute restoration fails.
+      this.ADD_SOURCE_TO_SCENE(item.id, item.sourceId, obsId, display, initialPosition);
+      throw error;
+    }
+    this.ADD_SOURCE_TO_SCENE(item.id, item.sourceId, obsId, display, position, settings);
   }
 
   canAddSource(sourceId: string): boolean {
@@ -545,8 +575,9 @@ export class Scene {
     obsSceneItemId: number,
     display: TDisplayType,
     position: IVec2,
+    restoredSettings?: IPartialSettings,
   ) {
-    this.state.nodes.unshift({
+    const item: ISceneItem = {
       // This is information that belongs to a scene/source pair
 
       // The id of the source
@@ -583,7 +614,8 @@ export class Scene {
       blendingMethod: EBlendingMethod.Default,
       display,
       position,
-    });
+    };
+    this.state.nodes.unshift(restoredSettings ? merge(item, restoredSettings) : item);
   }
 
   @mutation()

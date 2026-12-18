@@ -4,7 +4,7 @@ import { ipcRenderer } from 'electron';
  * A wrapper class for calling IPC from the renderer process to the main process and returning it with type specified.
  */
 export class IPCWrapper {
-  static getLatestObsLog(): { filename: string; data: string } {
+  static getLatestObsLog(): { filename: string; data: string | null } | undefined {
     return ipcRenderer.sendSync('get-latest-obs-log');
   }
 

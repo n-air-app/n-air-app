@@ -1,0 +1,80 @@
+{
+  "schema": 4,
+  "inputIdentity": {
+    "provider": "repository-spout-source",
+    "pluginRevision": "3eb5e3d1e39363f40389f3697dc5605c7059f971",
+    "sdkRevision": "a26f74a11d43ef74778d73b6741d6805462702c0"
+  },
+  "pluginSource": {
+    "repository": "https://github.com/Off-World-Live/obs-spout2-plugin",
+    "revision": "3eb5e3d1e39363f40389f3697dc5605c7059f971"
+  },
+  "sdkSource": {
+    "repository": "https://github.com/leadedge/Spout2",
+    "revision": "a26f74a11d43ef74778d73b6741d6805462702c0",
+    "path": "spout-sdk"
+  },
+  "sourceFiles": [
+    "LICENSE",
+    "data/locale/en-US.ini",
+    "data/locale/zh-CN.ini",
+    "win-spout.cpp",
+    "win-spout-source.cpp",
+    "win-spout.h"
+  ],
+  "compiledPlugin": "obs-plugins/64bit/win-spout.dll",
+  "releaseReady": false,
+  "files": [
+    {
+      "origin": "sdk",
+      "source": "BUILD/Binaries/x64/Spout.dll",
+      "destination": "bin/64bit/Spout.dll",
+      "size": 201728,
+      "sha256": "c096406f983a2b1f56fc1d5cca54098ad7243708b52cd34cc2333bc72abf9ccc"
+    },
+    {
+      "origin": "sdk",
+      "source": "BUILD/Binaries/x64/SpoutDX.dll",
+      "destination": "bin/64bit/SpoutDX.dll",
+      "size": 147968,
+      "sha256": "7584f98b51cc80d50d7255eab51ddef4b954ab4bb28c3e5b6f43cb680f82b3bc"
+    },
+    {
+      "origin": "sdk",
+      "source": "BUILD/Binaries/x64/SpoutLibrary.dll",
+      "destination": "bin/64bit/SpoutLibrary.dll",
+      "size": 195584,
+      "sha256": "f9cad1eb9934257f47f4219f74dd83cbb781b2b0689e9faf2a76cd7fa75a406c"
+    },
+    {
+      "origin": "source",
+      "source": "data/locale/en-US.ini",
+      "destination": "data/obs-plugins/win-spout/locale/en-US.ini",
+      "size": 665,
+      "sha256": "fc738a8b22c505aab59ff4d487997328f6dd2112b67929d7898f0f25fafef61b"
+    },
+    {
+      "origin": "source",
+      "source": "data/locale/zh-CN.ini",
+      "destination": "data/obs-plugins/win-spout/locale/zh-CN.ini",
+      "size": 481,
+      "sha256": "daec2861b411df2df5de63783defa37f207069dd656df75f949294908d5dc205"
+    },
+    {
+      "origin": "license",
+      "source": "spout-licenses/obs-spout2-plugin-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/Off-World-Live/obs-spout2-plugin/3eb5e3d1e39363f40389f3697dc5605c7059f971/LICENSE",
+      "destination": "licenses/spout/obs-spout2-plugin-LICENSE.txt",
+      "size": 19562,
+      "sha256": "e56b3fb105342028222efe8cacfefd7ed23d26bc296617e86b0480d1236e04d4"
+    },
+    {
+      "origin": "license",
+      "source": "spout-licenses/Spout2-LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/leadedge/Spout2/a26f74a11d43ef74778d73b6741d6805462702c0/LICENSE",
+      "destination": "licenses/spout/Spout2-LICENSE.txt",
+      "size": 1321,
+      "sha256": "124f739384955b3b87ca556f486be770299bf2dda7d5a7281347f035f511a8f4"
+    }
+  ]
+}

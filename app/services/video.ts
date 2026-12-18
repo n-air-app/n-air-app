@@ -1,12 +1,12 @@
 import * as remote from '@electron/remote';
 import * as Sentry from '@sentry/vue';
+import * as obs from 'obs/api';
 import { Subscription } from 'rxjs';
 import { InitAfter } from 'services/core';
 import { ObsIpcHealthService } from 'services/obs-ipc-health';
 import { SelectionService } from 'services/selection';
 import { isObsBackendIpcLost } from 'util/obs-ipc-error';
 
-import * as obs from '../../obs-api';
 import { ScalableRectangle } from '../util/ScalableRectangle';
 
 import { Inject } from './core/injector';

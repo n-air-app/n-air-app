@@ -12,7 +12,7 @@ export interface ILoadError {
     | 'sceneItem'
     | 'transition'
     | 'hotkey'
-    | 'filter' // 'filter' is currently unused (filter errors are logged as warnings only)
+    | 'filter'
     | 'format'; // structural warnings from parse() (unknown nodeType, schemaVersion too new)
   id?: string;
   name: string;

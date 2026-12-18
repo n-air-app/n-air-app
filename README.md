@@ -23,7 +23,7 @@ N Air は Streamlabs OBS をベースにした、生放送に便利な機能が�
 
 npm パッケージをインストールし、さまざまなスクリプトを実行するには Node が必要です。
 
-Node.js 24.14.0 以上、25 未満が必要です：<https://nodejs.org/>
+Node.js 24（24.14.0 以上、25 未満）または 26（27 未満）を使用します。既定は `.node-version` の 24.22.1 です：<https://nodejs.org/>
 
 リポジトリルートの `.node-version` に厳密なバージョンを固定しています。[fnm](https://github.com/Schniz/fnm) や [nvm](https://github.com/nvm-sh/nvm) など `.node-version` に対応したバージョン管理ツールを使っていれば、`cd` するだけで自動的に切り替わります(`--use-on-cd` 相当の設定が必要です)。
 
@@ -69,27 +69,45 @@ Please make sure you have the correct access rights
 
 ```bash
 pnpm install
-pnpm install --dir bin # binディレクトリのpnpm installも実行する(pnpm start に必要)
+pnpm install --dir bin --ignore-workspace # binは独立したpnpmプロジェクト(pnpm start に必要)
 ```
 
-4. webpack を使用してアセットをコンパイルする。
+4. ビルド済みの OBS bridge を用意し、画面側をビルドする。
 
-```bash
+```powershell
 pnpm run compile
 ```
 
+ローカルの `native:compile` で用意した stage があればそれを優先し、なければ[取得設定](native/obs-bridge/scripts/obs-bridge-prebuilt.json)で指定した ZIP を取得・検証して、同じ stage に配置します。通常の開発起動にネイティブのビルドツールは不要です。
+
 ### 実行
 
-Visual Studio Code を使用している場合は、組み込みのデバッガを使用してアプリケーションを実行できます（デフォルトの F5 ボタン）。
-それ以外の場合は以下のコマンドにより実行可能です。
+OBS の実行経路は公式 prebuilt OBS 30.2.3 の bridge のみです。検証済み stage を使って起動します。
+デバッガから起動する場合も、同じ検証済み資産と環境設定が必要です。Electron の直接起動は代用になりません。
 
-```
+```powershell
 pnpm start
 ```
 
+OBS Bridge をローカルでビルドする場合や、開発・パッケージ共用の ZIP を更新する場合は、[OBS Bridge のビルド済み ZIP ガイド](docs/obs-bridge-prebuilt.md)を参照してください。
+
 ### 開発者向け設定
 
-環境変数、dev環境接続（dev-hosts）、npmスクリプト、設定ファイル等の詳細は [docs/development.md](docs/development.md) を参照してください。
+全体／個別ビルドの使い分け、各コマンドの責務は [開発手順](docs/development.md#ビルド起動検証の手順) を参照してください。
+環境変数、dev環境接続（dev-hosts）、npmスクリプト、設定ファイル等も [開発者ガイド](docs/development.md) にまとめています。
+
+### OBS bridge のローカル配布検証
+
+配布処理は公式 bridge を既定として、構築済み addon / backend / runtime を
+hash 検証して asar 外へ配置します。`NAIR_OBS_BACKEND=bridge` の opt-in は不要です。
+`nair_windows.node` も必須の検証・配置対象で、継承された `NAIR_WINDOWS_ADDON` は
+検証済み配布先の絶対パスで上書きします。旧パッケージや build 直下への fallback はありません。
+取得・native build は自動実行しません。厳密検証済みの公式配布 manifest は
+`licenseReview.releaseReady: true` とし、公開・社内配布・リリース処理を利用できます。
+開発用 runtime の配布禁止と、配布資産・来歴の検証は維持します。
+`package:local` はローカル検証用であり、配布受入の完了を意味しません。
+詳細な構成・配布条件は [配布資産の手順](docs/obs-bridge-packaging.md)、
+検証結果・残件は [検証計画](docs/nair-obs-validation-plan.md) を参照してください。
 
 ## ライセンス
 

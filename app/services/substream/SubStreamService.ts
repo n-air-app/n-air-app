@@ -3,7 +3,7 @@ import { PersistentStatefulService } from '../core/persistent-stateful-service';
 import { mutation } from '../core/stateful-service';
 import { $t } from '../i18n';
 
-import { NamedPipeClient } from './NamedPipeClient';
+import { SubstreamClient } from './SubstreamClient';
 
 type Primitive = string | number | boolean;
 
@@ -44,7 +44,7 @@ interface EnumEncoderTypesResult {
 }
 
 /** ストリーム開始パラメータを表すインターフェース */
-export interface StartParam {
+export interface StartParam extends Record<string, unknown> {
   videoId: string;
   audioId: string;
   output: { [name: string]: Primitive };
@@ -82,10 +82,10 @@ export interface SubStreamStatus {
 
 /**
  * サブストリーム配信機能を管理するサービスクラス
- * 名前付きパイプを使用して外部プロセスと通信し、サブストリームの制御を行う
+ * 選択されたOBS backendを通してサブストリームの制御を行う
  */
 export class SubStreamService extends PersistentStatefulService<ISubStreamState> {
-  client = new NamedPipeClient('\\\\.\\pipe\\NAirSubstream');
+  client = new SubstreamClient();
 
   static defaultState: ISubStreamState = {
     use: false,
@@ -184,8 +184,14 @@ export class SubStreamService extends PersistentStatefulService<ISubStreamState>
     // コマンドの連続実行防止
     if (this.isExecutingCommand) return;
     this.isExecutingCommand = true;
-    if (await this.waitForStreamState(false)) await this.client.call('start', param);
-    this.isExecutingCommand = false;
+    try {
+      if (await this.waitForStreamState(false)) {
+        const result = await this.client.call('start', param);
+        if (result.error) return result.error;
+      }
+    } finally {
+      this.isExecutingCommand = false;
+    }
   }
 
   /**
@@ -195,8 +201,11 @@ export class SubStreamService extends PersistentStatefulService<ISubStreamState>
     // 連投防止
     if (this.isExecutingCommand) return;
     this.isExecutingCommand = true;
-    if (await this.waitForStreamState(true)) await this.client.call('stop');
-    this.isExecutingCommand = false;
+    try {
+      if (await this.waitForStreamState(true)) await this.client.call('stop');
+    } finally {
+      this.isExecutingCommand = false;
+    }
   }
 
   /**

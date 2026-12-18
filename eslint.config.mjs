@@ -67,6 +67,7 @@ const COMMON_RULES = {
 
 export default defineConfig([
   globalIgnores([
+    '.local/',
     'dist/',
     'bundles/',
     'test-dist/',
@@ -104,7 +105,7 @@ export default defineConfig([
 
   // Renderer code runs in Electron with browser APIs.
   {
-    files: ['app/**/*.{js,ts}', 'obs-api/**/*.js', 'updater/ui.js'],
+    files: ['app/**/*.{js,ts}', 'updater/ui.js'],
     languageOptions: {
       globals: globals.browser,
     },

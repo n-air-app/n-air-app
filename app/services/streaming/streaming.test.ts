@@ -32,7 +32,7 @@ jest.mock('util/sentry-report', () => ({
     message: sentryReportMessageMock,
   },
 }));
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   NodeObs: {
     OBS_service_startStreaming: noop,
     OBS_service_stopStreaming: noop,
@@ -320,7 +320,7 @@ test('toggleObsStreamingでstreamingStatusがofflineの場合', () => {
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
 
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming,
@@ -356,7 +356,7 @@ test('toggleObsStreamingで配信開始処理が同期例外になった場合�
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn(() => { throw startError; });
 
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming: jest.fn(),
@@ -404,7 +404,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
     const OBS_service_stopStreaming = jest.fn();
     const OBS_service_setVideoInfo = jest.fn();
 
-    jest.mock('../../../obs-api', () => ({
+    jest.mock('obs/api', () => ({
       NodeObs: {
         OBS_service_startStreaming,
         OBS_service_stopStreaming,
@@ -517,7 +517,7 @@ describe('配信開始無反応検知ウォッチドッグ', () => {
     const OBS_service_startStreaming = jest.fn();
     const OBS_service_setVideoInfo = jest.fn(() => { throw startError; });
 
-    jest.mock('../../../obs-api', () => ({
+    jest.mock('obs/api', () => ({
       NodeObs: {
         OBS_service_startStreaming,
         OBS_service_stopStreaming: jest.fn(),
@@ -657,7 +657,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始時に確認�
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
 
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming,
@@ -696,7 +696,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始時に確認�
   const OBS_service_stopStreaming = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
 
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming,
@@ -737,7 +737,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始と同時に�
   const OBS_service_connectOutputSignals = jest.fn();
   const OBS_service_setVideoInfo = jest.fn();
 
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming,
@@ -780,7 +780,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始と同時に�
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
-      jest.mock('../../../obs-api', () => ({
+      jest.mock('obs/api', () => ({
         NodeObs: {
           OBS_service_startStreaming,
           OBS_service_stopStreaming,
@@ -814,7 +814,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始と同時に�
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
-      jest.mock('../../../obs-api', () => ({
+      jest.mock('obs/api', () => ({
         NodeObs: {
           OBS_service_startStreaming,
           OBS_service_stopStreaming,
@@ -851,7 +851,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始と同時に�
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
-      jest.mock('../../../obs-api', () => ({
+      jest.mock('obs/api', () => ({
         NodeObs: {
           OBS_service_startStreaming,
           OBS_service_stopStreaming,
@@ -889,7 +889,7 @@ test('toggleObsStreamingでstreamingStatusがoffline、配信開始と同時に�
       const OBS_service_startStreaming = jest.fn();
       const OBS_service_stopStreaming = jest.fn();
 
-      jest.mock('../../../obs-api', () => ({
+      jest.mock('obs/api', () => ({
         NodeObs: {
           OBS_service_startStreaming,
           OBS_service_stopStreaming,
@@ -927,7 +927,7 @@ test('toggleObsStreamingでstreamingStatusがendingの場合', () => {
   const OBS_service_startStreaming = jest.fn();
   const OBS_service_stopStreaming = jest.fn();
 
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming,
@@ -1021,7 +1021,7 @@ test('toggleStreamingAsyncの配信開始準備中は多重呼び出しを無視
 
 test('toggleStreamingAsyncでOBSの状態通知を待っている間は再実行しない', async () => {
   const OBS_service_startStreaming = jest.fn();
-  jest.mock('../../../obs-api', () => ({
+  jest.mock('obs/api', () => ({
     NodeObs: {
       OBS_service_startStreaming,
       OBS_service_stopStreaming: jest.fn(),
@@ -1780,7 +1780,76 @@ test('logStreamEndが冪等である（2回呼んでもrecordEventは1回のみ�
   expect(recordEvent).toHaveBeenCalledTimes(1);
 });
 
+describe('local output startup failures', () => {
+  test.each(['recording', 'replay-buffer'])('%s reports startup failures and permits retry', async type => {
+    const start = jest.fn();
+    jest.doMock('obs/api', () => ({
+      ...jest.requireActual('obs/compatibility-values'),
+      NodeObs: {
+        OBS_service_startRecording: start,
+        OBS_service_startReplayBuffer: start,
+      },
+    }));
+    const injectee = createInjectee();
+    setup({ injectee: { ...injectee, WindowsService: { ...injectee.WindowsService, closeChildWindow: noop } } });
+    const instance = require('./streaming').StreamingService.instance();
+    const showMessageBox = require('@electron/remote').dialog.showMessageBox;
+    const invokeStart = () => type === 'recording' ? instance.toggleRecording() : instance.startReplayBuffer();
+    for (const [code, message] of [
+      ['bad_path', 'streaming.badPathError'],
+      ['encoder_create_failed', 'streaming.encoderError'],
+      ['unsupported_format', 'streaming.unsupportedError'],
+      ['output_create_failed', 'streaming.error'],
+      [-1, 'streaming.error'],
+    ]) {
+      showMessageBox.mockClear();
+      start.mockImplementation(() => { throw Object.assign(new Error('private details'), { code }); });
+      invokeStart();
+      await Promise.resolve();
+      expect(instance.state.recordingStatus).toBe(ERecordingState.Offline);
+      expect(instance.state.replayBufferStatus).toBe('offline');
+      expect(showMessageBox).toHaveBeenCalledTimes(1);
+      expect(showMessageBox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        message,
+        title: type === 'recording' ? 'streaming.recordingError' : 'streaming.replayBufferError',
+      }));
+      expect(sentryReportErrorMock).toHaveBeenCalled();
+    }
+    showMessageBox.mockClear();
+    start.mockImplementation(noop);
+    invokeStart();
+    expect(showMessageBox).not.toHaveBeenCalled();
+    // A successful request still waits for the real OBS start signal.
+    expect(instance.state.recordingStatus).toBe(ERecordingState.Offline);
+    expect(instance.state.replayBufferStatus).toBe('offline');
+  });
+
+  test('output_start_failed relies on the native stop event without a duplicate dialog', () => {
+    jest.doMock('obs/api', () => ({
+      ...jest.requireActual('obs/compatibility-values'),
+      NodeObs: {
+        OBS_service_startRecording: () => { throw Object.assign(new Error('Start failed'), { code: 'output_start_failed' }); },
+      },
+    }));
+    setup({ injectee: createInjectee() });
+    const instance = require('./streaming').StreamingService.instance();
+    instance.toggleRecording();
+    expect(require('@electron/remote').dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
 describe('handleOBSOutputSignalのEncoderError処理', () => {
+  beforeEach(() => {
+    // Earlier tests replace this module's factory; supply the full app-owned
+    // output codes explicitly for signal handling without loading native OBS.
+    jest.doMock('obs/api', () => ({
+      ...jest.requireActual('obs/compatibility-values'),
+      NodeObs: {
+        OBS_service_connectOutputSignals: noop,
+      },
+    }));
+  });
+
   test('録画中のEncoderErrorで空き容量が少ない場合はencoderErrorLowDiskSpaceを表示する', async () => {
     setup({
       injectee: createInjectee({ isRecordingDiskSpaceLow: () => true }),
