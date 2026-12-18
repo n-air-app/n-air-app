@@ -23,8 +23,12 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true') }}
+      # installer も含める。build check は app でゲートしているので、含めないと electron-builder/** などだけを変えた PR で build check が走らない
+      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true' || steps.filter.outputs.installer == 'true') }}
       bin: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.common == 'true' || steps.filter.outputs.bin == 'true' }}
+      # build check をリリースと同じ圧縮で作るか。electron-builder の不具合で動かないインストーラができる事故は
+      # electron-builder やその依存が変わったときに起きるので、そのときと、マージ後の push では圧縮する
+      release_installer: ${{ github.event_name == 'push' || steps.filter.outputs.installer == 'true' }}
     steps:
       - name: Checkout if push
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +70,14 @@ jobs:
               - 'bin/**/*.d.ts'
               - 'electron-builder/**'
               - 'jest.bin-config.js'
+            installer:
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.npmrc'
+              - 'electron-builder/**'
+              - 'installer.nsh'
+              - '.github/workflows/test.yml'
 
   setup-app:
     name: setup(app)
@@ -342,7 +354,11 @@ jobs:
       contents: read
       packages: read
     env:
-      MIN_INSTALLER_SIZE_MB: 300 # Minimum installer size in MB (adjust if needed)
+      # release_installer でないときは、アプリ本体を圧縮せずに作って時間を短くする(electron-builder/local.config.js)
+      NAIR_SKIP_INSTALLER_COMPRESSION: ${{ needs.changes.outputs.release_installer != 'true' }}
+      # Minimum installer size in MB (adjust if needed)
+      # 圧縮するときは約480MB、圧縮しないときは約1.7GB になる。どちらも実際の大きさの6割ほどを下限にする
+      MIN_INSTALLER_SIZE_MB: ${{ needs.changes.outputs.release_installer == 'true' && 300 || 1100 }}
 
     steps:
       - name: Checkout code
