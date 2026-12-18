@@ -27,7 +27,7 @@ jobs:
       bin: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.common == 'true' || steps.filter.outputs.bin == 'true' }}
       # build check をリリースと同じ圧縮で作るか。electron-builder の不具合で動かないインストーラができる事故は
       # electron-builder やその依存が変わったときに起きるので、そのときと、マージ後の push では圧縮する
-      release_installer: ${{ github.event_name == 'push' || steps.filter.outputs.installer == 'true' }}
+      release_installer: ${{ false }} # 一時: 圧縮しない経路を CI で計測するため。計測後に戻す
     steps:
       - name: Checkout if push
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
