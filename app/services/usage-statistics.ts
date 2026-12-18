@@ -72,7 +72,7 @@ export type SoundDetectorLog = {
 
 export type TranscriptionLog = {
   enabled: boolean;
-  voskModelName: string;
+  speechModelName: string;
   commentEnabled: boolean;
   commentColor: CommentColor;
   commentPosition: CommentPosition;

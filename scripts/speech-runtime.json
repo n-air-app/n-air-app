@@ -1,0 +1,29 @@
+{
+  "version": "0.19.0",
+  "windowsX64": {
+    "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.19.0/speech-0.19.0-windows-x64-vulkan.zip",
+    "sha256": "b9f5b6f25525c8cf1573e786a306d90568cae4e5e4518726a5474e55705f358b"
+  },
+  "license": {
+    "spdx": "MIT",
+    "url": "https://raw.githubusercontent.com/nyosegawa/speech.cpp/v0.19.0/LICENSE",
+    "sha256": "688f8aca0abe167966d277ed00bd594a5a51b028a4fbc1516ff9de7ef05c521a"
+  },
+  "thirdPartyLicenses": [
+    {
+      "name": "LICENSE-ggml.txt",
+      "url": "https://raw.githubusercontent.com/nyosegawa/ggml/2e0321200c448d94b3528ff69e432125967a8430/LICENSE",
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+    },
+    {
+      "name": "LICENSE-miniaudio.txt",
+      "url": "https://raw.githubusercontent.com/nyosegawa/speech.cpp/v0.19.0/vendor/miniaudio/LICENSE",
+      "sha256": "bde09ed161fef45da2194cba70601aab33ca6fdfe6eed2e3d95efd15b48561f9"
+    },
+    {
+      "name": "LICENSE-cpp-httplib.txt",
+      "url": "https://raw.githubusercontent.com/nyosegawa/speech.cpp/v0.19.0/vendor/cpp-httplib/LICENSE",
+      "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
+    }
+  ]
+}

@@ -792,11 +792,13 @@
     "warningBothActive": "Enabling both comment posting and transcription source will cause transcription results to appear duplicated.",
     "warningNoOutput": "To use transcription results, please add a transcription source, or enable comment posting for niconico live streaming.",
     "warningNoOutput2": "To use transcription results, please add a transcription source.",
-    "voskModel": "Voice recognition model",
-    "voskModels": {
-      "vosk-model-ja-0.22": "VOSK Japanese (1GB) 0.22",
-      "vosk-model-small-ja-0.22": "VOSK Japanese small (48MB) 0.22"
-    },
+    "speechModel": "Voice recognition model",
+    "modelUnavailable": "Unavailable under its non-commercial license",
+    "modelFilter": "Models to show",
+    "recommendedModels": "Recommended",
+    "allModels": "All",
+    "selectedModelLabel": "{model} (selected)",
+    "defaultMicrophone": "System default microphone",
     "modelStatus": {
       "not_downloaded": "Not downloaded",
       "downloading": "Downloading...",
@@ -806,9 +808,9 @@
       "load_error": "Load error",
       "cancelled": "Cancelled"
     },
-    "downloadVoskModel": "Download model",
-    "cancelVoskModel": "Cancel download",
-    "deleteVoskModel": "Delete downloaded model",
+    "downloadModel": "Download model",
+    "cancelModel": "Cancel download",
+    "deleteModel": "Delete downloaded model",
     "audioSettings": "Audio Settings",
     "audioSource": "Audio Source",
     "noAudioSourceFound": "No audio source found",
@@ -890,7 +892,7 @@
     },
     "downloadModelConfirm": {
       "message": "Download voice recognition model?",
-      "detail": "A voice recognition model is required for automatic transcription. The small model (48MB) will be downloaded."
+      "detail": "A voice recognition model is required for automatic transcription. ReazonSpeech v2 (about 360 MB) will be downloaded."
     },
     "addOutputDestinationConfirm": {
       "message": "Add automatic transcription source to the current scene?",
@@ -899,11 +901,12 @@
     },
     "disabledReason": {
       "disabled": "Automatic transcription is disabled.",
-      "noVoskModel": "Please select a downloaded model.",
+      "noSpeechModel": "Please select an available downloaded model.",
       "noModelDownloaded": "Please download a model.",
       "noAudioDevice": "Cannot be used because no audio source devices were found.",
-      "voskLaunchError": "Cannot start engine.",
-      "voskError": "Engine error occurred.",
+      "engineLaunchError": "Cannot start engine.",
+      "engineError": "Engine error occurred.",
+      "explicitMicrophoneUnsupported": "Selecting an individual microphone is not supported yet. Select the system default microphone.",
       "modelLoadError": "Cannot load model.",
       "muted": "Audio source is muted."
     },

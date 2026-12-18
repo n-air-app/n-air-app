@@ -6,6 +6,7 @@ import {
   IObsNumberInputValue,
   IObsPathInputValue,
 } from 'components/obs/inputs/ObsInput';
+import Tabs from 'components/shared/Tabs.vue';
 import TocSection from 'components/shared/TocSection.vue';
 import { Subscription } from 'rxjs';
 import { $t } from 'services/i18n';
@@ -21,15 +22,17 @@ import {
 } from 'services/transcription/CommentModifier';
 import {
   ActiveStatus,
+  DEFAULT_SPEECH_MODEL,
+  ModelStatus,
+  modelStatusToString,
   TranscriptionService,
-  VOSK_MODEL_NAMES,
-  VoskModelStatus,
-  voskModelStatusToString,
 } from 'services/transcription/transcription';
 import { TranscriptionSourceService } from 'services/transcription/transcription-source';
 import { TranscriptionSourceUsageService } from 'services/transcription/transcription-source-usage';
 import { UserService } from 'services/user';
 import { defineComponent } from 'vue';
+
+import { filterSpeechModels } from './speech-model-filter';
 
 export default defineComponent({
   name: 'TranscriptionSettings',
@@ -38,11 +41,14 @@ export default defineComponent({
     ObsIntInput,
     ObsListInput,
     ObsPathInput,
+    Tabs,
     TocSection,
   },
   data() {
     return {
-      modelsStatus: {} as Dictionary<VoskModelStatus>,
+      showAllSpeechModels: false,
+      speechVersion: null as string | null,
+      modelsStatus: {} as Dictionary<ModelStatus>,
       modelStatusSubscription: null as Subscription | null,
       textSubscription: null as Subscription | null,
       previewText: '' as string,
@@ -51,9 +57,9 @@ export default defineComponent({
       help: $t('settings.transcription.help'),
       preview: $t('settings.transcription.preview'),
       enabledLabel: $t('settings.transcription.enable'),
-      downloadButtonText: $t('settings.transcription.downloadVoskModel'),
-      cancelButtonText: $t('settings.transcription.cancelVoskModel'),
-      deleteButtonText: $t('settings.transcription.deleteVoskModel'),
+      downloadButtonText: $t('settings.transcription.downloadModel'),
+      cancelButtonText: $t('settings.transcription.cancelModel'),
+      deleteButtonText: $t('settings.transcription.deleteModel'),
       commentSectionTitle: $t('settings.transcription.comment.sectionTitle'),
       commentSectionNotice1: $t('settings.transcription.comment.notice1'),
       commentSectionNotice2: $t('settings.transcription.comment.notice2'),
@@ -68,9 +74,9 @@ export default defineComponent({
     disabledReason(): string {
       return $t(`settings.transcription.disabledReason.${this.activeStatus}`);
     },
-    modelStatus(): VoskModelStatus | { state: 'not_available' } {
+    modelStatus(): ModelStatus | { state: 'not_available' } {
       return (
-        this.modelsStatus[TranscriptionService.instance().state.voskModelName] || { state: 'not_available' }
+        this.modelsStatus[TranscriptionService.instance().state.speechModelName] || { state: 'not_available' }
       );
     },
     enabled: {
@@ -81,7 +87,7 @@ export default defineComponent({
         const lastEnabled = TranscriptionService.instance().state.enabled ?? false;
         TranscriptionService.instance().setEnabled(enable);
         if (!lastEnabled && enable) {
-          if (!this.hasVoskModelDownloadedOrInProgress) {
+          if (this.modelsStatus[DEFAULT_SPEECH_MODEL] && !this.hasModelDownloadedOrInProgress) {
             if (
               remote.dialog.showMessageBoxSync(remote.getCurrentWindow(), {
                 type: 'question',
@@ -93,9 +99,9 @@ export default defineComponent({
                 noLink: true,
               }) === 0
             ) {
-              const modelToDownload = VOSK_MODEL_NAMES[0];
+              const modelToDownload = DEFAULT_SPEECH_MODEL;
               TranscriptionService.instance().setModelName(modelToDownload);
-              TranscriptionService.instance().startDownloadVoskModel(modelToDownload);
+              void TranscriptionService.instance().startDownloadModel(modelToDownload);
             }
           }
 
@@ -125,7 +131,7 @@ export default defineComponent({
         }
       },
     },
-    hasVoskModelDownloadedOrInProgress(): boolean {
+    hasModelDownloadedOrInProgress(): boolean {
       return Object.values(this.modelsStatus).some(
         (status: any) =>
           status.state === 'downloaded'
@@ -133,17 +139,38 @@ export default defineComponent({
           || status.state === 'installing',
       );
     },
-    voskModelModel: {
+    speechModelTabs() {
+      return [
+        { value: 'recommended', name: $t('settings.transcription.recommendedModels') },
+        { value: 'all', name: $t('settings.transcription.allModels') },
+      ];
+    },
+    speechModel: {
       get(): IObsListInput<string> {
+        const modelsStatus = this.modelsStatus;
+        const service = TranscriptionService.instance();
+        const selectedName = service.state.speechModelName;
+        const visibleModels = filterSpeechModels(
+          service.getSpeechModels(),
+          this.showAllSpeechModels,
+          selectedName,
+        );
         return {
-          name: 'voskModel',
+          name: 'speechModel',
           description: '',
-          value: TranscriptionService.instance().state.voskModelName ?? '',
-          options: TranscriptionService.instance().getVoskModels().map((model) => {
-            const status = this.modelsStatus[model.name];
+          showDescription: false,
+          value: selectedName,
+          options: visibleModels.map(({ model, retainedSelection }) => {
+            const status = modelsStatus[model.name];
+            const description = retainedSelection
+              ? $t('settings.transcription.selectedModelLabel', { model: model.description })
+              : model.description;
+            const statusLabel = model.blocked
+              ? $t('settings.transcription.modelUnavailable')
+              : status && modelStatusToString(status);
             return {
               value: model.name,
-              description: `${model.description}: ${status ? voskModelStatusToString(status) : ''}`,
+              description: statusLabel ? `${description}: ${statusLabel}` : description,
             };
           }),
         };
@@ -153,6 +180,9 @@ export default defineComponent({
       },
     },
     isDownloadButtonEnabled(): boolean {
+      const service = TranscriptionService.instance();
+      if (service.getSpeechModels().find((model) => model.name === service.state.speechModelName)?.blocked) return false;
+      if (Object.values(this.modelsStatus).some((status) => status.state === 'downloading')) return false;
       return (
         this.modelStatus.state === 'not_downloaded'
         || this.modelStatus.state === 'download_error'
@@ -164,27 +194,21 @@ export default defineComponent({
     },
     isDeleteButtonEnabled(): boolean {
       return !!(
-        TranscriptionService.instance().state.voskModelName
+        TranscriptionService.instance().state.speechModelName
         && (this.modelStatus.state === 'downloaded' || this.modelStatus.state === 'load_error')
       );
     },
     audioSourceIdModel: {
       get(): IObsListInput<string> {
         const sources = TranscriptionService.instance().getAudioDeviceList();
-        if (sources.length === 0) {
-          return {
-            description: $t('settings.transcription.audioSource'),
-            name: 'transcriptionAudioSource',
-            value: TranscriptionService.instance().state.audioDeviceId ?? '',
-            options: [{ description: $t('settings.transcription.noAudioSourceFound'), value: '' }],
-            enabled: false,
-          };
-        }
         return {
           description: $t('settings.transcription.audioSource'),
           name: 'transcriptionAudioSource',
-          value: TranscriptionService.instance().state.audioDeviceId ?? '',
+          value: TranscriptionService.instance().state.audioDeviceId === 'default'
+            ? ''
+            : TranscriptionService.instance().state.audioDeviceId ?? '',
           options: [
+            { description: $t('settings.transcription.defaultMicrophone'), value: '' },
             ...sources.map((source: any) => ({
               description: source.name,
               value: source.id,
@@ -377,10 +401,13 @@ export default defineComponent({
     },
   },
   created() {
-    this.modelStatusSubscription = TranscriptionService.instance().modelsStatus$.subscribe((status) => {
+    const transcription = TranscriptionService.instance();
+    this.modelStatusSubscription = transcription.modelsStatus$.subscribe((status) => {
       this.modelsStatus = status;
+      this.speechVersion = transcription.getSpeechVersion();
     });
-    this.modelsStatus = TranscriptionService.instance().modelsStatus();
+    this.modelsStatus = transcription.modelsStatus();
+    this.speechVersion = transcription.getSpeechVersion();
 
     this.textSubscription = TranscriptionService.instance().lines$.subscribe(
       (lines: { texts: string[]; partial: string }) => {
@@ -426,19 +453,17 @@ export default defineComponent({
     addTranscriptionSourceToActiveScene(): void {
       TranscriptionSourceService.instance().addTextTranscriptionSourceToActiveScene();
     },
-    downloadVoskModel(): void {
-      TranscriptionService.instance().startDownloadVoskModel(TranscriptionService.instance().state.voskModelName);
+    downloadModel(): void {
+      const service = TranscriptionService.instance();
+      void service.startDownloadModel(service.state.speechModelName);
     },
-    cancelDownloadVoskModel(): void {
-      const wasCancelled = TranscriptionService.instance().cancelDownloadVoskModel(
-        TranscriptionService.instance().state.voskModelName,
-      );
-      if (wasCancelled) {
-        console.log('Cancelled download for model:', TranscriptionService.instance().state.voskModelName);
-      }
+    cancelDownloadModel(): void {
+      const service = TranscriptionService.instance();
+      service.cancelDownloadModel(service.state.speechModelName);
     },
-    deleteVoskModel(): void {
-      TranscriptionService.instance().deleteVoskModel(TranscriptionService.instance().state.voskModelName);
+    deleteModel(): void {
+      const service = TranscriptionService.instance();
+      void service.deleteModel(service.state.speechModelName);
     },
   },
 });

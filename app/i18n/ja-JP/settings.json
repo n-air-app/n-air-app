@@ -792,11 +792,13 @@
     "warningBothActive": "コメント投稿と自動文字起こしソースを両方有効にすると、文字起こし結果が二重に表示されます。",
     "warningNoOutput": "認識結果を使用するには、自動文字起こしソースを追加するか、ニコニコ生放送の場合はコメント投稿を有効にしてください。",
     "warningNoOutput2": "認識結果を使用するには、自動文字起こしソースを追加してください",
-    "voskModel": "音声認識モデル",
-    "voskModels": {
-      "vosk-model-ja-0.22": "VOSK 日本語(1GB) 0.22",
-      "vosk-model-small-ja-0.22": "VOSK 日本語(軽量, 48MB) 0.22"
-    },
+    "speechModel": "音声認識モデル",
+    "modelUnavailable": "非商用ライセンスのため利用不可",
+    "modelFilter": "モデルの表示範囲",
+    "recommendedModels": "おすすめ",
+    "allModels": "すべて",
+    "selectedModelLabel": "{model}（選択中）",
+    "defaultMicrophone": "システム既定のマイク",
     "modelStatus": {
       "not_downloaded": "未ダウンロード",
       "downloading": "ダウンロード中",
@@ -806,9 +808,9 @@
       "load_error": "読み込みエラー",
       "cancelled": "キャンセルされました"
     },
-    "downloadVoskModel": "モデルをダウンロードする",
-    "cancelVoskModel": "ダウンロードをキャンセルする",
-    "deleteVoskModel": "ダウンロードしたモデルを削除する",
+    "downloadModel": "モデルをダウンロードする",
+    "cancelModel": "ダウンロードをキャンセルする",
+    "deleteModel": "ダウンロードしたモデルを削除する",
     "audioSettings": "音声",
     "audioSource": "音声ソース",
     "noAudioSourceFound": "音声ソースが見つかりません",
@@ -890,7 +892,7 @@
     },
     "downloadModelConfirm": {
       "message": "音声認識モデルをダウンロードしますか？",
-      "detail": "自動文字起こしを利用するには音声認識モデルが必要です。小サイズモデル（48MB）をダウンロードします。"
+      "detail": "自動文字起こしを利用するには音声認識モデルが必要です。ReazonSpeech v2（約360 MB）をダウンロードします。"
     },
     "addOutputDestinationConfirm": {
       "message": "自動文字起こしソースを現在のシーンに追加しますか？",
@@ -899,11 +901,12 @@
     },
     "disabledReason": {
       "disabled": "自動文字起こし機能が無効です。",
-      "noVoskModel": "ダウンロードしたモデルを選択してください。",
+      "noSpeechModel": "利用可能なダウンロード済みモデルを選択してください。",
       "noModelDownloaded": "モデルをダウンロードしてください。",
       "noAudioDevice": "音声ソースデバイスが見つからないため、利用できません。",
-      "voskLaunchError": "エンジンが起動できません。",
-      "voskError": "エンジンエラーが発生しました。",
+      "engineLaunchError": "エンジンが起動できません。",
+      "engineError": "エンジンエラーが発生しました。",
+      "explicitMicrophoneUnsupported": "個別のマイク指定はまだ利用できません。システム既定のマイクを選択してください。",
       "modelLoadError": "モデルが読み込めません。",
       "muted": "音声ソースがミュートされています。"
     },

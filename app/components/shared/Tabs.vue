@@ -4,8 +4,10 @@
       <button
         v-for="tab in tabs"
         :key="tab.value"
+        type="button"
         class="button--tab"
         :class="{ active: tab.value === value }"
+        :aria-pressed="tab.value === value"
         @click="showTab(tab.value)"
       >
         {{ tab.name }}

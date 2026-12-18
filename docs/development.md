@@ -100,6 +100,18 @@ strict nativeの準備・包装条件は [配布ドキュメント](obs-bridge-p
 `package:local:install` もnativeをbuildしません。`install:dist` は既存インストールを変更するため、
 単なるビルド確認には使いません（[UAC・上書き条件](#インストーラーの動作確認installdist)）。
 
+### speech.cpp による自動文字起こしの試用（Windows x64）
+
+1. Windows x64 ではルートの `pnpm install` が固定版のハッシュを検証し、`.local/speech` に展開する。検証済みのファイルは再利用する。スクリプトを無効にしてインストールした場合や、単独で導入したい場合は `pnpm run speech:setup` を使う。
+2. 通常の手順で `pnpm run compile` → `pnpm start`。既存設定への影響を避ける場合は `--profile-path` を付ける。
+3. 自動文字起こしの設定で「システム既定のマイク」を選び、音声認識モデルをダウンロードして有効にする。
+
+固定バージョン、公式 Windows x64 ZIP と本体ライセンスの取得先・SHA-256 は [`scripts/speech-runtime.json`](../scripts/speech-runtime.json) に記載する。`pnpm run speech:update` で最新の正式リリース、`pnpm run speech:update v0.19.0` のようにタグを指定するとその版を確認する。新しい固定候補は公式 SHA-256、起動、モデルカタログを検証してから JSON に反映する。ライセンスに変更があれば更新を止める。JSON の差分を確認し、N Air を停止して `pnpm install` で適用する。通常のインストールは最新版を検索しない。
+
+Windows x64 のローカル・社内・公開パッケージは、同じ固定版の `speech.exe`、DLL、本体と第三者のライセンスを `resources/speech` に同梱する。取得・検証に失敗するとパッケージ作成を中止する。利用者による `speech.cpp` の別途インストールは不要。
+
+モデル一覧は同梱版の ASR カタログから取得する。重みは同梱せず、利用者が設定画面からダウンロードすると N Air のプロファイル内の `speech-models` に保存される。非商用限定のモデルはダウンロードできない。個別マイクの PCM 入力は未対応。旧モデルのキャッシュは削除しない。
+
 ## 環境変数
 
 ### 開発・デバッグ用
@@ -335,7 +347,7 @@ pnpm run native:test:e2e --test-name-pattern '^A native hotkey switches to the b
 
 ### 同梱 exe の署名キャッシュ
 
-`CERTIFICATE_SUBJECT_NAME` が設定されているときは、`win.signtoolOptions.sign` に `electron-builder/sign-with-cache.js` を指定し、同梱 exe（vosk-cli、n-voice、elevate.exe など）の署名済みファイルをキャッシュします。2回目以降のビルドでは signtool を呼ばずにコピーで済ませます（PIN 入力も不要）。
+`CERTIFICATE_SUBJECT_NAME` が設定されているときは、`win.signtoolOptions.sign` に `electron-builder/sign-with-cache.js` を指定し、同梱 exe（n-voice、elevate.exe など）の署名済みファイルをキャッシュします。2回目以降のビルドでは signtool を呼ばずにコピーで済ませます（PIN 入力も不要）。
 
 - キャッシュのキーは「署名前ファイルの sha256」と「入力パスと説明文（`/d`、`/du`）を除いた signtool の引数」（証明書の thumbprint、ハッシュアルゴリズム、タイムスタンプサーバなど）。説明文（チャンネルごとの製品名）はキーに含めず、キャッシュ対象のファイルは説明文を付けずに署名するので、stable / unstable / 社内版 / local で同じファイルの署名結果が共有されます（正式リリースの署名に「社内版」などの名前が混ざることはありません。メイン exe・インストーラ・アンインストーラは従来どおり説明文付きで署名します）。証明書を更新するとキーが変わり、全部署名し直します
 - バージョンが埋め込まれるメイン exe・インストーラ・アンインストーラは毎回署名します
