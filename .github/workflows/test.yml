@@ -306,7 +306,8 @@ jobs:
       packages: read
     strategy:
       matrix:
-        shard: [1, 2, 3, 4]
+        # 1シャードの下限は e2e/sources(約95秒)。これ以上増やしても、このファイルを分けない限り縮まない
+        shard: [1, 2, 3, 4, 5]
 
     steps:
       - name: Checkout code
