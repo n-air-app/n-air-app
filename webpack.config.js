@@ -111,7 +111,10 @@ module.exports = function (env, argv) {
     }),
   );
   plugins.push(new VueLoaderPlugin());
-  plugins.push(new ESLintPlugin({ extensions: ['js', 'ts'], configType: 'flat' }));
+  // CI では lint ジョブが別に ESLint を走らせるので、重複を避けるために止められるようにする
+  if (process.env.SKIP_WEBPACK_ESLINT !== 'true') {
+    plugins.push(new ESLintPlugin({ extensions: ['js', 'ts'], configType: 'flat' }));
+  }
 
   /** @type {(name: string) => import('webpack').Configuration} */
   const createCommonConfig = (name) => ({
