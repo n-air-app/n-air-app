@@ -3,9 +3,9 @@ import { join } from 'node:path';
 
 import * as remote from '@electron/remote';
 import * as Sentry from '@sentry/vue';
+import { openInputAudioCapture } from 'obs/source-facade';
 import {
   BehaviorSubject,
-  distinctUntilChanged,
   filter,
   map,
   merge,
@@ -15,11 +15,13 @@ import {
   tap,
   timer,
 } from 'rxjs';
-import { AudioService } from 'services/audio';
+import type { AppService } from 'services/app';
 import { $t } from 'services/i18n';
 import { sendLogGif } from 'services/nicolive-program/nicolive-logger';
 import { NicoliveProgramService } from 'services/nicolive-program/nicolive-program';
+import type { Source, SourcesService } from 'services/sources';
 import { TranscriptionLog } from 'services/usage-statistics';
+import Utils from 'services/utils';
 import { SentryReport } from 'util/sentry-report';
 
 import { Inject, mutation, PersistentStatefulService } from '../core';
@@ -33,9 +35,13 @@ import { TranscriptionSourceUsageService } from './transcription-source-usage';
 
 export { DEFAULT_SPEECH_MODEL, ModelStatus };
 
+export const DEFAULT_TRANSCRIPTION_AUDIO_SOURCE = 'speech-default';
+
 export interface ITranscriptionServiceState {
   enabled?: boolean;
   speechModelName: string;
+  audioSourceId: string | null;
+  /** Read only for migration from the old Windows endpoint setting. */
   audioDeviceId: string | null;
   commentEnabled: boolean;
   commentPosition: CommentPosition;
@@ -54,6 +60,11 @@ export type TimestampedText = {
   text: string;
   timestamp: number;
 };
+
+export interface TranscriptionAudioSource {
+  id: string;
+  name: string;
+}
 
 export function modelStatusToString(status: ModelStatus): string {
   switch (status.state) {
@@ -78,7 +89,7 @@ export type ActiveStatus =
   | 'disabled'
   | 'engineLaunchError'
   | 'engineError'
-  | 'explicitMicrophoneUnsupported'
+  | 'microphoneCaptureError'
   | 'noAudioDevice'
   | 'noModelDownloaded'
   | 'noSpeechModel'
@@ -88,11 +99,13 @@ export type ActiveStatus =
 export class TranscriptionService extends PersistentStatefulService<ITranscriptionServiceState> {
   @Inject() transcriptionSourceUsageService: TranscriptionSourceUsageService;
   @Inject() transcriptionSourceService: TranscriptionSourceService;
-  @Inject() audioService: AudioService;
+  @Inject() appService: AppService;
+  @Inject() sourcesService: SourcesService;
   @Inject() nicoliveProgramService: NicoliveProgramService;
 
   static defaultState: ITranscriptionServiceState = {
     speechModelName: DEFAULT_SPEECH_MODEL,
+    audioSourceId: DEFAULT_TRANSCRIPTION_AUDIO_SOURCE,
     audioDeviceId: null,
     commentEnabled: false,
     commentPosition: 'shita',
@@ -109,11 +122,10 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   private speechCliPath: string;
   private modelBasePath: string;
   private modelsManager: SpeechModels;
-  private client: SpeechClient | null = null;
+  private activeSourceId?: string;
+  private shuttingDown = false;
+  private sourceSubscriptions = new Subscription();
   private downloadControllers: Map<string, AbortController> = new Map();
-  private state$ = new BehaviorSubject<ITranscriptionServiceState>(
-    TranscriptionService.defaultState,
-  );
   private rawTextSubject$ = new Subject<string>();
   private textSubject$ = new Subject<TimestampedText>();
   private partialSubject$ = new Subject<string>();
@@ -125,9 +137,10 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   });
   private modelsStatusSubject$ = new BehaviorSubject<Dictionary<ModelStatus>>({});
   private activeStatusSubject$ = new BehaviorSubject<ActiveStatus>('disabled');
-  private engineError$ = new BehaviorSubject<'launchError' | 'error' | null>(null);
+  private engineError$ = new BehaviorSubject<'launchError' | 'error' | 'microphone' | null>(null);
   private updateActiveness$ = new Subject<void>();
-  private audioDeviceMuted$ = new BehaviorSubject<boolean>(false);
+  private audioSourceList$ = new BehaviorSubject<TranscriptionAudioSource[]>([]);
+  audioSources$ = this.audioSourceList$.asObservable();
 
   getSpeechModels() {
     return this.modelsManager?.models ?? [];
@@ -154,6 +167,7 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   }
 
   init() {
+    if (!Utils.isMainWindow()) return;
     super.init();
 
     this.speechCliPath = join(remote.app.isPackaged ? process.resourcesPath : join(remote.app.getAppPath(), '.local'), 'speech', 'speech.exe');
@@ -165,8 +179,6 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
       this.engineError$.next(models.length ? null : 'launchError');
       this.updateActiveness$.next();
     }).catch(() => this.engineError$.next('launchError'));
-
-    this.state$.next(this.state);
 
     // partial または text が飛んできた時刻を記憶し、text が飛んできたタイミングで { text, timestamp } を textSubject$ に流す
     // partial が連続している場合は、最初の partial の時刻を記憶する
@@ -209,19 +221,18 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     merge(
       this.updateActiveness$,
       this.engineError$,
-      this.audioDeviceMuted$,
     ).pipe(
       map((): ActiveStatus => {
-        if (!this.state.enabled) return 'disabled';
+        if (this.shuttingDown || !this.state.enabled) return 'disabled';
+
+        const source = this.selectedAudioSource;
+        if (!source && !this.usesDefaultMicrophone) return 'noAudioDevice';
 
         const engineError = this.engineError$.value;
         if (engineError === 'launchError') return 'engineLaunchError';
         if (engineError === 'error') return 'engineError';
 
-        if (this.state.audioDeviceId && this.state.audioDeviceId !== 'default') {
-          return 'explicitMicrophoneUnsupported';
-        }
-        if (this.audioDevices$.value.length === 0) return 'noAudioDevice';
+        if (engineError === 'microphone') return 'microphoneCaptureError';
 
         const model = this.getSpeechModels().find((item) => item.name === this.state.speechModelName);
         if (model?.blocked) return 'noSpeechModel';
@@ -233,7 +244,7 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
           return 'noSpeechModel';
         }
 
-        if (this.audioDeviceMuted$.value) return 'muted';
+        if (source?.muted) return 'muted';
 
         return 'active';
       }),
@@ -246,7 +257,10 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     this.activeStatusSubject$
       .pipe(
         map((status) => {
-          const actual = !!this.client;
+          if (status === 'active' && this.subscription && this.activeSourceId !== this.state.audioSourceId) {
+            this.deactivate();
+          }
+          const actual = !!this.subscription;
           const next = status === 'active';
           return actual !== next ? next : null;
         }),
@@ -268,32 +282,18 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
 
     this.initTextFileWriter();
 
-    this.createAudioDeviceMutedStream();
-
-    this.updateAudioDevices();
-  }
-
-  private createAudioDeviceMutedStream() {
-    merge(
-      this.state$.pipe(
-        map((state) => state.audioDeviceId),
-        distinctUntilChanged(),
-      ),
-      this.audioService.audioSourceUpdated,
-    )
-      .pipe(
-        map(() => {
-          const audioDeviceId = this.state.audioDeviceId;
-          // まず device_id 完全一致で探し、見つからなければ device_id='default'/未設定(OBSデフォルト) にフォールバック
-          // 2段階にすることで、完全一致ソースが device_id 未設定ソースより後ろにある場合も正しく検索できる
-          const audioSource =
-            this.audioService.getSourceByDeviceId(audioDeviceId || 'default', false, 'wasapi_input_capture')
-            ?? this.audioService.getSourceByDeviceId(audioDeviceId || 'default', true, 'wasapi_input_capture');
-          return audioSource ? audioSource.muted : false;
-        }),
-        distinctUntilChanged(),
-      )
-      .subscribe(this.audioDeviceMuted$);
+    // Do not migrate or start on a partially loaded scene collection.
+    this.sourceSubscriptions.add(this.store.watch(
+      () => this.appService.state.loading,
+      () => this.refreshAudioSources(),
+    ));
+    this.sourceSubscriptions.add(merge(
+      this.sourcesService.sourceAdded,
+      this.sourcesService.sourceUpdated,
+      this.sourcesService.sourceRemoved,
+    ).pipe(filter((source) => isMicrophoneSource(source)))
+      .subscribe(() => this.refreshAudioSources()));
+    this.refreshAudioSources();
   }
 
   getActionLog(): TranscriptionLog {
@@ -450,17 +450,42 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   }
 
   shutdown() {
+    this.shuttingDown = true;
+    this.sourceSubscriptions.unsubscribe();
     for (const controller of this.downloadControllers.values()) controller.abort();
     this.deactivate();
+    this.updateActiveness$.next();
   }
 
   private subscription: Subscription | null = null;
   private timerSubscriptions: Subscription[] = [];
 
-  activate() {
-    if (this.client || this.activeStatus() !== 'active') return;
-    this.client = new SpeechClient(this.speechCliPath, this.state.speechModelName, this.modelBasePath);
-    this.subscription = this.client.startTranscription().subscribe({
+  private get usesDefaultMicrophone(): boolean {
+    const { audioSourceId, audioDeviceId } = this.state;
+    return audioSourceId === DEFAULT_TRANSCRIPTION_AUDIO_SOURCE && (!audioDeviceId || audioDeviceId === 'default');
+  }
+
+  private get selectedAudioSource(): Source | undefined {
+    const { audioSourceId } = this.state;
+    if (this.shuttingDown || !audioSourceId || audioSourceId === DEFAULT_TRANSCRIPTION_AUDIO_SOURCE || this.appService.state.loading) return;
+    const source = this.sourcesService.getSource(audioSourceId);
+    if (source?.audio && isMicrophoneSource(source)) return source;
+  }
+
+  private activate() {
+    if (!Utils.isMainWindow() || this.subscription || this.activeStatus() !== 'active') return;
+    const source = this.selectedAudioSource;
+    if ((!source && !this.usesDefaultMicrophone) || source?.muted) return;
+    this.activeSourceId = source?.sourceId ?? DEFAULT_TRANSCRIPTION_AUDIO_SOURCE;
+    const client = new SpeechClient(this.speechCliPath, this.state.speechModelName, this.modelBasePath, source ? () => {
+      // spawn is asynchronous; revalidate the selection before opening anything.
+      const selected = this.selectedAudioSource;
+      if (selected?.sourceId !== source.sourceId || selected.muted) throw new Error('OBS microphone selection is no longer available');
+      return openInputAudioCapture(selected.getObsInput());
+    } : undefined);
+    const subscription = new Subscription();
+    this.subscription = subscription;
+    subscription.add(client.startTranscription().subscribe({
       next: (message) => {
         if ('text' in message) {
           const text = filterNoiseText(message.text);
@@ -468,6 +493,8 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
           if (!text) this.partialSubject$.next('');
         } else if ('partial' in message) {
           this.partialSubject$.next(filterNoiseText(message.partial));
+        } else if ('microphoneError' in message) {
+          this.engineError$.next('microphone');
         } else {
           this.engineError$.next(message.processExited.startsWith('Launch error:') ? 'launchError' : 'error');
         }
@@ -478,11 +505,11 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
         });
         this.engineError$.next('error');
       },
-    });
+    }));
   }
 
-  deactivate() {
-    this.client = null;
+  private deactivate() {
+    this.activeSourceId = undefined;
     if (this.subscription) {
       this.subscription.unsubscribe();
       this.subscription = null;
@@ -502,34 +529,53 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     });
     if (enabled) {
       this.engineError$.next(this.getSpeechModels().length ? null : 'launchError');
-      this.updateAudioDevices();
     }
     this.setState({ enabled });
   }
 
-  private audioDevices$ = new BehaviorSubject<{ id: string; name: string }[]>([]);
-
-  updateAudioDevices() {
-    try {
-      this.audioDevices$.next(
-        this.audioService.getDevices().filter((device) => device.type === 'input' && device.id !== 'default').map((device) => ({
-          id: device.id,
-          name: device.description,
-        })),
-      );
-    } catch (err) {
-      console.error('Failed to enumerate transcription audio devices:', err);
-      this.audioDevices$.next([]);
+  private refreshAudioSources() {
+    if (this.shuttingDown) return;
+    const loading = this.appService.state.loading;
+    const sources = loading ? [] : this.sourcesService.getSources().filter(isMicrophoneSource);
+    const list = sources.filter(({ audio }) => audio).map(({ sourceId, name }) => ({ id: sourceId, name }));
+    const previous = this.audioSourceList$.value;
+    if (list.length !== previous.length || list.some(({ id, name }, i) => id !== previous[i].id || name !== previous[i].name)) {
+      this.audioSourceList$.next(list);
     }
-    this.updateActiveness$.next();
+
+    const legacyId = this.state.audioDeviceId;
+    if (!loading && legacyId != null) {
+      let audioSourceId = this.state.audioSourceId;
+      if (audioSourceId == null || audioSourceId === DEFAULT_TRANSCRIPTION_AUDIO_SOURCE) {
+        audioSourceId = DEFAULT_TRANSCRIPTION_AUDIO_SOURCE;
+        if (legacyId && legacyId !== 'default') {
+          audioSourceId = null; // Never substitute a different microphone for an explicit device.
+          try {
+            const matches = sources.filter((source) => source.type === 'wasapi_input_capture'
+              && source.getSettings().device_id === legacyId);
+            if (matches.length === 1 && matches[0].audio) audioSourceId = matches[0].sourceId;
+          } catch {
+            // If any endpoint could not be checked, uniqueness is not established.
+          }
+        }
+      }
+      // Consume even an unresolved legacy value; future source changes must not auto-select it.
+      this.setState({ audioSourceId, audioDeviceId: null });
+    } else {
+      this.updateActiveness$.next();
+    }
   }
 
-  getAudioDeviceList(): { id: string; name: string }[] {
-    return this.audioDevices$.value;
+  getAudioSourceList(): TranscriptionAudioSource[] {
+    return this.audioSourceList$.value;
   }
 
-  setAudioDeviceId(audioDeviceId: string | null) {
-    this.setState({ audioDeviceId: audioDeviceId || null });
+  setAudioSourceId(audioSourceId: string) {
+    if (audioSourceId !== DEFAULT_TRANSCRIPTION_AUDIO_SOURCE && !this.audioSourceList$.value.some(({ id }) => id === audioSourceId)) return;
+    if (audioSourceId === this.state.audioSourceId && this.state.audioDeviceId == null) return;
+    const retry = this.engineError$.value != null && this.getSpeechModels().length > 0;
+    this.setState({ audioSourceId, audioDeviceId: null });
+    if (retry) this.engineError$.next(null);
   }
 
   setTextFileEnabled(textFileEnabled: boolean) {
@@ -646,7 +692,6 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   private setState(newState: Partial<ITranscriptionServiceState>) {
     newState = Object.assign({}, this.state, newState);
     this.SET_SETTINGS(newState);
-    this.state$.next(this.state);
     this.updateActiveness$.next();
   }
 
@@ -654,4 +699,8 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   private SET_SETTINGS(settingsPatch: Partial<ITranscriptionServiceState>) {
     this.state = Object.assign({}, this.state, settingsPatch);
   }
+}
+
+function isMicrophoneSource(source: { type: string }): boolean {
+  return source.type === 'wasapi_input_capture' || source.type === 'nair-rtvc-source';
 }

@@ -1,9 +1,10 @@
-import { ChildProcess, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
+import type { SourceAudioCapture } from 'obs/source-audio';
 import { Observable } from 'rxjs';
 
-export type TranscriptionMessage = { partial: string } | { text: string } | { processExited: string };
+export type TranscriptionMessage = { partial: string } | { text: string } | { processExited: string } | { microphoneError: true };
 
 export function createSpeechEventDecoder() {
   const partials = new Map<string, string>();
@@ -27,19 +28,26 @@ export function createSpeechEventDecoder() {
 }
 
 export class SpeechClient {
-  private child: ChildProcess | null = null;
-
-  constructor(private exe: string, private model: string, private modelDir: string) {}
+  constructor(private exe: string, private model: string, private modelDir: string, private openCapture?: () => SourceAudioCapture) {}
 
   startTranscription(): Observable<TranscriptionMessage> {
     return new Observable((subscriber) => {
-      const child = spawn(this.exe, ['asr', this.model, '--vad', 'silero-vad', '--live', '--format', 'json', '--device', 'cpu'], {
+      const openCapture = this.openCapture;
+      const inputArgs = openCapture ? ['-', '--rate', '16000'] : ['--live'];
+      const child = spawn(this.exe, ['asr', this.model, ...inputArgs, '--vad', 'silero-vad', '--format', 'json', '--device', 'cpu'], {
         env: { ...process.env, SPEECH_MODEL_DIR: this.modelDir, SPEECH_NO_UPDATE_CHECK: '1' },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [openCapture ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
-      this.child = child;
-      const lines = createInterface({ input: child.stdout });
+      const { stdin, stdout, stderr } = child;
+      if ((openCapture && !stdin) || !stdout || !stderr) {
+        child.on('error', () => {});
+        child.kill();
+        subscriber.next({ processExited: 'Launch error: speech.cpp pipes are unavailable' });
+        subscriber.complete();
+        return;
+      }
+      const lines = createInterface({ input: stdout });
       const decode = createSpeechEventDecoder();
       lines.on('line', (line) => {
         try {
@@ -49,19 +57,57 @@ export class SpeechClient {
           // Never include unparsed text (which may contain speech) in logs.
         }
       });
-      child.stderr.resume();
-      child.on('error', (err) => subscriber.next({ processExited: `Launch error: ${err.message}` }));
-      child.once('close', (code) => subscriber.next({ processExited: `code:${code}` }));
+      stderr.resume();
+      const fail = (message: TranscriptionMessage) => {
+        subscriber.next(message);
+        subscriber.complete();
+      };
+      child.on('error', () => fail({ processExited: 'Launch error: speech.cpp could not start' }));
+      child.once('close', (code) => fail({ processExited: `code:${code}` }));
+
+      let capture: SourceAudioCapture | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (openCapture && stdin) {
+        stdin.on('error', () => fail({ processExited: 'PCM input error' }));
+        const poll = () => {
+          if (subscriber.closed) return;
+          if (stdin.destroyed) {
+            fail({ processExited: 'PCM input closed' });
+            return;
+          }
+          try {
+            // Do not queue PCM in JS while stdin is full. The backend bounds its own queue.
+            if (!stdin.writableNeedDrain && stdin.writableLength === 0) {
+              const pcm = capture?.read();
+              if (pcm?.length) stdin.write(pcm);
+            }
+            if (!subscriber.closed) timer = setTimeout(poll, 20);
+          } catch {
+            fail({ microphoneError: true });
+          }
+        };
+        child.once('spawn', () => {
+          if (subscriber.closed) return;
+          try {
+            capture = openCapture();
+            timer = setTimeout(poll, 20);
+          } catch {
+            fail({ microphoneError: true });
+          }
+        });
+      }
       return () => {
+        clearTimeout(timer);
         lines.close();
-        if (this.child === child) this.stopTranscription();
+        try {
+          capture?.stop();
+        } catch {
+          // A disconnected backend must not prevent the child from being terminated.
+        } finally {
+          stdin?.destroy();
+          if (child.exitCode == null && child.signalCode == null) child.kill();
+        }
       };
     });
-  }
-
-  stopTranscription() {
-    const child = this.child;
-    this.child = null;
-    child?.kill();
   }
 }

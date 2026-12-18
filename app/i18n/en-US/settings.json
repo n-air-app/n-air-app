@@ -798,7 +798,8 @@
     "recommendedModels": "Recommended",
     "allModels": "All",
     "selectedModelLabel": "{model} (selected)",
-    "defaultMicrophone": "System default microphone",
+    "selectMicrophoneSource": "Select a microphone for transcription",
+    "defaultMicrophone": "Default microphone (speech.cpp)",
     "modelStatus": {
       "not_downloaded": "Not downloaded",
       "downloading": "Downloading...",
@@ -812,8 +813,8 @@
     "cancelModel": "Cancel download",
     "deleteModel": "Delete downloaded model",
     "audioSettings": "Audio Settings",
-    "audioSource": "Audio Source",
-    "noAudioSourceFound": "No audio source found",
+    "audioSource": "Transcription Input",
+    "noAudioSourceFound": "Selected microphone source is unavailable",
     "preview": "Preview",
     "displaySettings": "Display Settings",
     "textFile": {
@@ -903,10 +904,10 @@
       "disabled": "Automatic transcription is disabled.",
       "noSpeechModel": "Please select an available downloaded model.",
       "noModelDownloaded": "Please download a model.",
-      "noAudioDevice": "Cannot be used because no audio source devices were found.",
+      "noAudioDevice": "Select an available microphone to start transcription.",
       "engineLaunchError": "Cannot start engine.",
       "engineError": "Engine error occurred.",
-      "explicitMicrophoneUnsupported": "Selecting an individual microphone is not supported yet. Select the system default microphone.",
+      "microphoneCaptureError": "Couldn't capture audio from the selected microphone. Check its settings, then turn transcription off and back on.",
       "modelLoadError": "Cannot load model.",
       "muted": "Audio source is muted."
     },

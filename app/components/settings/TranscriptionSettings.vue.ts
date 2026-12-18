@@ -3,6 +3,7 @@ import { ObsBoolInput, ObsIntInput, ObsListInput, ObsPathInput } from 'component
 import {
   IObsInput,
   IObsListInput,
+  IObsListOption,
   IObsNumberInputValue,
   IObsPathInputValue,
 } from 'components/obs/inputs/ObsInput';
@@ -23,8 +24,10 @@ import {
 import {
   ActiveStatus,
   DEFAULT_SPEECH_MODEL,
+  DEFAULT_TRANSCRIPTION_AUDIO_SOURCE,
   ModelStatus,
   modelStatusToString,
+  TranscriptionAudioSource,
   TranscriptionService,
 } from 'services/transcription/transcription';
 import { TranscriptionSourceService } from 'services/transcription/transcription-source';
@@ -51,6 +54,8 @@ export default defineComponent({
       modelsStatus: {} as Dictionary<ModelStatus>,
       modelStatusSubscription: null as Subscription | null,
       textSubscription: null as Subscription | null,
+      audioSourcesSubscription: null as Subscription | null,
+      audioSources: [] as TranscriptionAudioSource[],
       previewText: '' as string,
       activeStatusSubscription: null as Subscription | null,
       activeStatus: 'disabled' as ActiveStatus,
@@ -200,24 +205,25 @@ export default defineComponent({
     },
     audioSourceIdModel: {
       get(): IObsListInput<string> {
-        const sources = TranscriptionService.instance().getAudioDeviceList();
+        const id = TranscriptionService.instance().state.audioSourceId ?? '';
+        const options: IObsListOption<string>[] = [
+          { description: $t('settings.transcription.defaultMicrophone'), value: DEFAULT_TRANSCRIPTION_AUDIO_SOURCE },
+          ...this.audioSources.map(({ id, name }) => ({ description: name, value: id })),
+        ];
+        if (!id) {
+          options.push({ description: $t('settings.transcription.selectMicrophoneSource'), value: '', enabled: false });
+        } else if (!options.some((option) => option.value === id)) {
+          options.push({ description: $t('settings.transcription.noAudioSourceFound'), value: id, enabled: false });
+        }
         return {
           description: $t('settings.transcription.audioSource'),
           name: 'transcriptionAudioSource',
-          value: TranscriptionService.instance().state.audioDeviceId === 'default'
-            ? ''
-            : TranscriptionService.instance().state.audioDeviceId ?? '',
-          options: [
-            { description: $t('settings.transcription.defaultMicrophone'), value: '' },
-            ...sources.map((source: any) => ({
-              description: source.name,
-              value: source.id,
-            })),
-          ],
+          value: id,
+          options,
         };
       },
       set(model: IObsListInput<string>) {
-        TranscriptionService.instance().setAudioDeviceId(model.value ?? '');
+        if (model.value) TranscriptionService.instance().setAudioSourceId(model.value);
       },
     },
     commentEnabled: {
@@ -423,7 +429,10 @@ export default defineComponent({
       this.activeStatus = isActive;
     });
     this.activeStatus = TranscriptionService.instance().activeStatus();
-    TranscriptionService.instance().updateAudioDevices();
+    this.audioSourcesSubscription = transcription.audioSources$.subscribe((sources) => {
+      this.audioSources = sources;
+    });
+    this.audioSources = transcription.getAudioSourceList();
 
     this.subscribeTranscriptionSourceUsage();
   },
@@ -432,6 +441,7 @@ export default defineComponent({
     this.activeStatusSubscription!.unsubscribe();
     this.textSubscription!.unsubscribe();
     this.modelStatusSubscription!.unsubscribe();
+    this.audioSourcesSubscription?.unsubscribe();
   },
   methods: {
     isNiconicoLoggedIn(): boolean {

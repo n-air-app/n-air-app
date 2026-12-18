@@ -1,4 +1,5 @@
 import { BridgeError, BridgeHandle, BridgeSession, BridgeValue } from './bridge-session';
+import { openSourceAudioCapture } from './source-audio';
 import { getSourceProperties, SourceProperties } from './source-properties';
 
 export type SourceSettings = { [key: string]: BridgeValue };
@@ -43,7 +44,7 @@ function invalidValue(session: BridgeSession): never {
   throw new BridgeError('invalid_reply', 'Backend returned an invalid Source/Input value');
 }
 
-const inputHandles = new WeakMap<InputSource, BridgeHandle>();
+const inputHandles = new WeakMap<InputSource, { session: BridgeSession; handle: BridgeHandle }>();
 const filterHandles = new WeakMap<FilterSource, BridgeHandle>();
 
 export function resolveFilterSource(session: BridgeSession, filter: FilterSource): string {
@@ -154,9 +155,16 @@ export class FilterFactoryFacade {
 }
 
 export function resolveInputSource(session: BridgeSession, source: InputSource): string {
-  const handle = inputHandles.get(source);
-  if (!handle) throw new BridgeError('invalid_handle', 'Expected a bridge InputSource wrapper');
-  return session.resolveHandle(handle, 'input');
+  const entry = inputHandles.get(source);
+  if (!entry) throw new BridgeError('invalid_handle', 'Expected a bridge InputSource wrapper');
+  return session.resolveHandle(entry.handle, 'input');
+}
+
+// Not a facade member: child reference proxies cannot call this or supply a local wrapper.
+export function openInputAudioCapture(source: object) {
+  const entry = inputHandles.get(source as InputSource);
+  if (!entry) throw new BridgeError('invalid_owner', 'Audio capture requires a local OBS input');
+  return openSourceAudioCapture(entry.session, entry.session.resolveHandle(entry.handle, 'input'));
 }
 
 /** Core Input, filter, properties and media API; interaction APIs are unsupported. */
@@ -168,7 +176,7 @@ export class InputSource {
     private readonly handle: BridgeHandle,
   ) {
     session.resolveHandle(handle, 'input');
-    inputHandles.set(this, handle);
+    inputHandles.set(this, { session, handle });
   }
 
   get id(): string { return this.string('id'); }
