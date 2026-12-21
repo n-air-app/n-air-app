@@ -106,6 +106,9 @@ module.exports = function (env, argv) {
       authToken: process.env.SENTRY_AUTH_TOKEN,
       release: {
         name: package.version,
+        // コミットの紐づけは mini-release.js が git push の後に行う
+        // (ここでは HEAD がまだ push されておらず、失敗しても気付けない)
+        setCommits: false,
       },
       // disable: true, // DEBUG
     }),
