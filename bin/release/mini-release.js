@@ -19,6 +19,7 @@ const {
   printTimingSummary,
 } = require('./scripts/log');
 const { confirm } = require('./scripts/prompt');
+const { executeCmdWithRetry } = require('./scripts/retry');
 const { checkEnv, getTagCommitId } = require('./scripts/util');
 const {
   getVersionContext,
@@ -215,6 +216,9 @@ async function runScript({
 
     executeCmd('git status'); // there should be nothing to commit
     executeCmd('git diff -s --exit-code'); // and nothing changed
+    // git diff はステージ済みの変更を見ないので、別に確かめる
+    // (前回の実行が git commit で止まると、バージョンを上げた変更がステージされたまま残る)
+    executeCmd('git diff --cached -s --exit-code'); // and nothing staged
   }
 
   info('pulling fresh repogitory...');
@@ -236,8 +240,18 @@ async function runScript({
 
   // commit both notes.ts and package.json together, then create tag
   executeCmd(`git add ${noteFilename} package.json`);
-  executeCmd(`git commit -m "${newVersion}"`);
-  executeCmd(`git tag v${newVersion}`);
+  // コミットとタグの間で止まると、タグが無いので次回の実行で自動で戻せない。
+  // 署名の承認待ちのタイムアウトなどで失敗しても、終了せずにユーザーが戻るのを待ってリトライする
+  if (!(await executeCmdWithRetry(`git commit -m "${newVersion}"`, { ask: confirm }))) {
+    error('Release aborted before committing. To restore the working tree:');
+    log(`  git restore --staged --worktree ${noteFilename} package.json`);
+    sh.exit(1);
+  }
+  if (!(await executeCmdWithRetry(`git tag v${newVersion}`, { ask: confirm }))) {
+    error('Release aborted after committing but before tagging. To undo the commit (not pushed yet):');
+    log('  git reset --hard HEAD^');
+    sh.exit(1);
+  }
 
   if (skipBuild) {
     info('SKIP build process since skipBuild is set...');
