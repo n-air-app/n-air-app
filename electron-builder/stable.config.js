@@ -47,7 +47,10 @@ const config = {
     { from: 'nvoice', to: 'nvoice', filter: ['**/*', '!near/src'] },
     'LICENSE',
     'AGREEMENT.sjis',
-    'assets',
+    { from: 'assets', to: 'assets', filter: ['**/*', '!speech', '!speech/**'] },
+  ],
+  extraResources: [
+    { from: 'assets/speech/near.voice.gguf', to: 'speech-voices/near.voice.gguf' },
   ],
   detectUpdateChannel: false,
   // makensis 自身の圧縮を止める(SetCompress off)。中に入れるアプリ本体の 7z アーカイブは、

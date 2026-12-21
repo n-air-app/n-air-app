@@ -50,6 +50,7 @@ export default defineComponent({
           icon: require('../../../media/images/listicon_nvoice.png'),
         },
         { id: 'voicevox' as SynthesizerSelector, name: 'VOICEVOX', icon: require('../../../media/images/listicon_voicevox.png') },
+        { id: 'irodori' as SynthesizerSelector, name: 'Irodori-TTS / speech.cpp', icon: '' },
         {
           id: 'ignore' as SynthesizerSelector,
           name: '読み上げない',
@@ -143,6 +144,10 @@ export default defineComponent({
         || NicoliveCommentSynthesizerService.instance().system === 'voicevox'
       );
     },
+    needsIrodoriModel(): boolean {
+      const { selector, irodoriModel } = NicoliveCommentSynthesizerService.instance().state;
+      return Object.values(selector).includes('irodori') && ['missing', 'error'].includes(irodoriModel.status);
+    },
     voicevoxInformation: {
       get(): boolean {
         return NicoliveProgramStateService.instance().state.voicevoxInformation;
@@ -197,6 +202,7 @@ export default defineComponent({
       if (!NicoliveCommentSynthesizerService.instance().enabled) return false;
       if (id === 'ignore') return false;
       if (id === 'voicevox' && !this.isExistVoicevox) return false;
+      if (id === 'irodori' && !['ready', 'removeError'].includes(NicoliveCommentSynthesizerService.instance().state.irodoriModel.status)) return false;
       return true;
     },
     resetAssignment() {
