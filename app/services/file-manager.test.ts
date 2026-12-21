@@ -160,3 +160,51 @@ test('リトライ切れの報告は1回だけで、最後の失敗のエラー�
   delete internals.files[filePath];
   jest.restoreAllMocks();
 });
+
+describe('read の再試行', () => {
+  const filePath = path.resolve('file-manager-read-retry-test.json');
+  const internals = () => FileManagerService.instance() as unknown as IFileManagerInternals;
+
+  /**
+   * filePath の読み込みだけを results の順に差し替える(jest 自身も readFileSync を使うので、
+   * ほかのパスは本物に通す)。読み込んだ回数を返す。
+   */
+  function mockReads(results: (string | Error)[]): () => number {
+    const original = fs.readFileSync;
+    let count = 0;
+    jest.spyOn(fs, 'readFileSync').mockImplementation(((p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (p !== filePath) return (original as (...args: unknown[]) => unknown)(p, ...rest);
+      const result = results[Math.min(count++, results.length - 1)];
+      if (result instanceof Error) throw result;
+      return Buffer.from(result);
+    }) as typeof fs.readFileSync);
+    return () => count;
+  }
+
+  afterEach(() => {
+    delete internals().files[filePath];
+    jest.restoreAllMocks();
+  });
+
+  test('1回目の読み込みに失敗しても、再試行で読めた内容を返してキャッシュする', () => {
+    mockReads([Object.assign(new Error('busy'), { code: 'EBUSY' }), '{"a":1}']);
+
+    expect(FileManagerService.instance().read(filePath, { retries: 2 })).toBe('{"a":1}');
+    expect(internals().files[filePath].data).toBe('{"a":1}');
+    expect(FileManagerService.instance().read(filePath)).toBe('{"a":1}');
+  });
+
+  test('validateJSON で1回目が壊れていても、再試行で読めた内容を返す', () => {
+    mockReads(['{"a":', '{"a":1}']);
+
+    expect(FileManagerService.instance().read(filePath, { validateJSON: true, retries: 2 })).toBe('{"a":1}');
+  });
+
+  test('再試行を使い切ったら例外を投げ、キャッシュしない', () => {
+    const readCount = mockReads(['\u0000\u0000']);
+
+    expect(() => FileManagerService.instance().read(filePath, { validateJSON: true, retries: 2 })).toThrow(SyntaxError);
+    expect(readCount()).toBe(3);
+    expect(internals().files[filePath]).toBeUndefined();
+  });
+});
