@@ -40,6 +40,7 @@ export const DEFAULT_TRANSCRIPTION_AUDIO_SOURCE = 'speech-default';
 export interface ITranscriptionServiceState {
   enabled?: boolean;
   speechModelName: string;
+  preferGpu: boolean;
   audioSourceId: string | null;
   /** Read only for migration from the old Windows endpoint setting. */
   audioDeviceId: string | null;
@@ -105,6 +106,7 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
 
   static defaultState: ITranscriptionServiceState = {
     speechModelName: DEFAULT_SPEECH_MODEL,
+    preferGpu: false,
     audioSourceId: DEFAULT_TRANSCRIPTION_AUDIO_SOURCE,
     audioDeviceId: null,
     commentEnabled: false,
@@ -477,12 +479,13 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     const source = this.selectedAudioSource;
     if ((!source && !this.usesDefaultMicrophone) || source?.muted) return;
     this.activeSourceId = source?.sourceId ?? DEFAULT_TRANSCRIPTION_AUDIO_SOURCE;
+    const device = this.state.preferGpu ? 'auto' : 'cpu';
     const client = new SpeechClient(this.speechCliPath, this.state.speechModelName, this.modelBasePath, source ? () => {
       // spawn is asynchronous; revalidate the selection before opening anything.
       const selected = this.selectedAudioSource;
       if (selected?.sourceId !== source.sourceId || selected.muted) throw new Error('OBS microphone selection is no longer available');
       return openInputAudioCapture(selected.getObsInput());
-    } : undefined);
+    } : undefined, device);
     const subscription = new Subscription();
     this.subscription = subscription;
     subscription.add(client.startTranscription().subscribe({
@@ -654,6 +657,13 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     if (this.state.speechModelName === name || !this.getSpeechModels().some((model) => model.name === name)) return;
     this.deactivate();
     this.setState({ speechModelName: name });
+    this.engineError$.next(null);
+  }
+
+  setPreferGpu(preferGpu: boolean) {
+    if (this.state.preferGpu === preferGpu) return;
+    this.deactivate();
+    this.setState({ preferGpu });
     this.engineError$.next(null);
   }
 

@@ -203,6 +203,10 @@ export default defineComponent({
         && (this.modelStatus.state === 'downloaded' || this.modelStatus.state === 'load_error')
       );
     },
+    preferGpu: {
+      get(): boolean { return TranscriptionService.instance().state.preferGpu; },
+      set(preferGpu: boolean) { TranscriptionService.instance().setPreferGpu(preferGpu); },
+    },
     audioSourceIdModel: {
       get(): IObsListInput<string> {
         const id = TranscriptionService.instance().state.audioSourceId ?? '';

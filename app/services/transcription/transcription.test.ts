@@ -39,7 +39,7 @@ async function prepare({ audioDeviceId = null as string | null, audioSourceId = 
   }));
   const open = jest.fn();
   jest.doMock('obs/source-facade', () => ({ openInputAudioCapture: open }));
-  const client = jest.fn((..._args: [string, string, string, (() => unknown)?]) => ({ startTranscription: start }));
+  const client = jest.fn((..._args: [string, string, string, (() => unknown)?, ('auto' | 'cpu')?]) => ({ startTranscription: start }));
   jest.doMock('./SpeechClient', () => ({ SpeechClient: client }));
   jest.doMock('./SpeechModels', () => ({
     DEFAULT_SPEECH_MODEL,
@@ -151,6 +151,24 @@ test('restarts transcription when switching between the default microphone and O
   expect(stop).toHaveBeenCalledTimes(2);
   expect(start).toHaveBeenCalledTimes(3);
   expect(client.mock.lastCall![3]).toBeUndefined();
+});
+
+test.each([undefined, 'source-1'])('restarts on GPU preference changes for microphone %s', async (audioSourceId) => {
+  const { service, start, stop, client, messages } = await prepare({ audioSourceId });
+  expect(service.state.preferGpu).toBe(false);
+  service.setEnabled(true);
+  expect(client.mock.lastCall![4]).toBe('cpu');
+  service.setPreferGpu(true);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(client.mock.lastCall![4]).toBe('auto');
+  service.setPreferGpu(true);
+  expect(start).toHaveBeenCalledTimes(2);
+  messages.next({ processExited: 'code:1' });
+  expect(service.activeStatus()).toBe('engineError');
+  service.setPreferGpu(false);
+  expect(service.activeStatus()).toBe('active');
+  expect(start).toHaveBeenCalledTimes(3);
+  expect(client.mock.lastCall![4]).toBe('cpu');
 });
 
 test('requires explicit selection for an unavailable legacy device', async () => {

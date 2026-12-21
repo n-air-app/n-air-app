@@ -826,6 +826,8 @@
     "warningNoOutput": "認識結果を使用するには、自動文字起こしソースを追加するか、ニコニコ生放送の場合はコメント投稿を有効にしてください。",
     "warningNoOutput2": "認識結果を使用するには、自動文字起こしソースを追加してください",
     "speechModel": "音声認識モデル",
+    "preferGpu": "音声認識にGPUを優先して使う",
+    "preferGpuHelp": "配信や録画が重くなる場合は、オフにするとCPUで音声を認識します。",
     "modelUnavailable": "非商用ライセンスのため利用不可",
     "modelFilter": "モデルの表示範囲",
     "recommendedModels": "おすすめ",

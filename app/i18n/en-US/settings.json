@@ -826,6 +826,8 @@
     "warningNoOutput": "To use transcription results, please add a transcription source, or enable comment posting for niconico live streaming.",
     "warningNoOutput2": "To use transcription results, please add a transcription source.",
     "speechModel": "Voice recognition model",
+    "preferGpu": "Prefer the GPU for speech recognition",
+    "preferGpuHelp": "If streaming or recording slows down, turn this off to use the CPU for speech recognition.",
     "modelUnavailable": "Unavailable under its non-commercial license",
     "modelFilter": "Models to show",
     "recommendedModels": "Recommended",

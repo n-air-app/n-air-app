@@ -53,6 +53,13 @@ test('uses the speech.cpp default microphone without stdin or PCM polling', () =
   }
 });
 
+test.each(['live', 'obs'])('passes auto device selection for %s input', (input) => {
+  makeChild();
+  const open = input === 'obs' ? jest.fn() : undefined;
+  new SpeechClient('speech.exe', 'model', 'models', open, 'auto').startTranscription().subscribe().unsubscribe();
+  expect(spawn).toHaveBeenLastCalledWith('speech.exe', expect.arrayContaining(['--device', 'auto']), expect.anything());
+});
+
 test('pipes only OBS PCM and does not read or queue more audio while stdin is backed up', () => {
   const clock = FakeTimers.install();
   try {

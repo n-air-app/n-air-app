@@ -86,6 +86,21 @@
           </div>
         </div>
         <div class="input-container">
+          <div class="input-wrapper">
+            <div class="row">
+              <label class="name" for="transcription-prefer-gpu">{{ $t('settings.transcription.preferGpu') }}</label>
+              <input
+                id="transcription-prefer-gpu"
+                v-model="preferGpu"
+                type="checkbox"
+                class="toggle-button"
+                aria-describedby="transcription-prefer-gpu-help"
+              />
+            </div>
+            <p id="transcription-prefer-gpu-help" class="gpu-help">{{ $t('settings.transcription.preferGpuHelp') }}</p>
+          </div>
+        </div>
+        <div class="input-container">
           <div class="input-label">
             <label>{{ preview }}</label>
           </div>
@@ -273,6 +288,12 @@ p.error {
   font-size: var(--font-size-xs);
   color: var(--color-object-emphasis-low);
   text-align: end;
+}
+
+.gpu-help {
+  margin: var(--spacing-sm) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-object-emphasis-low);
 }
 
 .notification-root {

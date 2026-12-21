@@ -28,13 +28,19 @@ export function createSpeechEventDecoder() {
 }
 
 export class SpeechClient {
-  constructor(private exe: string, private model: string, private modelDir: string, private openCapture?: () => SourceAudioCapture) {}
+  constructor(
+    private exe: string,
+    private model: string,
+    private modelDir: string,
+    private openCapture?: () => SourceAudioCapture,
+    private device: 'auto' | 'cpu' = 'cpu',
+  ) {}
 
   startTranscription(): Observable<TranscriptionMessage> {
     return new Observable((subscriber) => {
       const openCapture = this.openCapture;
       const inputArgs = openCapture ? ['-', '--rate', '16000'] : ['--live'];
-      const child = spawn(this.exe, ['asr', this.model, ...inputArgs, '--vad', 'silero-vad', '--format', 'json', '--device', 'cpu'], {
+      const child = spawn(this.exe, ['asr', this.model, ...inputArgs, '--vad', 'silero-vad', '--format', 'json', '--device', this.device], {
         env: { ...process.env, SPEECH_MODEL_DIR: this.modelDir, SPEECH_NO_UPDATE_CHECK: '1' },
         stdio: [openCapture ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
