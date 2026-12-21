@@ -1,6 +1,6 @@
 const recommendedSpeechModels = [
   'kanaria-v1.0:q4_k',
-  'haas-ja-v1.0:q4_k',
+  'haas-ja-v1.5:q4_k',
   'parakeet-tdt_ctc-0.6b-ja-dialogue:q4_k',
   'reazonspeech-v2:q4_k',
   'qwen3-asr-1.7b:q4_k',
