@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 import * as remote from '@electron/remote';
@@ -109,12 +110,44 @@ test('ENOSPCが繰り返し発生してもダイアログは1回だけ表示さ�
   jest.restoreAllMocks();
 });
 
+// 中身をディスクに書き出さないまま rename すると、OS のクラッシュや電源断のあとに
+// NUL で埋まったファイルが残ることがある(N-AIR-APP-G6M / G8A)
+test('.tmp を fsync してから本来のパスへ rename する', async () => {
+  const internals = FileManagerService.instance() as unknown as IFileManagerInternals;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'file-manager-flush-test-'));
+  const filePath = path.join(dir, 'collection.json');
+  const writeFile = jest.spyOn(fs, 'writeFile');
+  const rename = jest.spyOn(fs, 'rename');
+
+  try {
+    await internals.writeFile(filePath, '{"a":1}');
+
+    expect(writeFile).toHaveBeenCalledWith(
+      `${filePath}.tmp`,
+      '{"a":1}',
+      expect.objectContaining({ flush: true }),
+      expect.any(Function),
+    );
+    expect(rename).toHaveBeenCalledWith(`${filePath}.tmp`, filePath, expect.any(Function));
+    expect(fs.readFileSync(filePath, 'utf8')).toBe('{"a":1}');
+    expect(fs.existsSync(`${filePath}.tmp`)).toBe(false);
+  } finally {
+    jest.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // renderer の console.error は Sentry へ送信され、パス入りのメッセージでユーザーごとに
 // 別 issue になるため、試行ごとの書き込み失敗では使わない
 test.each(['ENOSPC', 'EDQUOT', 'EPERM', 'ENOENT'])('書き込み失敗(%s)は console.warn で記録する', async (code) => {
   const internals = FileManagerService.instance() as unknown as IFileManagerInternals;
   const err = Object.assign(new Error('write failed'), { code });
-  jest.spyOn(fs, 'writeFile').mockImplementation(((_path: string, _data: string, cb: (e: Error) => void) => {
+  jest.spyOn(fs, 'writeFile').mockImplementation(((
+    _path: string,
+    _data: string,
+    _options: unknown,
+    cb: (e: Error) => void,
+  ) => {
     cb(err);
   }) as unknown as typeof fs.writeFile);
   const consoleError = jest.spyOn(console, 'error').mockImplementation();
