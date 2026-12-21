@@ -239,6 +239,55 @@ test('json_parse は type=network_error でも Sentry に送信される(サン�
   );
 });
 
+// renderer の console.error は Sentry に送られるため、json_parse を console.error で出すと
+// openErrorDialogFromFailure の間引きを通らずに送信されてしまう
+test('json_parse は console.error ではなく console.warn で記録する', () => {
+  jest.doMock('./NicoliveClient', () => ({
+    NotLoggedInError: class {},
+    isCertificateErrorCode: () => false,
+  }));
+  const { NicoliveFailure } = prepare('network_error');
+  const consoleError = jest.spyOn(console, 'error').mockImplementation();
+  const consoleWarn = jest.spyOn(console, 'warn').mockImplementation();
+  const error = new SyntaxError('Unexpected token');
+
+  try {
+    NicoliveFailure.fromClientError('fetchProgram', {
+      ok: false,
+      value: error,
+      diag: { route: 'renderer', failureKind: 'json_parse' },
+    });
+
+    expect(consoleError).not.toHaveBeenCalled();
+    expect(consoleWarn).toHaveBeenCalledWith(error);
+  } finally {
+    consoleError.mockRestore();
+    consoleWarn.mockRestore();
+  }
+});
+
+test('json_parse でない Error は従来どおり console.error で記録する', () => {
+  jest.doMock('./NicoliveClient', () => ({
+    NotLoggedInError: class {},
+    isCertificateErrorCode: () => false,
+  }));
+  const { NicoliveFailure } = prepare('network_error');
+  const consoleError = jest.spyOn(console, 'error').mockImplementation();
+  const error = new Error('socket hang up');
+
+  try {
+    NicoliveFailure.fromClientError('fetchProgram', {
+      ok: false,
+      value: error,
+      diag: { route: 'renderer', failureKind: 'network_error' },
+    });
+
+    expect(consoleError).toHaveBeenCalledWith(error);
+  } finally {
+    consoleError.mockRestore();
+  }
+});
+
 test('json_parse はサンプリングで外れると送信されない', async () => {
   jest.doMock('./NicoliveClient', () => ({
     NotLoggedInError: class {},

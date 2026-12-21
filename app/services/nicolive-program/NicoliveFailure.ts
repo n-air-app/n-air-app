@@ -32,7 +32,15 @@ export class NicoliveFailure {
       return new this('logic', method, 'not_logged_in', '', '', route, 'not_logged_in');
     }
     if (res.value instanceof Error) {
-      console.error(res.value);
+      // renderer の console.error は Sentry に送られる。json_parse(upstream が非JSONを返す
+      // サーバー側の異常)は openErrorDialogFromFailure で間引いて報告するので、ここで送ると
+      // 間引きが効かず、スタックの違いで別々の issue にも分かれてしまう(N-AIR-APP-GV6 など)。
+      // breadcrumb には残るよう console.warn にする。
+      if (failureKind === 'json_parse') {
+        console.warn(res.value);
+      } else {
+        console.error(res.value);
+      }
       const diagCode = res.diag?.errorCode;
       // TLS 証明書の検証失敗(ウイルス対策ソフト・社内プロキシの SSL 傍受、証明書期限切れ等)は
       // ユーザー環境要因であり「ネットワークエラー」とは原因が異なるため、reason を証明書用に切り替え、
