@@ -35,6 +35,7 @@ import { CustomcastUsageService } from '../custom-cast-usage';
 import { NVoiceCharacterUsageService } from '../nvoice-character-usage';
 import { IStreamingSetting } from '../platforms';
 import { NiconicoService } from '../platforms/niconico';
+import { stringifyPlatformForLog } from '../platforms/stringify-platform-for-log';
 import { SoundDetectorService } from '../sound-detector/sound-detector';
 import { SubStreamService } from '../substream/SubStreamService';
 
@@ -239,7 +240,7 @@ export class StreamingService
     }
     this.streamingStartInProgress = true;
 
-    console.log('Start Streaming button: platform=' + JSON.stringify(this.userService.platform));
+    console.log('Start Streaming button: platform=' + stringifyPlatformForLog(this.userService.platform));
     if (this.userService.isNiconicoLoggedIn()) {
       try {
         this.SET_PROGRAM_FETCHING(true);

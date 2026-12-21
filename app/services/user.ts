@@ -22,6 +22,7 @@ import {
   IStreamingSetting,
   TPlatform,
 } from './platforms';
+import { stringifyPlatformForLog } from './platforms/stringify-platform-for-log';
 import { UuidService } from './uuid';
 
 // Eventually we will support authing multiple platforms at once
@@ -84,7 +85,7 @@ export class UserService extends PersistentStatefulService<IUserServiceState> {
   validateLogin(): Promise<void> {
     if (!this.isLoggedIn()) return Promise.resolve();
 
-    console.log('validateLogin: this.platform=' + JSON.stringify(this.platform));
+    console.log('validateLogin: this.platform=' + stringifyPlatformForLog(this.platform));
     const service = getPlatformService(this.platform!.type);
     if (service && service.isLoggedIn) {
       return service
