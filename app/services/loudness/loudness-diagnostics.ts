@@ -14,6 +14,8 @@ export interface IPluginLogSummary {
   pluginLoaded: boolean;
   /** OBS が DLL を読み込めなかった (LoadLibrary failed / not loaded) */
   moduleNotLoaded: boolean;
+  /** LoadLibrary failed 行の理由 (OS のメッセージ。ロケール依存) */
+  loadError: string | null;
   /** パイプを作れずにパイプのスレッドが終わった */
   pipeCreateFailed: boolean;
   /** プラグイン側でクライアントの接続を受け付けた回数 */
@@ -27,6 +29,8 @@ export function summarizePluginLog(log: string | null | undefined): IPluginLogSu
     .filter((line) => line.includes('nair-loudness'))
     // ロケールのテキストがない警告は全プラグインに出るので除く
     .filter((line) => !line.includes('text for module'));
+  const loadErrorLine = all.find((line) => line.includes('LoadLibrary failed'));
+  const loadErrorMatch = loadErrorLine?.match(/LoadLibrary failed for '.*?':\s*(.*)$/);
   const half = MAX_LOG_LINES / 2;
   const lines = all.length > MAX_LOG_LINES ? [...all.slice(0, half), '...', ...all.slice(-half)] : all;
   return {
@@ -35,13 +39,19 @@ export function summarizePluginLog(log: string | null | undefined): IPluginLogSu
     moduleNotLoaded: all.some(
       (line) => line.includes('LoadLibrary failed') || line.includes("nair-loudness.dll' not loaded"),
     ),
+    loadError: loadErrorMatch ? loadErrorMatch[1].trim().slice(0, 200) : null,
     pipeCreateFailed: all.some((line) => line.includes('Failed to create named pipe')),
     clientConnected: all.filter((line) => line.includes('client connected')).length,
   };
 }
 
+/** nair-loudness.dll が依存する VC++ ランタイム (System32 に無いと LoadLibrary が 126 で失敗する) */
+const VC_RUNTIME_DLLS = ['VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll'] as const;
+
 export interface IPluginDiagnostics {
   dll: { exists: boolean; size?: number } | { error: string };
+  /** System32 にある VC++ ランタイム DLL の有無 (ファイル名 -> 有無) */
+  vcRuntime: Record<string, boolean> | { error: string };
   obsLog: ({ filename: string } & IPluginLogSummary) | { error: string };
 }
 
@@ -70,6 +80,14 @@ export function collectPluginDiagnostics(): IPluginDiagnostics {
     dll = { error: errorMessage(e) };
   }
 
+  let vcRuntime: IPluginDiagnostics['vcRuntime'];
+  try {
+    const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+    vcRuntime = Object.fromEntries(VC_RUNTIME_DLLS.map((name) => [name, fs.existsSync(path.join(system32, name))]));
+  } catch (e) {
+    vcRuntime = { error: errorMessage(e) };
+  }
+
   let obsLog: IPluginDiagnostics['obsLog'];
   try {
     const { filename, data } = IPCWrapper.getLatestObsLog();
@@ -78,5 +96,5 @@ export function collectPluginDiagnostics(): IPluginDiagnostics {
     obsLog = { error: errorMessage(e) };
   }
 
-  return { dll, obsLog };
+  return { dll, vcRuntime, obsLog };
 }

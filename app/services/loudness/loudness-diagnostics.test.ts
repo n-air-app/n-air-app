@@ -22,6 +22,7 @@ test('読み込めて接続を受け付けたログ', () => {
     ],
     pluginLoaded: true,
     moduleNotLoaded: false,
+    loadError: null,
     pipeCreateFailed: false,
     clientConnected: 1,
   });
@@ -36,6 +37,7 @@ test('DLL を読み込めなかったログ', () => {
   const summary = summarizePluginLog(log);
   expect(summary.pluginLoaded).toBe(false);
   expect(summary.moduleNotLoaded).toBe(true);
+  expect(summary.loadError).toBe('The specified module could not be found.');
   expect(summary.lines).toHaveLength(2);
 });
 
@@ -59,6 +61,7 @@ test('ログがなければ何もない', () => {
     lines: [],
     pluginLoaded: false,
     moduleNotLoaded: false,
+    loadError: null,
     pipeCreateFailed: false,
     clientConnected: 0,
   });
