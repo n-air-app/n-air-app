@@ -24,6 +24,7 @@
 | `NAIR_DEBUG_CRASH_HANDLER`        | `DEV_SERVER` 時にもクラッシュハンドラを有効化                                                                                                                            |
 | `NAIR_FORCE_AUTO_UPDATE`          | 非本番ビルドで自動更新を強制有効化                                                                                                                                       |
 | `NAIR_FAKE_PROGRAM`               | フェイク番組モードを有効化（`DEV_SERVER` と組み合わせて使用）                                                                                                            |
+| `NAIR_FAKE_SCHEDULE`              | フェイクモードで初期画面に表示する番組概要を選ぶ（`current` / `reserved` / `both` / `countdown`。未指定は表示なし）。`countdown` は最初の取得から29分50秒後に開始する予約番組で、開始時刻になると放送中に切り替わる（カウントダウンの見た目の確認用）。`countdown:10` のように秒数を指定でき、0になって切り替わる瞬間の確認ができる。例: `NAIR_FAKE_SCHEDULE=countdown pnpm dev` |
 | `NAIR_ENABLE_TCP_API`             | 本番ビルドで TCP API (`127.0.0.1:28194`) を有効化（`1`/`true` のみ有効）。開発ビルドでは常に有効。一般ユーザー向けには設定画面「一般」タブの「TCP API を有効にする」トグルを使用 |
 | `NAIR_UPDATE_I18N_NOT_FOUND_KEYS` | 未翻訳キーを `i18n-not-found-keys.txt` に出力                                                                                                                            |
 | `NDGR_SERVER`                     | モデレーター表示サーバー URL のオーバーライド                                                                                                                            |
@@ -151,7 +152,7 @@ NAIR_DEV_HOSTS=1 pnpm compile:production && pnpm package:internal-stable
 | `pnpm run compile:production` | 本番用ビルド（webpack production モード）                     |
 | `pnpm run watch`              | ウォッチモード（変更時に自動再ビルド）                        |
 | `pnpm start`                  | アプリ起動（バージョンに応じて stable / unstable を自動選択） |
-| `pnpm dev`                    | webpack devServer + Electron を同時起動（HMR 有効）           |
+| `pnpm dev`                    | webpack devServer を起動し、接続できるようになってから Electron を起動（HMR 有効） |
 
 ### テスト・品質
 
@@ -225,6 +226,15 @@ node --test --test-force-exit --test-concurrency=1 test-dist\test\e2e\hotkeys.js
 - キャッシュの場所は `%LOCALAPPDATA%\n-air-app\sign-cache`（`NAIR_SIGN_CACHE_DIR` で変更可）。署名し直したいときはこのディレクトリを削除してください。古いエントリは自動では消えないので、依存更新が続いて大きくなったら削除して構いません
 - ビルドログの `sign cache hit` / `sign cache stored` でキャッシュの利用状況を確認できます
 - 計測値（`package:local`、署名あり）: 初回 3分22秒 → 2回目 2分11秒（同梱 exe 21 ファイルがキャッシュから取得、約70秒短縮）
+
+### Electron 同梱 DLL の署名
+
+Electron が同梱する `ffmpeg.dll`、`dxcompiler.dll`、`vk_swiftshader.dll`、`vulkan-1.dll` は署名なしで配布されています。Smart App Control / WDAC が有効な環境では、renderer が署名なしの `ffmpeg.dll` の読み込みを拒否されて起動時に落ちることがあります（Sentry N-AIR-APP-GT1、`DelayLoad-LastError=4551`）。そこで署名時（`CERTIFICATE_SUBJECT_NAME` 設定時）は、`win.signExts: ['.dll']` で DLL も署名関数に渡してもらい、`sign-with-cache.js` で次のように絞り込んでいます。
+
+- 署名するのは **アプリ直下（メイン exe と同じフォルダ）の未署名 DLL だけ**。署名は1ファイル数秒かかるので、`resources/app.asar.unpacked` 配下（obs-studio-node など 60 個以上）や extraFiles の DLL は対象にしない
+- `d3dcompiler_47.dll` / `dxil.dll` のように署名済みの DLL は、自社の証明書で上書きしないよう署名しない（ビルドログに `skip signing: already signed`）
+- アプリ直下の DLL も署名キャッシュの対象。中身が変わるのは Electron を更新したときだけなので、通常のリリースでは署名時間は増えない
+- 署名されたかは `signtool verify /pa <ファイル>` で確認できる
 
 ---
 

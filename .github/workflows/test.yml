@@ -12,6 +12,10 @@ on:
   # workflow_dispatch だけは例外。差分判定ができないため bin のテストのみ実行する。
   workflow_dispatch:
 
+env:
+  # webpack の中で走る ESLint は lint ジョブと重複するので、CI では止めて compile を速くする
+  SKIP_WEBPACK_ESLINT: 'true'
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -19,8 +23,12 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true') }}
+      # installer も含める。build check は app でゲートしているので、含めないと electron-builder/** などだけを変えた PR で build check が走らない
+      app: ${{ github.event_name != 'workflow_dispatch' && (steps.filter.outputs.common == 'true' || steps.filter.outputs.app == 'true' || steps.filter.outputs.installer == 'true') }}
       bin: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.common == 'true' || steps.filter.outputs.bin == 'true' }}
+      # build check をリリースと同じ圧縮で作るか。electron-builder の不具合で動かないインストーラができる事故は
+      # electron-builder やその依存が変わったときに起きるので、そのときと、マージ後の push では圧縮する
+      release_installer: ${{ github.event_name == 'push' || steps.filter.outputs.installer == 'true' }}
     steps:
       - name: Checkout if push
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +57,7 @@ jobs:
               - 'nvoice/**'
               - 'obs-api/**'
               - 'test/**'
+              - 'scripts/e2e-shard-files.js'
               - 'updater/**'
               - 'vendor/**'
               - 'jest.config.js'
@@ -61,6 +70,14 @@ jobs:
               - 'bin/**/*.d.ts'
               - 'electron-builder/**'
               - 'jest.bin-config.js'
+            installer:
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.npmrc'
+              - 'electron-builder/**'
+              - 'installer.nsh'
+              - '.github/workflows/test.yml'
 
   setup-app:
     name: setup(app)
@@ -74,23 +91,40 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # 後続のジョブはそれぞれ自分で node_modules を復元するので、ここではキャッシュがあるかだけを見る。
+      # キャッシュがあるときに中身まで展開すると、それだけで40秒ほどかかり、後続のジョブ全部の開始が遅れる。
+      - name: Look up node modules cache
+        id: cache-node-modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
+          lookup-only: true
+
+      # 以降はキャッシュがないときだけ実行する
+
       - name: Configure Git to use HTTPS
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: git config --global url."https://github.com/".insteadOf "git@github.com:"
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
       - name: Install pnpm
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: corepack enable pnpm
 
       - name: Get pnpm store directory
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         shell: bash
         run: |
           echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
 
       - name: cache pnpm store
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.STORE_PATH }}
@@ -98,14 +132,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-${{ hashFiles('.node-version') }}-
 
-      - name: cache node modules
-        id: cache-node-modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'additional/additional.json', 'additional/main.mjs') }}
-
       - name: npm login
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
         run: echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" >> $env:USERPROFILE\.npmrc
 
       - name: Install dependencies
@@ -113,6 +141,13 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           PNPM_VERIFY_BUILDS: "false"
+
+      - name: Save node modules cache
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: ${{ steps.cache-node-modules.outputs.cache-primary-key }}
 
   setup-bin:
     name: setup(bin)
@@ -126,24 +161,35 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # setup(app) と同じく、キャッシュがあるかだけを見る
+      - name: Look up node modules cache(bin)
+        id: cache-node-modules-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bin/node_modules
+          key: ${{ runner.os }}-node-bin-${{ hashFiles('.node-version', 'bin/pnpm-lock.yaml') }}
+          lookup-only: true
+
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.cache-node-modules-bin.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
       - name: Install pnpm
+        if: steps.cache-node-modules-bin.outputs.cache-hit != 'true'
         run: corepack enable pnpm
-
-      - name: cache node modules(bin)
-        id: cache-node-modules-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bin/node_modules
-          key: ${{ runner.os }}-node-bin-${{ hashFiles('.node-version', 'bin/pnpm-lock.yaml') }}
 
       - name: Install dependencies
         if: steps.cache-node-modules-bin.outputs.cache-hit != 'true'
         run: pnpm install --dir bin --ignore-workspace --frozen-lockfile
+
+      - name: Save node modules cache(bin)
+        if: steps.cache-node-modules-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bin/node_modules
+          key: ${{ steps.cache-node-modules-bin.outputs.cache-primary-key }}
 
   unit_test-app:
     name: unit tests(app)
@@ -159,7 +205,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
@@ -196,7 +242,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
@@ -227,7 +273,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
@@ -269,7 +315,7 @@ jobs:
 
       - name: Set up Node.js
         if: ${{ needs.changes.outputs.app == 'true' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
@@ -289,9 +335,15 @@ jobs:
         if: ${{ needs.changes.outputs.app == 'true' }}
         run: pnpm run compile:ci
 
+      # --test-shard はファイルの並び順で分けるだけで偏るので、所要時間をもとに振り分ける
       - name: Run e2e tests
         if: ${{ needs.changes.outputs.app == 'true' }}
-        run: node bin/i18n-early-check.js && pnpm run compile-tests && node --test --test-force-exit --test-concurrency=1 --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} test-dist/test/e2e/*.js test-dist/test/api/*.js
+        shell: bash
+        run: |
+          node bin/i18n-early-check.js
+          pnpm run compile-tests
+          FILES=$(node scripts/e2e-shard-files.js ${{ matrix.shard }} ${{ strategy.job-total }})
+          node --test --test-force-exit --test-concurrency=1 $FILES
 
   build_check:
     name: build check
@@ -302,14 +354,18 @@ jobs:
       contents: read
       packages: read
     env:
-      MIN_INSTALLER_SIZE_MB: 300 # Minimum installer size in MB (adjust if needed)
+      # release_installer でないときは、アプリ本体を圧縮せずに作って時間を短くする(electron-builder/local.config.js)
+      NAIR_SKIP_INSTALLER_COMPRESSION: ${{ needs.changes.outputs.release_installer != 'true' }}
+      # Minimum installer size in MB (adjust if needed)
+      # 圧縮するときは約480MB、圧縮しないときは約1.7GB になる。どちらも実際の大きさの6割ほどを下限にする
+      MIN_INSTALLER_SIZE_MB: ${{ needs.changes.outputs.release_installer == 'true' && 300 || 1100 }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 

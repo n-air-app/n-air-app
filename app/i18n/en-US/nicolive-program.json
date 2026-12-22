@@ -1,4 +1,27 @@
 {
+  "programOverview": {
+    "current": "On air",
+    "intro": "Use this area to stream on Niconico Live.",
+    "currentFound": "A program is on air",
+    "testFound": "A program has not started yet",
+    "reservedSoon": "Your reserved program starts soon",
+    "limited": "Members only",
+    "countdown": "Starts in {time}",
+    "reserved": "Reserved program",
+    "untitled": "(Untitled)",
+    "timeRange": "{start} - {end}",
+    "reservedStart": "Starts at: {start}",
+    "start": "Starts at {start}",
+    "fetchProgram": "Get program",
+    "reservedUnavailable": "Unavailable while a program is on air",
+    "reservedUnavailableBeforeStart": "Unavailable while a program is waiting to start",
+    "create": "Create program",
+    "refresh": "Get programs",
+    "loadFailed": "Failed to get program",
+    "none": "None",
+    "retry": "Retry",
+    "dismiss": "Close"
+  },
   "errors": {
     "api": {
       "fetchProgramSchedules": {

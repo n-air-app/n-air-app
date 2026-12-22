@@ -2,7 +2,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { createCachedSigner, shouldCache, computeCacheKey } = require('./sign-with-cache');
+const {
+  createCachedSigner,
+  shouldCache,
+  computeCacheKey,
+  decideSign,
+  hasEmbeddedSignature,
+} = require('./sign-with-cache');
 
 const ARGS = ['sign', '/tr', 'http://timestamp.example', '/sha1', 'THUMBPRINT', '/fd', 'sha256'];
 
@@ -133,5 +139,93 @@ describe('shouldCache', () => {
     ['crash-handler-process.exe', true],
   ])('%s → %s', (name, expected) => {
     expect(shouldCache(path.join('dist', 'win-unpacked', name), appInfo)).toBe(expected);
+  });
+});
+
+/**
+ * 最小限の PE ヘッダを持つファイルを作る（Certificate Table のサイズだけ指定できる）。
+ * @param {{ pe32Plus?: boolean, certificateSize?: number }} [options]
+ */
+function makePe({ pe32Plus = true, certificateSize = 0 } = {}) {
+  const peOffset = 0x80;
+  const optionalHeaderOffset = peOffset + 24;
+  const dataDirectoryOffset = optionalHeaderOffset + (pe32Plus ? 112 : 96);
+  const buf = Buffer.alloc(dataDirectoryOffset + 16 * 8);
+  buf.write('MZ', 0, 'latin1');
+  buf.writeUInt32LE(peOffset, 0x3c);
+  buf.write('PE\0\0', peOffset, 'latin1');
+  buf.writeUInt16LE(pe32Plus ? 0x20b : 0x10b, optionalHeaderOffset);
+  if (certificateSize > 0) {
+    buf.writeUInt32LE(0x1000, dataDirectoryOffset + 4 * 8);
+    buf.writeUInt32LE(certificateSize, dataDirectoryOffset + 4 * 8 + 4);
+  }
+  return buf;
+}
+
+describe('hasEmbeddedSignature', () => {
+  test.each([
+    ['PE32+ 署名なし', { pe32Plus: true }, false],
+    ['PE32+ 署名あり', { pe32Plus: true, certificateSize: 0x2000 }, true],
+    ['PE32 署名なし', { pe32Plus: false }, false],
+    ['PE32 署名あり', { pe32Plus: false, certificateSize: 0x2000 }, true],
+  ])('%s', (_, options, expected) => {
+    const filePath = path.join(workDir, 'a.dll');
+    fs.writeFileSync(filePath, makePe(options));
+    expect(hasEmbeddedSignature(filePath)).toBe(expected);
+  });
+
+  test.each([
+    ['PE でないファイル', Buffer.from('not a pe file')],
+    ['途中で切れた PE', makePe().subarray(0, 0x90)],
+  ])('%s は署名なしとして扱う', (_, content) => {
+    const filePath = path.join(workDir, 'a.dll');
+    fs.writeFileSync(filePath, content);
+    expect(hasEmbeddedSignature(filePath)).toBe(false);
+  });
+});
+
+describe('decideSign', () => {
+  const appInfo = { productFilename: 'N Air' };
+
+  /** @param {string} relativePath @param {Buffer} content */
+  function put(relativePath, content) {
+    const filePath = path.join(workDir, relativePath);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, content);
+    return filePath;
+  }
+
+  beforeEach(() => {
+    put('N Air.exe', makePe());
+  });
+
+  test('アプリ直下の未署名 DLL は署名する', () => {
+    expect(decideSign(put('ffmpeg.dll', makePe()), appInfo)).toEqual({ sign: true });
+  });
+
+  test('アプリ直下でも署名済みの DLL は署名しない', () => {
+    const filePath = put('d3dcompiler_47.dll', makePe({ certificateSize: 0x2000 }));
+    expect(decideSign(filePath, appInfo)).toEqual({ sign: false, reason: 'already signed' });
+  });
+
+  test('アプリ直下以外の DLL は署名しない', () => {
+    const filePath = put(
+      path.join('resources', 'app.asar.unpacked', 'node_modules', 'obs-studio-node', 'obs.dll'),
+      makePe(),
+    );
+    expect(decideSign(filePath, appInfo)).toEqual({ sign: false, reason: 'not in app root' });
+  });
+
+  test('拡張子の大文字小文字は区別しない', () => {
+    const filePath = put(path.join('nvoice', 'UV.DLL'), makePe());
+    expect(decideSign(filePath, appInfo)).toEqual({ sign: false, reason: 'not in app root' });
+  });
+
+  test('exe は場所や署名の有無に関係なく署名する', () => {
+    const filePath = put(
+      path.join('resources', 'app.asar.unpacked', 'node_modules', 'obs-studio-node', 'obs64.exe'),
+      makePe({ certificateSize: 0x2000 }),
+    );
+    expect(decideSign(filePath, appInfo)).toEqual({ sign: true });
   });
 });

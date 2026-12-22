@@ -29,6 +29,7 @@ import {
   SceneItem,
   SceneItemFolder,
 } from './index';
+import { refreshSceneItemsCacheAfterRemove } from './scene-items-cache-workaround'; // TODO(#1579): 回避策の削除時にあわせて消す
 import { ScenesService } from './scenes';
 import { resolveTreeMove } from './tree-order';
 
@@ -308,6 +309,8 @@ export class Scene {
     const sceneItemModel = sceneItem.getModel();
     if (sceneItem.isSelected()) sceneItem.deselect();
     sceneItem.getObsSceneItem().remove();
+    // TODO(#1579): OSN 専用の暫定回避策 (issue #1613)。公式 OBS ベースのブリッジを取り込むときに削除する
+    refreshSceneItemsCacheAfterRemove(this.getObsScene());
     this.REMOVE_NODE_FROM_SCENE(sceneItemId);
     this.scenesService.itemRemoved.next(sceneItemModel);
   }

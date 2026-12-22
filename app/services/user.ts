@@ -371,7 +371,9 @@ export class UserService extends PersistentStatefulService<IUserServiceState> {
       scope.setUser({});
       scope.setExtra('platform', null);
     }
+    // extra は過去イベントとの連続性のため残し、検索用に tag も付与する
     scope.setExtra('uuid', this.uuidService.uuid);
+    scope.setTag('uuid', this.uuidService.uuid);
   }
 
   async updateStreamSettings(programId: string): Promise<IStreamingSetting> {

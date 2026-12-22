@@ -1,5 +1,12 @@
 name: Label dependency changes
 
+# fork からの PR にラベルを付けるため pull_request_target を使う。PR のコードはチェックアウト・実行しない。
+# 公開リポジトリでは pull_request_target が既定でブロックされるため、リポジトリの Actions ポリシー
+# (Settings > Actions > Rules) で次のように設定している。ファイル名を変えるときはポリシーも更新すること。
+# - このファイル: pull_request_target のみ許可
+# - それ以外の .github/workflows/*: push / pull_request / workflow_dispatch / schedule / issues のみ許可
+#   (ポリシーを1つでも作ると既定のブロックが外れるため、pull_request_target を塞ぐ目的で置いている。
+#    新しいイベントを使うワークフローを追加するときはこの許可リストに足すこと)
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
