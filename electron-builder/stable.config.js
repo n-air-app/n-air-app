@@ -30,7 +30,10 @@ const config = {
     'assets',
   ],
   detectUpdateChannel: false,
-  compression: 'store', // NSIS圧縮を無効化（ASARは既に圧縮済みのためサイズ影響なし、ビルド高速化）
+  // makensis 自身の圧縮を止める(SetCompress off)。中に入れるアプリ本体の 7z アーカイブは、
+  // 差分更新(differentialPackage、既定で有効)のために electron-builder が normal 圧縮に固定するので、
+  // この設定では圧縮が止まらない。7z アーカイブに効くのは differentialPackage: false のとき(local.config.js 参照)
+  compression: 'store',
   afterPack: async (context) => {
     const localesDir = path.join(context.appOutDir, 'locales');
     if (fs.existsSync(localesDir)) {

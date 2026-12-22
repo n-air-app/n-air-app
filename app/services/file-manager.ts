@@ -108,7 +108,9 @@ export class FileManagerService extends Service {
         }
       } catch (e) {
         if (opts.retries > 0) {
-          this.read(filePath, {
+          // 再試行で読めた内容は、再試行側がキャッシュに入れて返す。ここで結果を捨てると、
+          // 下で空の data をキャッシュに上書きして、読めたはずのファイルを空として返してしまう。
+          return this.read(filePath, {
             ...opts,
             retries: opts.retries - 1,
           });
