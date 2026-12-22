@@ -42,7 +42,13 @@ LangString failed_download 1041 "警告: Microsoft から最新の Visual C++ �
   NSISdl::download https://aka.ms/vc14/vc_redist.x64.exe "$INSTDIR\vc_redist.x64.exe"  
 
   ${If} ${FileExists} `$INSTDIR\vc_redist.x64.exe`
+    ; GetOptions で --updated が無いとエラーフラグが立ったままなので、ExecWait の前に消す
+    ClearErrors
     ExecWait '$INSTDIR\vc_redist.x64.exe /passive /norestart' $1
+    ${If} ${Errors}
+      ; 起動自体に失敗した (セキュリティソフトによるブロックなど)。この場合 $1 は不定なので上書きする
+      StrCpy $1 'launch failed'
+    ${EndIf}
 
     ; 0: 成功 / 3010: 成功(再起動が必要)
     ; 1638 (ERROR_PRODUCT_VERSION): より新しい版がインストール済み (Visual Studio 同梱版など)
