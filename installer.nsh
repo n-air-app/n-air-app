@@ -13,14 +13,14 @@
 !macroend
 
 # English
-LangString failed_install 1033 "WARNING: N Air was unable to install the latest Visual C++ Redistributable package from Microsoft."
+LangString failed_install 1033 "WARNING: N Air was unable to install the latest Visual C++ Redistributable package from Microsoft. (exit code: $1)"
 LangString require_restart 1033 "You must restart your computer to complete the installation."
 LangString failed_download 1033 "WARNING: N Air was unable to download the latest Visual C++ Redistributable package from Microsoft."
 
 # Japanese
-LangString failed_install 1041 "警告: Microsoft の最新の Visual C++ 再頒布可能パッケージのインストールができませんでした。"	
-LangString require_restart 1041 "インストールを完了するには、コンピューターを再起動してください。"	
-LangString failed_download 1041 "警告: Microsoft から最新の Visual C++ 再頒布可能パッケージをダウンロードできませんでした。"	
+LangString failed_install 1041 "警告: Microsoft の最新の Visual C++ 再頒布可能パッケージのインストールができませんでした。(終了コード: $1)"
+LangString require_restart 1041 "インストールを完了するには、コンピューターを再起動してください。"
+LangString failed_download 1041 "警告: Microsoft から最新の Visual C++ 再頒布可能パッケージをダウンロードできませんでした。"
 
 !macro customInstall
   ; --updated引数のチェック
@@ -44,10 +44,15 @@ LangString failed_download 1041 "警告: Microsoft から最新の Visual C++ �
   ${If} ${FileExists} `$INSTDIR\vc_redist.x64.exe`
     ExecWait '$INSTDIR\vc_redist.x64.exe /passive /norestart' $1
 
-    ${If} $1 != '0' 
-      ${If} $1 != '3010'
-        MessageBox MB_OK|MB_ICONEXCLAMATION "$(failed_install)"
-      ${EndIf}
+    ; 0: 成功 / 3010: 成功(再起動が必要)
+    ; 1638 (ERROR_PRODUCT_VERSION): より新しい版がインストール済み (Visual Studio 同梱版など)
+    ;   aka.ms の配布版より新しいランタイムが入っている環境で発生する。ランタイムは使えるので、警告は出さずにスキップする
+    ${If} $1 == '1638'
+      ReadRegStr $2 HKLM "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Version"
+      DetailPrint "A newer Visual C++ Redistributable is already installed (Version: $2). Skipped installation."
+    ${ElseIf} $1 != '0'
+    ${AndIf} $1 != '3010'
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(failed_install)"
     ${EndIf}
 
     # ${If} $1 == '3010'
