@@ -35,7 +35,7 @@ import { CustomcastUsageService } from '../custom-cast-usage';
 import { NVoiceCharacterUsageService } from '../nvoice-character-usage';
 import { IStreamingSetting } from '../platforms';
 import { NiconicoService } from '../platforms/niconico';
-import { stringifyPlatformForLog } from '../platforms/stringify-platform-for-log';
+import { stringifyPlatformForLog } from '../platforms/redact-for-log';
 import { SoundDetectorService } from '../sound-detector/sound-detector';
 import { SubStreamService } from '../substream/SubStreamService';
 
