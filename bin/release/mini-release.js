@@ -45,6 +45,46 @@ function eslintFix(filename) {
   executeCmd(`${eslint} --fix ${filename}`);
 }
 
+/**
+ * Sentry の release にコミットを紐づける。git push の後に呼ぶこと
+ * (Sentry は GitHub 連携でコミットを取りに行くので、push 前の HEAD は見つからない)。
+ * 失敗してもリリース自体は止めず、目立つ警告を出す。
+ * @param {object} param0
+ * @param {string} param0.version 新しい release のバージョン
+ * @param {string} param0.previousVersion 同じチャンネルの前のバージョン
+ * @param {{organization: string, project: string}} param0.sentry
+ * @param {{organization: string, repository: string}} param0.target
+ * @returns {boolean} 成功したか
+ */
+function setSentryCommits({ version, previousVersion, sentry, target }) {
+  const repo = `${target.organization}/${target.repository}`;
+  const head = executeCmd('git rev-parse HEAD', { silent: true }).stdout.trim();
+  const previous = getTagCommitId(`v${previousVersion}`);
+  // Sentry 上の「前のリリース」は作成日時順で unstable や dwango 版が挟まるため、
+  // 同じチャンネルの前のタグを明示して範囲がずれないようにする
+  const range = previous ? `${repo}@${previous}..${head}` : `${repo}@${head}`;
+  if (!previous) {
+    log(
+      colors.yellow(
+        `tag v${previousVersion} not found: setting HEAD only without a range. ` +
+          'Sentry will guess the range from its previous release (ordered by date), which may be wrong.',
+      ),
+    );
+  }
+  const cmd = `npx @sentry/cli releases --org ${sentry.organization} --project ${sentry.project} set-commits ${version} --commit "${range}"`;
+  log(`Executing: ${cmd}`);
+  const result = /** @type {sh.ExecOutputReturnValue} */ (sh.exec(cmd));
+  if (result.code !== 0) {
+    log(colors.yellow('============================================================'));
+    log(colors.yellow(`WARNING: failed to set commits to the Sentry release ${version}.`));
+    log(colors.yellow('resolve in commit will not work for this release.'));
+    log(colors.yellow(`retry manually: ${cmd}`));
+    log(colors.yellow('============================================================'));
+    return false;
+  }
+  return true;
+}
+
 async function postToSlack(message) {
   const webhookUrl = process.env.NAIR_SLACK_WEBHOOK_URL;
   if (!webhookUrl) {
@@ -231,6 +271,14 @@ async function runScript({
   eslintFix(noteFilename);
   info(`generated patch-note file: ${noteFilename}.`);
 
+  // Sentry の set-commits で範囲の始点にする、同じチャンネルの前のバージョン。
+  // 起動時に読んだ package.json ではなく、git pull と(リトライ時の)revert が済んだ今の値を使う。
+  // 失敗した版を同じバージョンで出し直すとき、起動時の値はその失敗した版自身になっていて、
+  // そのタグはこのあと HEAD に付け直すので、範囲が HEAD..HEAD になってしまう。
+  const previousVersion = JSON.parse(
+    fs.readFileSync(path.resolve(projectRoot, 'package.json'), 'utf-8'),
+  ).version;
+
   // update package.json with newVersion (without git operations)
   executeCmd(`pnpm version ${newVersion} --no-git-tag-version`);
 
@@ -301,6 +349,13 @@ async function runScript({
   executeCmd(`git push ${target.remote} ${target.branch}`);
   executeCmd(`git push ${target.remote} ${newTag}`);
   endPhase('git push');
+
+  if (!skipBuild) {
+    startPhase('Sentry set-commits');
+    info('Associating commits with the Sentry release...');
+    setSentryCommits({ version: newVersion, previousVersion, sentry, target });
+    endPhase('Sentry set-commits');
+  }
 
   info(`version: ${newVersion}`);
 
