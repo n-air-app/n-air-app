@@ -97,7 +97,11 @@ export class NamedPipeClient {
   // id はリクエスト ID
   // res は関数の戻り値
 
-  async callEx(fn: string, arg: { [name: string]: any } = {}): Promise<{ [name: string]: any }> {
+  async callEx(
+    fn: string,
+    arg: { [name: string]: any } = {},
+    timeoutMs = 1000,
+  ): Promise<{ [name: string]: any }> {
     await this.open();
 
     return new Promise((resolve, reject) => {
@@ -106,7 +110,7 @@ export class NamedPipeClient {
       const timeout = setTimeout(() => {
         this.queue.delete(id);
         reject(new Error('Request timed out'));
-      }, 1000);
+      }, timeoutMs);
 
       this.queue.set(id, { resolve, reject, timeout });
       this.client!.write(JSON.stringify({ id, fn, arg }) + '\n');
