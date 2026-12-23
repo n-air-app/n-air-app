@@ -17,7 +17,7 @@
 // - キャッシュの場所は既定で %LOCALAPPDATA%\n-air-app\sign-cache。`NAIR_SIGN_CACHE_DIR` で変更できる。
 //   キャッシュを捨てて署名し直したいときは、このディレクトリを消せばよい。
 // - 使うたびにエントリの更新日時を更新し、PRUNE_MAX_AGE_DAYS 日以上使われていないエントリ（依存を更新して
-//   不要になった古いファイルなど）と、古い形式・壊れたエントリは、ビルドごとに1回自動で掃除する。
+//   不要になった古いファイルなど）と、壊れたエントリは、ビルドごとに1回自動で掃除する。
 //
 // DLL / .node / .vvfx の署名:
 // - Electron 同梱の ffmpeg.dll などは署名なしで配布されていて、Smart App Control / WDAC が有効な環境では
@@ -35,7 +35,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-// キーの作り方やメタ情報を変えたら上げる。古い形式のエントリは掃除で消える
+// キーの作り方を変えたら上げる。古い形式のエントリは使われなくなり、期限切れで掃除される
 const CACHE_FORMAT_VERSION = 2;
 
 /** この日数使われていないキャッシュエントリは掃除で消す */
@@ -249,7 +249,7 @@ function touch(filePath) {
 
 /**
  * キャッシュの掃除。次のエントリ（と古い一時ファイル）を消す。
- * - 古い形式、メタ情報が読めない、署名済みファイルがない、のいずれかのエントリ
+ * - メタ情報が読めない、署名済みファイルがない、のいずれかのエントリ
  * - maxAgeMs 以上使われていない（メタ情報の更新日時が古い）エントリ
  * 失敗してもビルドは止めない。
  * @param {string} cacheDir
@@ -295,11 +295,10 @@ function pruneCache(cacheDir, { maxAgeMs, now = Date.now(), log }) {
     let stale;
     try {
       const metaPath = path.join(cacheDir, metaName);
-      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      // 古い形式のエントリは、即削除せず期限切れを待つ（古いコードでリリースするビルドがまだ使うため）
       stale =
-        meta.formatVersion !== CACHE_FORMAT_VERSION ||
-        !files.some((n) => n !== metaName) ||
-        now - fs.statSync(metaPath).mtimeMs > maxAgeMs;
+        !files.some((n) => n !== metaName) || now - fs.statSync(metaPath).mtimeMs > maxAgeMs;
     } catch {
       stale = true; // メタ情報がない・壊れている
     }

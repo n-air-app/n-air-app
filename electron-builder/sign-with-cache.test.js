@@ -137,9 +137,17 @@ describe('pruneCache', () => {
     expect(listFiles()).toHaveLength(2);
   });
 
-  test('古い形式・メタ情報がない・署名済みファイルがないエントリは消す', async () => {
+  test('古い形式のエントリは、期限が切れるまで消さない', () => {
     fs.mkdirSync(cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(cacheDir, 'aaa.json'), JSON.stringify({ file: 'x.exe' })); // 旧形式
+    fs.writeFileSync(path.join(cacheDir, 'old.json'), JSON.stringify({ file: 'x.exe' })); // 旧形式
+    fs.writeFileSync(path.join(cacheDir, 'old.exe'), 'signed');
+    prune();
+    expect(listFiles()).toEqual(['old.exe', 'old.json']);
+  });
+
+  test('メタ情報がない・壊れている・署名済みファイルがないエントリは消す', async () => {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'aaa.json'), '{broken');
     fs.writeFileSync(path.join(cacheDir, 'aaa.exe'), 'signed');
     fs.writeFileSync(path.join(cacheDir, 'bbb.exe'), 'orphan'); // メタ情報なし
     fs.writeFileSync(path.join(cacheDir, 'ccc.json'), JSON.stringify({ formatVersion: 2 })); // 本体なし
