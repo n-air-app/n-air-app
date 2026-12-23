@@ -214,6 +214,12 @@
       "source.fixAll.stylelint": "always"
     }
   },
+  "[c]": {
+    "editor.formatOnSave": false
+  },
+  "[cpp]": {
+    "editor.formatOnSave": false
+  },
 
   "js/ts.preferences.autoImportFileExcludePatterns": ["**/app-services.ts"],
   "js/ts.tsdk.path": "node_modules/typescript/lib",

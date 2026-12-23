@@ -1,5 +1,13 @@
 # ネイティブ依存の管理・更新
 
+## C/C++ の整形
+
+リポジトリ直下の `pnpm run format` は C/C++ も整形します。C/C++ だけを整形するには
+`pnpm run format:native` を使います。どちらも `PATH` 上の clang-format 21.x が必要です。
+対象は Git 管理下の自前コードとテスト（`common`、`obs-bridge/{src,tests}`、
+`windows-addon/{src,tests}`）です。上流プラグイン、`vendor`、生成物は対象外です。
+エディターによる差を避けるため、VS Code の C/C++ 保存時整形は無効です。
+
 ネイティブ依存やビルド済み ZIP を更新するときは、目的から編集先を選んでください。
 バージョン・取得元・コミット・サイズ・SHA256 は各 manifest を正本とし、
 実装やこの文書へ同じ値を転記しません。pnpm 管理の依存は、ルートまたは
