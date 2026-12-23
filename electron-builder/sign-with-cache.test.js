@@ -4,6 +4,7 @@ const path = require('path');
 
 const {
   createCachedSigner,
+  pruneCache,
   shouldCache,
   computeCacheKey,
   shouldSign,
@@ -22,6 +23,8 @@ async function fakeSignFile(task) {
   signCount++;
   fs.appendFileSync(task.path, `|signed#${signCount}`);
 }
+
+const sha = (content) => require('crypto').createHash('sha256').update(content).digest('hex');
 
 function makeTask(name, content, args = ARGS) {
   const filePath = path.join(workDir, name);
@@ -79,6 +82,97 @@ test('signtool の引数（証明書など）が違えば署名し直す', async
   await signer(makeTask('a.exe', 'same'));
   await signer(makeTask('a.exe', 'same', [...ARGS.slice(0, 4), 'OTHER_THUMBPRINT', ...ARGS.slice(5)]));
   expect(signCount).toBe(2);
+});
+
+test('説明文（/d、/du）だけが違うなら、チャンネルをまたいでキャッシュを共有する', async () => {
+  const signer = makeSigner();
+  await signer(makeTask('a.exe', 'same', [...ARGS, '/d', 'N Air', '/du', 'https://a.example']));
+  const task = makeTask('a.exe', 'same', [...ARGS, '/d', 'N Air 実験版']);
+  await signer(task);
+  expect(signCount).toBe(1);
+  expect(fs.readFileSync(task.path, 'utf8')).toBe('same|signed#1');
+});
+
+test('キャッシュ対象は説明文（/d、/du）を付けずに署名し、対象外は付けたまま署名する', async () => {
+  const signed = [];
+  const recordArgs = async (task) => signed.push({ args: task.computeSignToolArgs(true), task });
+  const withDescription = [...ARGS, '/d', 'N Air(社内版)', '/du', 'https://a.example'];
+  const withName = (task) => ({ ...task, name: 'N Air(社内版)', site: 'https://a.example' });
+
+  await makeSigner({ signFile: recordArgs })(withName(makeTask('a.dll', 'x', withDescription)));
+  await makeSigner({ signFile: recordArgs, isCacheable: () => false })(
+    withName(makeTask('main.exe', 'y', withDescription)),
+  );
+
+  expect(signed[0].args.join(' ')).not.toMatch(/社内版|\/du|\/d /);
+  // サブジェクト名指定の証明書では electron-builder が name / site から引数を作り直す
+  expect(signed[0].task.name).toBeUndefined();
+  expect(signed[0].task.site).toBeUndefined();
+  expect(signed[1].args).toContain('N Air(社内版)');
+  expect(signed[1].task.name).toBe('N Air(社内版)');
+});
+
+describe('pruneCache', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const prune = (now = Date.now()) => pruneCache(cacheDir, { maxAgeMs: 90 * DAY, now, log });
+  const listFiles = () => fs.readdirSync(cacheDir).sort();
+
+  test('使われているエントリは残し、長期間使われていないエントリは消す', async () => {
+    const signer = makeSigner();
+    await signer(makeTask('old.exe', 'old'));
+    await signer(makeTask('new.exe', 'new'));
+    const oldKey = computeCacheKey(sha('old'), makeTask('old.exe', 'old').computeSignToolArgs(true));
+    const past = new Date(Date.now() - 100 * DAY);
+    fs.utimesSync(path.join(cacheDir, `${oldKey}.json`), past, past);
+
+    prune();
+    expect(listFiles()).toHaveLength(2);
+    expect(listFiles().some((f) => f.startsWith(oldKey))).toBe(false);
+  });
+
+  test('キャッシュを使うと更新日時が更新され、掃除で消えない', async () => {
+    const signer = makeSigner();
+    await signer(makeTask('a.exe', 'x'));
+    const key = computeCacheKey(sha('x'), makeTask('a.exe', 'x').computeSignToolArgs(true));
+    const past = new Date(Date.now() - 100 * DAY);
+    fs.utimesSync(path.join(cacheDir, `${key}.json`), past, past);
+
+    await signer(makeTask('a.exe', 'x')); // hit
+    prune();
+    expect(listFiles()).toHaveLength(2);
+  });
+
+  test('古い形式のエントリは、期限が切れるまで消さない', () => {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'old.json'), JSON.stringify({ file: 'x.exe' })); // 旧形式
+    fs.writeFileSync(path.join(cacheDir, 'old.exe'), 'signed');
+    prune();
+    expect(listFiles()).toEqual(['old.exe', 'old.json']);
+  });
+
+  test('メタ情報がない・壊れている・署名済みファイルがないエントリは消す', async () => {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'aaa.json'), '{broken');
+    fs.writeFileSync(path.join(cacheDir, 'aaa.exe'), 'signed');
+    fs.writeFileSync(path.join(cacheDir, 'bbb.exe'), 'orphan'); // メタ情報なし
+    fs.writeFileSync(path.join(cacheDir, 'ccc.json'), JSON.stringify({ formatVersion: 2 })); // 本体なし
+    prune();
+    expect(listFiles()).toEqual([]);
+  });
+
+  test('古い一時ファイルだけ消す', () => {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'a.exe.1.tmp'), 'x');
+    fs.writeFileSync(path.join(cacheDir, 'b.exe.2.tmp'), 'x');
+    const past = new Date(Date.now() - 2 * DAY);
+    fs.utimesSync(path.join(cacheDir, 'a.exe.1.tmp'), past, past);
+    prune();
+    expect(listFiles()).toEqual(['b.exe.2.tmp']);
+  });
+
+  test('キャッシュのディレクトリがなくてもエラーにしない', () => {
+    expect(() => prune()).not.toThrow();
+  });
 });
 
 test('入力ファイルのパスが違っても、中身と引数が同じならキャッシュを使う', async () => {
@@ -233,5 +327,48 @@ describe('shouldSign', () => {
       makePe({ certificateSize: 0x2000 }),
     );
     expect(shouldSign(filePath)).toBe(true);
+  });
+});
+
+describe('sign（electron-builder から呼ばれる入口）', () => {
+  const OLD_ENV = process.env.NAIR_SIGN_CACHE_DIR;
+
+  afterEach(() => {
+    if (OLD_ENV === undefined) delete process.env.NAIR_SIGN_CACHE_DIR;
+    else process.env.NAIR_SIGN_CACHE_DIR = OLD_ENV;
+    jest.resetModules();
+    jest.dontMock('electron-builder');
+  });
+
+  test('doSign には、説明文（name / site / /d）を外した task を渡す', async () => {
+    process.env.NAIR_SIGN_CACHE_DIR = cacheDir;
+    jest.resetModules();
+    jest.doMock('electron-builder', () => ({ log: { info: jest.fn(), warn: jest.fn() } }), {
+      virtual: true,
+    });
+    const { sign } = require('./sign-with-cache');
+
+    const doSign = jest.fn(async () => {});
+    const packager = {
+      appInfo: { productFilename: 'N Air', version: '1.0.0' },
+      signingManager: { value: Promise.resolve({ doSign }) },
+    };
+    const filePath = path.join(workDir, 'obs64.exe');
+    fs.writeFileSync(filePath, 'unsigned');
+    const configuration = {
+      path: filePath,
+      cscInfo: {},
+      name: 'N Air(社内版)',
+      site: 'https://a.example',
+      computeSignToolArgs: () => [...ARGS, '/d', 'N Air(社内版)', filePath],
+    };
+
+    await sign(configuration, packager);
+
+    expect(doSign).toHaveBeenCalledTimes(1);
+    const [task] = doSign.mock.calls[0];
+    expect(task.name).toBeUndefined();
+    expect(task.site).toBeUndefined();
+    expect(task.computeSignToolArgs(true).join(' ')).not.toContain('社内版');
   });
 });
