@@ -26,20 +26,22 @@ namespace {
 using Json = Displays::Json;
 using Failure = Displays::Failure;
 
-std::string Text(const Json& value) {
-  if (!value.is_string()) throw Failure("invalid_argument", "Expected a display string");
+std::string Text(const Json &value) {
+  if (!value.is_string())
+    throw Failure("invalid_argument", "Expected a display string");
   auto result = value.get<std::string>();
-  if (result.find('\0') != std::string::npos) throw Failure("invalid_argument", "NUL is not allowed");
+  if (result.find('\0') != std::string::npos)
+    throw Failure("invalid_argument", "NUL is not allowed");
   return result;
 }
 
-uint32_t Number(const Json& value) {
+uint32_t Number(const Json &value) {
   if (!value.is_number_integer() || value.get<int64_t>() < 0 || value.get<uint64_t>() > UINT32_MAX)
     throw Failure("invalid_argument", "Expected uint32 display argument");
   return value.get<uint32_t>();
 }
 
-HWND Window(const Json& value) {
+HWND Window(const Json &value) {
   const auto text = Text(value);
   if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
     throw Failure("invalid_argument", "Expected decimal uint64 HWND");
@@ -53,7 +55,8 @@ HWND Window(const Json& value) {
   if (!address || address > std::numeric_limits<uintptr_t>::max())
     throw Failure("invalid_argument", "Invalid HWND width");
   auto hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(address));
-  if (!IsWindow(hwnd)) throw Failure("invalid_reference", "Parent HWND no longer exists");
+  if (!IsWindow(hwnd))
+    throw Failure("invalid_reference", "Parent HWND no longer exists");
   return hwnd;
 }
 
@@ -78,8 +81,12 @@ public:
       while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         if (message.hwnd == nullptr && message.message == WM_APP) {
           std::deque<std::function<void()>> tasks;
-          { std::lock_guard<std::mutex> lock(mutex_); tasks.swap(tasks_); }
-          for (auto& task : tasks) task();
+          {
+            std::lock_guard<std::mutex> lock(mutex_);
+            tasks.swap(tasks_);
+          }
+          for (auto &task : tasks)
+            task();
         } else {
           TranslateMessage(&message);
           DispatchMessageW(&message);
@@ -105,6 +112,7 @@ public:
     }
     result.get();
   }
+
 private:
   DWORD id_ = 0;
   std::thread thread_;
@@ -113,34 +121,41 @@ private:
 };
 
 LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-  if (message == WM_NCHITTEST) return HTTRANSPARENT;
-  if (message == WM_ERASEBKGND) return 1;
+  if (message == WM_NCHITTEST)
+    return HTTRANSPARENT;
+  if (message == WM_ERASEBKGND)
+    return 1;
   return DefWindowProcW(window, message, wparam, lparam);
 }
 
-[[noreturn]] void WindowFailure(const char* operation, DWORD error, HWND parent = nullptr) {
+[[noreturn]] void WindowFailure(const char *operation, DWORD error, HWND parent = nullptr) {
   DWORD parentProcess = 0;
-  if (parent) GetWindowThreadProcessId(parent, &parentProcess);
+  if (parent)
+    GetWindowThreadProcessId(parent, &parentProcess);
   const auto awareness = GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext());
   const auto parentAwareness = parent
-    ? GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(parent)) : DPI_AWARENESS_INVALID;
+                                   ? GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(parent))
+                                   : DPI_AWARENESS_INVALID;
   throw Failure("display_window_failed", std::string(operation) + " (Win32 error=" +
-    std::to_string(error) + ", thread DPI=" + std::to_string(static_cast<int>(awareness)) +
-    ", parent DPI=" + std::to_string(static_cast<int>(parentAwareness)) +
-    ", parent PID=" + std::to_string(parentProcess) + ")");
+                                             std::to_string(error) + ", thread DPI=" + std::to_string(static_cast<int>(awareness)) +
+                                             ", parent DPI=" + std::to_string(static_cast<int>(parentAwareness)) +
+                                             ", parent PID=" + std::to_string(parentProcess) + ")");
 }
 
 class ParentDpiContext {
 public:
   explicit ParentDpiContext(HWND parent) {
     const auto context = GetWindowDpiAwarenessContext(parent);
-    if (!context) WindowFailure("Cannot query parent HWND DPI context", GetLastError(), parent);
+    if (!context)
+      WindowFailure("Cannot query parent HWND DPI context", GetLastError(), parent);
     previous_ = SetThreadDpiAwarenessContext(context);
-    if (!previous_) WindowFailure("Cannot adopt parent HWND DPI context", GetLastError(), parent);
+    if (!previous_)
+      WindowFailure("Cannot adopt parent HWND DPI context", GetLastError(), parent);
   }
   ~ParentDpiContext() { SetThreadDpiAwarenessContext(previous_); }
-  ParentDpiContext(const ParentDpiContext&) = delete;
-  ParentDpiContext& operator=(const ParentDpiContext&) = delete;
+  ParentDpiContext(const ParentDpiContext &) = delete;
+  ParentDpiContext &operator=(const ParentDpiContext &) = delete;
+
 private:
   DPI_AWARENESS_CONTEXT previous_ = nullptr;
 };
@@ -148,15 +163,19 @@ private:
 void AddWindowStyle(HWND window, LONG_PTR flag) {
   SetLastError(0);
   const auto style = GetWindowLongPtrW(window, GWL_STYLE);
-  if (!style && GetLastError()) WindowFailure("Cannot read parent window style", GetLastError(), window);
-  if (style & flag) return;
+  if (!style && GetLastError())
+    WindowFailure("Cannot read parent window style", GetLastError(), window);
+  if (style & flag)
+    return;
   SetLastError(0);
   if (!SetWindowLongPtrW(window, GWL_STYLE, style | flag) && GetLastError())
     WindowFailure("Cannot configure parent window clipping", GetLastError(), window);
 }
 
 void FixChromeClipping(HWND parent) {
-  struct Context { std::exception_ptr error; } context;
+  struct Context {
+    std::exception_ptr error;
+  } context;
   EnumChildWindows(parent, [](HWND child, LPARAM value) -> BOOL {
     auto& context = *reinterpret_cast<Context*>(value);
     wchar_t name[256]{};
@@ -164,9 +183,9 @@ void FixChromeClipping(HWND parent) {
       try { AddWindowStyle(child, WS_CLIPSIBLINGS); }
       catch (...) { context.error = std::current_exception(); return FALSE; }
     }
-    return TRUE;
-  }, reinterpret_cast<LPARAM>(&context));
-  if (context.error) std::rethrow_exception(context.error);
+    return TRUE; }, reinterpret_cast<LPARAM>(&context));
+  if (context.error)
+    std::rethrow_exception(context.error);
   AddWindowStyle(parent, WS_CLIPCHILDREN);
 }
 
@@ -185,30 +204,35 @@ void RegisterWindowClass() {
 
 struct Assets {
   std::string directory;
-  gs_texture_t* font = nullptr;
-  gs_texture_t* night = nullptr;
-  gs_texture_t* day = nullptr;
+  gs_texture_t *font = nullptr;
+  gs_texture_t *night = nullptr;
+  gs_texture_t *day = nullptr;
   std::atomic<bool> dayTheme{false};
 
   explicit Assets(std::string directory) : directory(std::move(directory)) {
     if (!bridge_preview::CompleteResources(std::filesystem::u8path(this->directory))) {
       wchar_t executable[32768]{};
       const auto length = GetModuleFileNameW(nullptr, executable, 32768);
-      if (!length || length >= 32768) throw Failure("display_resource_failed", "Cannot locate preview resources");
+      if (!length || length >= 32768)
+        throw Failure("display_resource_failed", "Cannot locate preview resources");
       const auto bridgeResources = std::filesystem::path(executable).parent_path() / L"resources";
       this->directory = bridge_preview::ResourceDirectory(
-        std::filesystem::u8path(this->directory), bridgeResources).u8string();
+                            std::filesystem::u8path(this->directory), bridgeResources)
+                            .u8string();
     }
   }
   void Clear() {
     obs_enter_graphics();
-    gs_texture_destroy(font); gs_texture_destroy(night); gs_texture_destroy(day);
+    gs_texture_destroy(font);
+    gs_texture_destroy(night);
+    gs_texture_destroy(day);
     font = night = day = nullptr;
     obs_leave_graphics();
   }
   void Load() {
-    if (font) return;
-    auto path = [&](const char* name) { return (std::filesystem::u8path(directory) / name).u8string(); };
+    if (font)
+      return;
+    auto path = [&](const char *name) { return (std::filesystem::u8path(directory) / name).u8string(); };
     const auto fontPath = path("roboto.png"), nightPath = path("overflow-night-mode.png"), dayPath = path("overflow-day-mode.png");
     obs_enter_graphics();
     font = gs_texture_create_from_file(fontPath.c_str());
@@ -218,20 +242,20 @@ struct Assets {
     if (!font || !night || !day) {
       Clear();
       throw Failure("display_resource_failed", "Cannot load bridge preview PNG resources from " + directory +
-        " (roboto.png, overflow-night-mode.png, overflow-day-mode.png)");
+                                                   " (roboto.png, overflow-night-mode.png, overflow-day-mode.png)");
     }
   }
 };
 
 struct Entry {
-  WindowThread& windows;
-  Assets& assets;
+  WindowThread &windows;
+  Assets &assets;
   bool rotation = false;
   HWND window = nullptr;
-  obs_display_t* display = nullptr;
-  obs_source_t* source = nullptr;
-  bridge_obs::VideoInfo* canvas = nullptr;
-  bridge_obs::VideoInfo* detachedCanvas = nullptr;
+  obs_display_t *display = nullptr;
+  obs_source_t *source = nullptr;
+  bridge_obs::VideoInfo *canvas = nullptr;
+  bridge_obs::VideoInfo *detachedCanvas = nullptr;
   bool sourceShowing = false;
   bool backstage = false;
   bool bottom = false;
@@ -244,10 +268,12 @@ struct Entry {
   vec4 cropColor = Color(26, 230, 168, 255);
   std::mutex mutex;
 
-  Entry(WindowThread& windows, Assets& assets) : windows(windows), assets(assets) {}
+  Entry(WindowThread &windows, Assets &assets) : windows(windows), assets(assets) {}
   ~Entry() {
-    try { Close(); }
-    catch (...) { /* Explicit destroy reports failures; unwinding must not terminate. */ }
+    try {
+      Close();
+    } catch (...) { /* Explicit destroy reports failures; unwinding must not terminate. */
+    }
   }
 
   void Close() {
@@ -259,8 +285,10 @@ struct Entry {
       display = nullptr;
     }
     if (source) {
-      if (backstage) bridge_obs::DeactivateBackstage(source);
-      if (sourceShowing) obs_source_dec_showing(source);
+      if (backstage)
+        bridge_obs::DeactivateBackstage(source);
+      if (sourceShowing)
+        obs_source_dec_showing(source);
       obs_source_release(source);
       source = nullptr;
     }
@@ -290,49 +318,65 @@ struct Entry {
     }
   }
 
-  struct Region { uint32_t sourceW, sourceH, width, height; int32_t x, y; };
+  struct Region {
+    uint32_t sourceW, sourceH, width, height;
+    int32_t x, y;
+  };
   Region Preview(uint32_t cx, uint32_t cy) const {
     uint32_t sw = source ? obs_source_get_width(source) : 0;
     uint32_t sh = source ? obs_source_get_height(source) : 0;
     bridge_obs::VideoInfo info{};
     if (sw <= 1 || sh <= 1) {
-      if (canvas) { sw = canvas->base_width; sh = canvas->base_height; }
-      else if (bridge_obs::GetVideoInfo(&info)) { sw = info.base_width; sh = info.base_height; }
+      if (canvas) {
+        sw = canvas->base_width;
+        sh = canvas->base_height;
+      } else if (bridge_obs::GetVideoInfo(&info)) {
+        sw = info.base_width;
+        sh = info.base_height;
+      }
     }
-    sw = std::max(1U, sw); sh = std::max(1U, sh);
+    sw = std::max(1U, sw);
+    sh = std::max(1U, sh);
     const auto ratio = static_cast<double>(sw) / sh;
     uint32_t pw, ph;
     if (static_cast<double>(cx) > static_cast<double>(cy) * ratio) {
-      pw = static_cast<uint32_t>(cy * ratio); ph = cy;
-    } else { pw = cx; ph = static_cast<uint32_t>(cx / ratio); }
+      pw = static_cast<uint32_t>(cy * ratio);
+      ph = cy;
+    } else {
+      pw = cx;
+      ph = static_cast<uint32_t>(cx / ratio);
+    }
     int32_t px = static_cast<int32_t>(cx / 2) - static_cast<int32_t>(pw / 2);
     int32_t py = static_cast<int32_t>(cy / 2) - static_cast<int32_t>(ph / 2);
     // OSN subtracts horizontal padding after letterboxing. Clamp, rather than
     // reproducing its unsigned underflow for hidden/tiny DOM regions.
     const auto horizontal = std::min(padding, pw / 2);
     const auto vertical = std::min(static_cast<uint64_t>(padding) * sh / sw, uint64_t(ph / 2));
-    px += static_cast<int32_t>(horizontal); py += static_cast<int32_t>(vertical);
-    pw -= horizontal * 2; ph -= static_cast<uint32_t>(vertical) * 2;
+    px += static_cast<int32_t>(horizontal);
+    py += static_cast<int32_t>(vertical);
+    pw -= horizontal * 2;
+    ph -= static_cast<uint32_t>(vertical) * 2;
     return {sw, sh, pw, ph, px, py};
   }
 
   void Position() {
     windows.Invoke([this] {
-      if (!IsWindow(window)) throw Failure("invalid_reference", "Display HWND no longer exists");
+      if (!IsWindow(window))
+        throw Failure("invalid_reference", "Display HWND no longer exists");
       ParentDpiContext dpi(window);
       if (!SetWindowPos(window, bottom ? HWND_BOTTOM : HWND_TOP, x, y,
-        static_cast<int>(width), static_cast<int>(height), SWP_NOACTIVATE | SWP_NOCOPYBITS |
-        (width && height ? SWP_SHOWWINDOW : SWP_HIDEWINDOW)))
+                        static_cast<int>(width), static_cast<int>(height), SWP_NOACTIVATE | SWP_NOCOPYBITS | (width && height ? SWP_SHOWWINDOW : SWP_HIDEWINDOW)))
         WindowFailure("Cannot position preview window", GetLastError(), GetParent(window));
     });
   }
 
-  static void Shape(gs_effect_t* effect, const vec4& color, gs_draw_mode mode,
-      const std::initializer_list<std::pair<float, float>>& points) {
+  static void Shape(gs_effect_t *effect, const vec4 &color, gs_draw_mode mode,
+                    const std::initializer_list<std::pair<float, float>> &points) {
     gs_effect_set_vec4(gs_effect_get_param_by_name(effect, "color"), &color);
     while (gs_effect_loop(effect, "Solid")) {
       gs_render_start(true);
-      for (const auto& point : points) gs_vertex2f(point.first, point.second);
+      for (const auto &point : points)
+        gs_vertex2f(point.first, point.second);
       gs_render_stop(mode);
       // gs_render_stop destroys its temporary VB without clearing the D3D11
       // current binding. Async source conversion may draw without loading a VB.
@@ -341,31 +385,33 @@ struct Entry {
   }
 
   struct Overlay {
-    Entry* entry; Region region; gs_effect_t* effect;
+    Entry *entry;
+    Region region;
+    gs_effect_t *effect;
     matrix4 parent;
     bool overflow = false;
     unsigned depth = 0;
   };
 
-  static void Label(Overlay& overlay, float x, float y, uint32_t distance) {
+  static void Label(Overlay &overlay, float x, float y, uint32_t distance) {
     const auto text = std::to_string(distance) + " px";
-    auto* effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+    auto *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
     gs_effect_set_bool(gs_effect_get_param_by_name(effect, "use_color_matrix"), false);
     gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), overlay.entry->assets.font);
     while (gs_effect_loop(effect, "Draw")) {
       gs_render_start(true);
       for (size_t index = 0; index < text.size(); ++index) {
         const auto character = text[index];
-        int cell = character >= '1' && character <= '9' ? character - '1' :
-          character == '0' ? 9 : character == 'p' ? 10 : character == 'x' ? 11 : -1;
-        if (cell < 0) continue;
+        int cell = character >= '1' && character <= '9' ? character - '1' : character == '0' ? 9
+                                                                        : character == 'p'   ? 10
+                                                                        : character == 'x'   ? 11
+                                                                                             : -1;
+        if (cell < 0)
+          continue;
         const float u = (cell % 4) * 0.25f, v = (cell / 4) * 0.25f;
         const float left = x + index * 8;
-        const std::array<std::array<float, 4>, 6> vertices{{
-          {{left, y, u, v}}, {{left + 8, y, u + 0.25f, v}}, {{left, y + 16, u, v + 0.25f}},
-          {{left + 8, y, u + 0.25f, v}}, {{left, y + 16, u, v + 0.25f}},
-          {{left + 8, y + 16, u + 0.25f, v + 0.25f}}}};
-        for (const auto& vertex : vertices) {
+        const std::array<std::array<float, 4>, 6> vertices{{{{left, y, u, v}}, {{left + 8, y, u + 0.25f, v}}, {{left, y + 16, u, v + 0.25f}}, {{left + 8, y, u + 0.25f, v}}, {{left, y + 16, u, v + 0.25f}}, {{left + 8, y + 16, u + 0.25f, v + 0.25f}}}};
+        for (const auto &vertex : vertices) {
           gs_texcoord(vertex[2], vertex[3], 0);
           gs_color(0xffa8e61a);
           gs_vertex2f(vertex[0], vertex[1]);
@@ -376,10 +422,11 @@ struct Entry {
     }
   }
 
-  static bool Selected(obs_scene_t*, obs_sceneitem_t* item, void* context) {
-    auto& overlay = *static_cast<Overlay*>(context);
+  static bool Selected(obs_scene_t *, obs_sceneitem_t *item, void *context) {
+    auto &overlay = *static_cast<Overlay *>(context);
     if (obs_sceneitem_locked(item) ||
-        (overlay.depth == 0 && bridge_obs::ItemCanvas(item) != overlay.entry->canvas)) return true;
+        (overlay.depth == 0 && bridge_obs::ItemCanvas(item) != overlay.entry->canvas))
+      return true;
     if (obs_sceneitem_is_group(item) && overlay.depth < 64) {
       auto child = overlay;
       matrix4 group;
@@ -388,30 +435,33 @@ struct Entry {
       ++child.depth;
       obs_sceneitem_group_enum_items(item, Selected, &child);
     }
-    auto* source = obs_sceneitem_get_source(item);
+    auto *source = obs_sceneitem_get_source(item);
     if (!obs_sceneitem_selected(item) || !(obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO) ||
-        (!obs_source_get_width(source) && !obs_source_get_height(source))) return true;
+        (!obs_source_get_width(source) && !obs_source_get_height(source)))
+      return true;
     matrix4 local, transform, inverse;
     obs_sceneitem_get_box_transform(item, &local);
     matrix4_mul(&transform, &local, &overlay.parent);
-    if (!matrix4_inv(&inverse, &transform)) return true;
+    if (!matrix4_inv(&inverse, &transform))
+      return true;
     std::array<vec3, 4> world{}, corners{};
     const std::array<std::pair<float, float>, 4> coordinates{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
     for (size_t index = 0; index < corners.size(); ++index) {
       vec3 point;
       vec3_set(&point, coordinates[index].first, coordinates[index].second, 0);
       vec3_transform(&world[index], &point, &transform);
-      if (!std::isfinite(world[index].x) || !std::isfinite(world[index].y)) return true;
+      if (!std::isfinite(world[index].x) || !std::isfinite(world[index].y))
+        return true;
       corners[index] = world[index];
       corners[index].x = overlay.region.x + world[index].x * overlay.region.width / overlay.region.sourceW;
       corners[index].y = overlay.region.y + world[index].y * overlay.region.height / overlay.region.sourceH;
     }
     if (overlay.overflow) {
-      auto* effect = obs_get_base_effect(OBS_EFFECT_REPEAT);
-      auto* texture = overlay.entry->assets.dayTheme ? overlay.entry->assets.day : overlay.entry->assets.night;
+      auto *effect = obs_get_base_effect(OBS_EFFECT_REPEAT);
+      auto *texture = overlay.entry->assets.dayTheme ? overlay.entry->assets.day : overlay.entry->assets.night;
       vec2 scale;
       vec2_set(&scale, std::hypot(transform.x.x, transform.x.y) / 96,
-        std::hypot(transform.y.x, transform.y.y) / 96);
+               std::hypot(transform.y.x, transform.y.y) / 96);
       gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), texture);
       gs_effect_set_vec2(gs_effect_get_param_by_name(effect, "scale"), &scale);
       while (gs_effect_loop(effect, "Draw")) {
@@ -430,9 +480,13 @@ struct Entry {
     obs_sceneitem_get_crop(item, &crop);
     const std::array<bool, 4> cropped{{crop.top != 0, crop.right != 0, crop.bottom != 0, crop.left != 0}};
     vec3 center{};
-    for (const auto& point : corners) { center.x += point.x / 4; center.y += point.y / 4; }
+    for (const auto &point : corners) {
+      center.x += point.x / 4;
+      center.y += point.y / 4;
+    }
     for (size_t index = 0; index < corners.size(); ++index) {
-      const auto& a = corners[index]; const auto& b = corners[(index + 1) % 4];
+      const auto &a = corners[index];
+      const auto &b = corners[(index + 1) % 4];
       const float length = std::hypot(b.x - a.x, b.y - a.y);
       if (cropped[index] && length > 0) {
         const float nx = -(b.y - a.y) / length * 5, ny = (b.x - a.x) / length * 5;
@@ -441,22 +495,24 @@ struct Entry {
           const float x1 = a.x + (b.x - a.x) * offset / length, y1 = a.y + (b.y - a.y) * offset / length;
           const float x2 = a.x + (b.x - a.x) * end / length, y2 = a.y + (b.y - a.y) * end / length;
           Shape(overlay.effect, overlay.entry->cropColor, GS_TRISTRIP,
-            {{x1, y1}, {x2, y2}, {x1 + nx, y1 + ny}, {x2 + nx, y2 + ny}});
+                {{x1, y1}, {x2, y2}, {x1 + nx, y1 + ny}, {x2 + nx, y2 + ny}});
         }
-      } else Shape(overlay.effect, color, GS_LINES, {{a.x, a.y}, {b.x, b.y}});
+      } else
+        Shape(overlay.effect, color, GS_LINES, {{a.x, a.y}, {b.x, b.y}});
       for (const auto fraction : {0.0f, 0.5f}) {
         const float x = a.x + (b.x - a.x) * fraction, y = a.y + (b.y - a.y) * fraction;
         Shape(overlay.effect, Color(255, 255, 255, 255), GS_TRISTRIP,
-          {{x - 5, y - 5}, {x + 5, y - 5}, {x - 5, y + 5}, {x + 5, y + 5}});
+              {{x - 5, y - 5}, {x + 5, y - 5}, {x - 5, y + 5}, {x + 5, y + 5}});
         Shape(overlay.effect, Color(126, 126, 126, 255), GS_LINESTRIP,
-          {{x - 5, y - 5}, {x + 5, y - 5}, {x + 5, y + 5}, {x - 5, y + 5}, {x - 5, y - 5}});
+              {{x - 5, y - 5}, {x + 5, y - 5}, {x + 5, y + 5}, {x - 5, y + 5}, {x - 5, y - 5}});
       }
       if (overlay.entry->guides) {
         const float x = (a.x + b.x) / 2, y = (a.y + b.y) / 2;
         const float dx = x - center.x, dy = y - center.y;
         const float worldX = (world[index].x + world[(index + 1) % 4].x) / 2;
         const float worldY = (world[index].y + world[(index + 1) % 4].y) / 2;
-        if (std::hypot(dx, dy) == 0) continue;
+        if (std::hypot(dx, dy) == 0)
+          continue;
         // Fixed OSN chooses a cardinal outward ray; the 45-degree special case
         // biases the classification to avoid diagonal-edge ambiguity.
         const float rotation = obs_sceneitem_get_rot(item);
@@ -473,7 +529,7 @@ struct Entry {
           distance = topDot > 0 ? worldY : overlay.region.sourceH - worldY;
         }
         gs_rect clip{overlay.region.x, overlay.region.y, static_cast<int>(overlay.region.width),
-          static_cast<int>(overlay.region.height)};
+                     static_cast<int>(overlay.region.height)};
         gs_set_scissor_rect(&clip);
         Shape(overlay.effect, color, GS_LINES, {{x, y}, {targetX, targetY}});
         gs_set_scissor_rect(nullptr);
@@ -483,7 +539,7 @@ struct Entry {
           const float labelWidth = (std::to_string(labelDistance).size() + 3) * 8;
           if ((horizontal && std::abs(targetX - x) > 32) || (!horizontal && std::abs(targetY - y) > 32))
             Label(overlay, horizontal ? (x + targetX) / 2 - labelWidth / 2 : x + 15,
-              horizontal ? y - 16 : (y + targetY) / 2 - 8, labelDistance);
+                  horizontal ? y - 16 : (y + targetY) / 2 - 8, labelDistance);
         }
       }
     }
@@ -496,37 +552,42 @@ struct Entry {
         for (int index = 0; index < 40; ++index) {
           const float a = index * 6.2831853f / 40, b = (index + 1) * 6.2831853f / 40;
           Shape(overlay.effect, color, GS_TRIS,
-            {{hx, hy}, {hx + std::cos(a) * 7.5f, hy + std::sin(a) * 7.5f},
-            {hx + std::cos(b) * 7.5f, hy + std::sin(b) * 7.5f}});
+                {{hx, hy}, {hx + std::cos(a) * 7.5f, hy + std::sin(a) * 7.5f}, {hx + std::cos(b) * 7.5f, hy + std::sin(b) * 7.5f}});
         }
       }
     }
     return true;
   }
 
-  static void Draw(void* context, uint32_t cx, uint32_t cy) {
-    auto& entry = *static_cast<Entry*>(context);
+  static void Draw(void *context, uint32_t cx, uint32_t cy) {
+    auto &entry = *static_cast<Entry *>(context);
     std::lock_guard<std::mutex> lock(entry.mutex);
-    if (!cx || !cy || entry.detachedCanvas) return;
+    if (!cx || !cy || entry.detachedCanvas)
+      return;
     const auto region = entry.Preview(cx, cy);
-    gs_viewport_push(); gs_projection_push(); gs_matrix_push(); gs_blend_state_push();
+    gs_viewport_push();
+    gs_projection_push();
+    gs_matrix_push();
+    gs_blend_state_push();
     const auto oldCanvas = bridge_obs::RenderingCanvas();
     const auto oldMode = bridge_obs::GetRenderingMode();
-    if (entry.canvas) bridge_obs::SetRenderingCanvas(entry.canvas);
+    if (entry.canvas)
+      bridge_obs::SetRenderingCanvas(entry.canvas);
     gs_matrix_identity();
     gs_reset_blend_state();
     gs_clear(GS_CLEAR_COLOR, &entry.paddingColor, 1, 0);
     if (region.width && region.height) {
-      obs_source_t* ui = nullptr;
+      obs_source_t *ui = nullptr;
       if (entry.drawUI) {
         ui = entry.source ? obs_source_get_ref(entry.source) : obs_get_output_source(0);
         if (ui && obs_source_get_type(ui) == OBS_SOURCE_TYPE_TRANSITION) {
-          auto* active = obs_transition_get_active_source(ui);
-          obs_source_release(ui); ui = active;
+          auto *active = obs_transition_get_active_source(ui);
+          obs_source_release(ui);
+          ui = active;
         }
       }
-      auto* scene = ui ? obs_scene_from_source(ui) : nullptr;
-      auto* solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+      auto *scene = ui ? obs_scene_from_source(ui) : nullptr;
+      auto *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
       Overlay overlay{&entry, region, solid};
       matrix4_identity(&overlay.parent);
       if (scene) {
@@ -539,8 +600,7 @@ struct Entry {
       gs_set_viewport(region.x, region.y, region.width, region.height);
       gs_ortho(0, static_cast<float>(region.sourceW), 0, static_cast<float>(region.sourceH), -100, 100);
       Shape(solid, Color(0, 0, 0, 255), GS_TRISTRIP,
-        {{0, 0}, {static_cast<float>(region.sourceW), 0}, {0, static_cast<float>(region.sourceH)},
-        {static_cast<float>(region.sourceW), static_cast<float>(region.sourceH)}});
+            {{0, 0}, {static_cast<float>(region.sourceW), 0}, {0, static_cast<float>(region.sourceH)}, {static_cast<float>(region.sourceW), static_cast<float>(region.sourceH)}});
       if (entry.source) {
         if (bridge_obs::MultipleRendering() && obs_source_get_type(entry.source) == OBS_SOURCE_TYPE_TRANSITION)
           bridge_obs::SetRenderingMode(entry.mode);
@@ -557,7 +617,10 @@ struct Entry {
     }
     bridge_obs::SetRenderingMode(oldMode);
     bridge_obs::SetRenderingCanvas(oldCanvas);
-    gs_blend_state_pop(); gs_matrix_pop(); gs_projection_pop(); gs_viewport_pop();
+    gs_blend_state_pop();
+    gs_matrix_pop();
+    gs_projection_pop();
+    gs_viewport_pop();
   }
 };
 } // namespace
@@ -572,14 +635,18 @@ struct Displays::Impl {
 
 Displays::Displays(std::string resourceDirectory) : impl_(std::make_unique<Impl>(std::move(resourceDirectory))) {}
 Displays::~Displays() {
-  try { Stop(); }
-  catch (...) { /* Member destructors perform the final best-effort cleanup. */ }
+  try {
+    Stop();
+  } catch (...) { /* Member destructors perform the final best-effort cleanup. */
+  }
 }
 
-Displays::Json Displays::Operation(const std::string& operation, const Json& args, bridge_obs::VideoInfo* canvas) {
-  if (impl_->stopped) throw Failure("session_closed", "Displays are stopped");
+Displays::Json Displays::Operation(const std::string &operation, const Json &args, bridge_obs::VideoInfo *canvas) {
+  if (impl_->stopped)
+    throw Failure("session_closed", "Displays are stopped");
   if (operation == "display.setDayTheme") {
-    if (!args.at(0).is_boolean()) throw Failure("invalid_argument", "Expected boolean theme");
+    if (!args.at(0).is_boolean())
+      throw Failure("invalid_argument", "Expected boolean theme");
     impl_->assets.dayTheme.store(args.at(0).get<bool>());
     return nullptr;
   }
@@ -587,20 +654,26 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
     const bool preview = operation == "display.createSourcePreview";
     const auto parent = Window(args.at(0));
     const auto key = Text(args.at(preview ? 2 : 1));
-    if (impl_->entries.count(key)) throw Failure("duplicate_key", "Duplicate key provided to createDisplay");
-    if (!args.at(4).is_null() && !canvas) throw Failure("invalid_reference", "Video canvas no longer exists");
-    if (!obs_get_video()) throw Failure("not_initialized", "Video must be initialized before creating a display");
+    if (impl_->entries.count(key))
+      throw Failure("duplicate_key", "Duplicate key provided to createDisplay");
+    if (!args.at(4).is_null() && !canvas)
+      throw Failure("invalid_reference", "Video canvas no longer exists");
+    if (!obs_get_video())
+      throw Failure("not_initialized", "Video must be initialized before creating a display");
     impl_->assets.Load();
     auto entry = std::make_unique<Entry>(impl_->windows, impl_->assets);
     entry->canvas = canvas;
     entry->bottom = args.at(3).get<bool>();
     if (preview) {
       entry->source = obs_get_source_by_name(Text(args.at(1)).c_str());
-      if (!entry->source) throw Failure("invalid_reference", "Preview source does not exist");
+      if (!entry->source)
+        throw Failure("invalid_reference", "Preview source does not exist");
       bridge_obs::ValidateSourcePreview(entry->source);
-      obs_source_inc_showing(entry->source); entry->sourceShowing = true;
+      obs_source_inc_showing(entry->source);
+      entry->sourceShowing = true;
       if (obs_source_get_type(entry->source) == OBS_SOURCE_TYPE_SCENE) {
-        bridge_obs::ActivateBackstage(entry->source); entry->backstage = true;
+        bridge_obs::ActivateBackstage(entry->source);
+        entry->backstage = true;
       }
     } else {
       const auto mode = args.at(2).get<int32_t>();
@@ -608,22 +681,25 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
     }
     RegisterWindowClass();
     impl_->windows.Invoke([&] {
-      if (!IsWindow(parent)) throw Failure("invalid_reference", "Parent HWND no longer exists");
+      if (!IsWindow(parent))
+        throw Failure("invalid_reference", "Parent HWND no longer exists");
       ParentDpiContext dpi(parent);
       FixChromeClipping(parent);
       // Match OSN: a layered popup can be created without the Windows 8 child-layered
       // compatibility manifest, then attached to Electron's cross-process HWND.
       SetLastError(0);
       entry->window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
-        L"NAirObsBridgeDisplay", L"N Air Preview", WS_POPUP | WS_CLIPSIBLINGS, 0, 0, 0, 0,
-        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
-      if (!entry->window) WindowFailure("Cannot create preview popup HWND", GetLastError(), parent);
+                                      L"NAirObsBridgeDisplay", L"N Air Preview", WS_POPUP | WS_CLIPSIBLINGS, 0, 0, 0, 0,
+                                      nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+      if (!entry->window)
+        WindowFailure("Cannot create preview popup HWND", GetLastError(), parent);
       if (!SetLayeredWindowAttributes(entry->window, 0, 255, LWA_ALPHA))
         WindowFailure("Cannot configure preview HWND transparency", GetLastError(), parent);
       SetLastError(0);
       if (!SetParent(entry->window, parent)) {
         const auto error = GetLastError();
-        if (error) WindowFailure("Cannot attach preview HWND to parent", error, parent);
+        if (error)
+          WindowFailure("Cannot attach preview HWND to parent", error, parent);
       }
       SetLastError(0);
       if (!SetWindowLongPtrW(entry->window, GWL_STYLE, WS_CHILD | WS_CLIPSIBLINGS) && GetLastError())
@@ -633,7 +709,7 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
       if (GetAncestor(entry->window, GA_PARENT) != parent || GetParent(entry->window) != parent)
         WindowFailure("Preview child HWND parent does not match", ERROR_INVALID_WINDOW_HANDLE, parent);
       if (!SetWindowPos(entry->window, nullptr, 0, 0, 0, 0,
-          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED))
         WindowFailure("Cannot apply preview child HWND style", GetLastError(), parent);
     });
     gs_init_data graphics{};
@@ -643,7 +719,8 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
     graphics.zsformat = GS_ZS_NONE;
     graphics.num_backbuffers = 1;
     entry->display = obs_display_create(&graphics, 0);
-    if (!entry->display) throw Failure("display_create_failed", "Cannot create libobs display");
+    if (!entry->display)
+      throw Failure("display_create_failed", "Cannot create libobs display");
     obs_display_set_enabled(entry->display, false);
     obs_display_add_draw_callback(entry->display, Entry::Draw, entry.get());
     impl_->entries.emplace(key, std::move(entry));
@@ -651,8 +728,9 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
   }
   const auto key = Text(args.at(0));
   auto found = impl_->entries.find(key);
-  if (found == impl_->entries.end()) throw Failure("invalid_reference", "Display key is not valid");
-  auto& entry = *found->second;
+  if (found == impl_->entries.end())
+    throw Failure("invalid_reference", "Display key is not valid");
+  auto &entry = *found->second;
   if (operation == "display.destroy") {
     entry.Close();
     impl_->entries.erase(found);
@@ -660,38 +738,59 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
   }
   if (operation == "display.resize") {
     const auto width = Number(args.at(1)), height = Number(args.at(2));
-    if (width > INT32_MAX || height > INT32_MAX) throw Failure("invalid_argument", "Display size exceeds Win32 range");
-    { std::lock_guard<std::mutex> lock(entry.mutex); entry.width = width; entry.height = height; }
+    if (width > INT32_MAX || height > INT32_MAX)
+      throw Failure("invalid_argument", "Display size exceeds Win32 range");
+    {
+      std::lock_guard<std::mutex> lock(entry.mutex);
+      entry.width = width;
+      entry.height = height;
+    }
     entry.Position();
     obs_display_set_enabled(entry.display, !entry.detachedCanvas && width != 0 && height != 0);
     obs_display_resize(entry.display, std::max(1U, width), std::max(1U, height));
     return nullptr;
   }
   if (operation == "display.move") {
-    entry.x = static_cast<int32_t>(Number(args.at(1))); entry.y = static_cast<int32_t>(Number(args.at(2)));
-    entry.Position(); return nullptr;
+    entry.x = static_cast<int32_t>(Number(args.at(1)));
+    entry.y = static_cast<int32_t>(Number(args.at(2)));
+    entry.Position();
+    return nullptr;
   }
-  if (operation == "display.createIOSurface") throw Failure("not_implemented", "IOSurface is macOS-only");
+  if (operation == "display.createIOSurface")
+    throw Failure("not_implemented", "IOSurface is macOS-only");
   std::lock_guard<std::mutex> lock(entry.mutex);
   if (operation == "display.getPreviewOffset" || operation == "display.getPreviewSize") {
     const auto region = entry.Preview(entry.width, entry.height);
-    if (operation == "display.getPreviewOffset") return {{"x", region.x}, {"y", region.y}};
+    if (operation == "display.getPreviewOffset")
+      return {{"x", region.x}, {"y", region.y}};
     return {{"width", region.width}, {"height", region.height}};
   }
-  if (operation == "display.setPaddingSize") { entry.padding = Number(args.at(1)); return nullptr; }
+  if (operation == "display.setPaddingSize") {
+    entry.padding = Number(args.at(1));
+    return nullptr;
+  }
   if (operation == "display.setPaddingColor" || operation == "display.setCropOutlineColor") {
     const auto r = static_cast<uint8_t>(Number(args.at(1))), g = static_cast<uint8_t>(Number(args.at(2)));
     const auto b = static_cast<uint8_t>(Number(args.at(3)));
     auto a = Number(args.at(4));
     // Preserve OSN server's unusual padding alpha conversion (default 255 -> 1).
-    a = a == 0 ? 255 : operation == "display.setPaddingColor" ? a * 255U : a;
+    a = a == 0 ? 255 : operation == "display.setPaddingColor" ? a * 255U
+                                                              : a;
     auto color = Color(r, g, b, static_cast<uint8_t>(a));
-    if (operation == "display.setPaddingColor") entry.paddingColor = color;
-    else entry.cropColor = color;
+    if (operation == "display.setPaddingColor")
+      entry.paddingColor = color;
+    else
+      entry.cropColor = color;
     return nullptr;
   }
-  if (operation == "display.setShouldDrawUI") { entry.drawUI = args.at(1).get<bool>(); return nullptr; }
-  if (operation == "display.setDrawGuideLines") { entry.guides = args.at(1).get<bool>(); return nullptr; }
+  if (operation == "display.setShouldDrawUI") {
+    entry.drawUI = args.at(1).get<bool>();
+    return nullptr;
+  }
+  if (operation == "display.setDrawGuideLines") {
+    entry.guides = args.at(1).get<bool>();
+    return nullptr;
+  }
   if (operation == "display.setDrawRotationHandle") {
     entry.rotation = args.at(1).get<bool>();
     return nullptr;
@@ -699,10 +798,11 @@ Displays::Json Displays::Operation(const std::string& operation, const Json& arg
   throw Failure("not_implemented", "Display operation is not implemented");
 }
 
-void Displays::DetachCanvas(bridge_obs::VideoInfo* canvas) {
-  if (!canvas) return;
-  for (auto& pair : impl_->entries) {
-    auto& entry = *pair.second;
+void Displays::DetachCanvas(bridge_obs::VideoInfo *canvas) {
+  if (!canvas)
+    return;
+  for (auto &pair : impl_->entries) {
+    auto &entry = *pair.second;
     std::lock_guard<std::mutex> lock(entry.mutex);
     if (entry.canvas == canvas) {
       entry.canvas = nullptr;
@@ -712,10 +812,11 @@ void Displays::DetachCanvas(bridge_obs::VideoInfo* canvas) {
   }
 }
 
-void Displays::RestoreCanvas(bridge_obs::VideoInfo* canvas) {
-  if (!canvas) return;
-  for (auto& pair : impl_->entries) {
-    auto& entry = *pair.second;
+void Displays::RestoreCanvas(bridge_obs::VideoInfo *canvas) {
+  if (!canvas)
+    return;
+  for (auto &pair : impl_->entries) {
+    auto &entry = *pair.second;
     std::lock_guard<std::mutex> lock(entry.mutex);
     if (entry.detachedCanvas == canvas) {
       entry.canvas = canvas;
@@ -726,18 +827,22 @@ void Displays::RestoreCanvas(bridge_obs::VideoInfo* canvas) {
 }
 
 void Displays::Stop() {
-  if (!impl_ || impl_->stopped) return;
+  if (!impl_ || impl_->stopped)
+    return;
   std::exception_ptr failure;
   for (auto item = impl_->entries.begin(); item != impl_->entries.end();) {
     try {
       item->second->Close();
       item = impl_->entries.erase(item);
     } catch (...) {
-      if (!failure) failure = std::current_exception();
+      if (!failure)
+        failure = std::current_exception();
       ++item;
     }
   }
-  if (failure) std::rethrow_exception(failure);
+  if (failure)
+    std::rethrow_exception(failure);
   impl_->stopped = true;
-  if (impl_->assets.font || impl_->assets.night || impl_->assets.day) impl_->assets.Clear();
+  if (impl_->assets.font || impl_->assets.night || impl_->assets.day)
+    impl_->assets.Clear();
 }

@@ -12,7 +12,7 @@
 namespace bridge_source_cache {
 struct Failure : std::runtime_error {
   std::string code;
-  Failure(std::string code, const std::string& message);
+  Failure(std::string code, const std::string &message);
 };
 
 // Construct after obs_startup; Shutdown (or destroy) BEFORE obs_shutdown.
@@ -24,16 +24,16 @@ struct Failure : std::runtime_error {
 // Unregister queues disconnection on the worker; Shutdown joins all disconnections.
 // Source arguments are borrowed on entry; queued work retains its own references.
 class SourceCache {
- public:
-  using Reporter = std::function<void(const Failure&)>;
+public:
+  using Reporter = std::function<void(const Failure &)>;
   explicit SourceCache(Reporter reporter = {});
   ~SourceCache();
-  SourceCache(const SourceCache&) = delete;
-  SourceCache& operator=(const SourceCache&) = delete;
-  void Register(obs_source_t* source);
-  void Unregister(obs_source_t* source);
-  void NotifyChanged(obs_source_t* source);
-  void NotifyVisibilityChanged(obs_source_t* source);
+  SourceCache(const SourceCache &) = delete;
+  SourceCache &operator=(const SourceCache &) = delete;
+  void Register(obs_source_t *source);
+  void Unregister(obs_source_t *source);
+  void NotifyChanged(obs_source_t *source);
+  void NotifyVisibilityChanged(obs_source_t *source);
   void Reevaluate(bool enabled);
   // Throw one queued failure (consumed), or return when no failure is pending.
   void CheckFailure();
@@ -46,7 +46,8 @@ class SourceCache {
   // Idempotent; cancels polling, disables managed caches, releases refs and joins.
   // Do not call from Reporter; Reporter must not block or touch backend config.
   void Shutdown();
- private:
+
+private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

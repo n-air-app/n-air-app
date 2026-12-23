@@ -5,7 +5,8 @@
 
 using namespace nair_windows;
 void Expect(bool condition, const char *description) {
-  if (!condition) throw std::runtime_error(description);
+  if (!condition)
+    throw std::runtime_error(description);
 }
 int main() {
   try {
@@ -13,11 +14,7 @@ int main() {
     Expect(VirtualKey("Numpad9") == VK_NUMPAD9 && VirtualKey("F24") == VK_F24, "numpad/functions");
     Expect(VirtualKey("OSLeft") == VK_LWIN && VirtualKey("OSRight") == VK_RWIN, "old OS aliases");
     Expect(VirtualKey("MediaPlayPause") == VK_MEDIA_PLAY_PAUSE, "media keys");
-    Expect(VirtualKey("LeftMouseButton") == VK_LBUTTON
-      && VirtualKey("RightMouseButton") == VK_RBUTTON
-      && VirtualKey("MiddleMouseButton") == VK_MBUTTON
-      && VirtualKey("X1MouseButton") == VK_XBUTTON1
-      && VirtualKey("X2MouseButton") == VK_XBUTTON2, "saved mouse aliases");
+    Expect(VirtualKey("LeftMouseButton") == VK_LBUTTON && VirtualKey("RightMouseButton") == VK_RBUTTON && VirtualKey("MiddleMouseButton") == VK_MBUTTON && VirtualKey("X1MouseButton") == VK_XBUTTON1 && VirtualKey("X2MouseButton") == VK_XBUTTON2, "saved mouse aliases");
     Expect(VirtualKey("unknown") == 0 && VirtualKey("F0") == 0 && VirtualKey("Keya") == 0, "unknown key");
     Snapshot input{};
     BindingState down{'A', Ctrl, Event::Down};
@@ -52,7 +49,8 @@ int main() {
     input['A'] = false;
     step(false, true);
     input['A'] = true;
-    down.Reset(); up.Reset();
+    down.Reset();
+    up.Reset();
     step(false, false); // Held keys on restart are not new presses.
     input['A'] = false;
     step(false, false);

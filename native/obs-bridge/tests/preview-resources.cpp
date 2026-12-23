@@ -19,13 +19,13 @@ int main() {
   assert(!CompleteResources(runtime));
   assert(ResourceDirectory(runtime, bridge) == runtime);
   assert(ResourceDirectory({}, bridge) == bridge);
-  for (const auto* name : {"roboto.png", "overflow-night-mode.png", "overflow-day-mode.png"})
+  for (const auto *name : {"roboto.png", "overflow-night-mode.png", "overflow-day-mode.png"})
     std::ofstream(bridge / name).put('x');
   assert(CompleteResources(bridge));
   assert(ResourceDirectory(runtime, bridge) == bridge);
   std::ofstream(runtime / "roboto.png").put('x');
   assert(ResourceDirectory(runtime, bridge) == bridge);
-  for (const auto* name : {"overflow-night-mode.png", "overflow-day-mode.png"})
+  for (const auto *name : {"overflow-night-mode.png", "overflow-day-mode.png"})
     std::ofstream(runtime / name).put('x');
   assert(ResourceDirectory(runtime, bridge) == runtime);
 }

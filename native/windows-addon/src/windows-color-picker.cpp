@@ -10,7 +10,8 @@ thread_local ColorPicker *current_picker = nullptr;
 std::atomic<bool> desktop_owned{false};
 constexpr wchar_t preview_class[] = L"NairWindowsColorPreview";
 void Require(bool value, const char *message) {
-  if (!value) throw std::runtime_error(message);
+  if (!value)
+    throw std::runtime_error(message);
 }
 }
 
@@ -24,8 +25,10 @@ RECT PickerPreviewBounds(POINT cursor, RECT work, int width, int height) {
   const LONG h = std::min<LONG>(height, work.bottom - work.top);
   LONG x = cursor.x + 20;
   LONG y = cursor.y + 20;
-  if (x + w > work.right) x = cursor.x - w - 20;
-  if (y + h > work.bottom) y = cursor.y - h - 20;
+  if (x + w > work.right)
+    x = cursor.x - w - 20;
+  if (y + h > work.bottom)
+    y = cursor.y - h - 20;
   x = std::clamp(x, work.left, work.right - w);
   y = std::clamp(y, work.top, work.bottom - h);
   return {x, y, x + w, y + h};
@@ -33,7 +36,8 @@ RECT PickerPreviewBounds(POINT cursor, RECT work, int width, int height) {
 bool PickerInput::Mouse(UINT message, bool &finish) {
   finish = false;
   if (held) {
-    if (message == WM_LBUTTONUP) held = false;
+    if (message == WM_LBUTTONUP)
+      held = false;
     return false;
   }
   if (message == WM_LBUTTONDOWN && !complete) {
@@ -49,7 +53,8 @@ bool PickerInput::Mouse(UINT message, bool &finish) {
 }
 bool PickerInput::Keyboard(UINT message, DWORD key, bool &finish) {
   finish = false;
-  if (key != VK_ESCAPE) return false;
+  if (key != VK_ESCAPE)
+    return false;
   if ((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && !complete) {
     swallowing_escape = true;
     return true;
@@ -89,7 +94,8 @@ void ColorPicker::Start() {
 void ColorPicker::Stop() {
   cancelled_ = true;
   SetEvent(stop_event_);
-  if (worker_.joinable()) worker_.join();
+  if (worker_.joinable())
+    worker_.join();
 }
 void ColorPicker::Finish(PickerResult result) {
   sample_pending_ = false;
@@ -107,28 +113,41 @@ void ColorPicker::Run() noexcept {
         input_.Mouse(test_message_, finish);
         if (test_message_ == WM_LBUTTONDOWN && input_.swallowing_click)
           result_ = {"mouseClick", PickerHex(test_color_), {}};
-        if (finish) SetEvent(stop_event_);
+        if (finish)
+          SetEvent(stop_event_);
       } else if (test_message_ == WM_KEYDOWN || test_message_ == WM_KEYUP) {
         input_.Keyboard(test_message_, VK_ESCAPE, finish);
-        if (finish) Finish({"cancel", {}, {}});
+        if (finish)
+          Finish({"cancel", {}, {}});
       } else if (test_message_ == WM_APP) {
         Finish({"error", {}, "Synthetic color picker failure"});
       }
       test_message_ = 0;
     }
-  } catch (const std::exception &error) { result_ = {"error", {}, error.what()}; }
+  } catch (const std::exception &error) {
+    result_ = {"error", {}, error.what()};
+  }
 #else
-  try { RunDesktop(); }
-  catch (const std::exception &error) { result_ = {"error", {}, error.what()}; }
-  catch (...) { result_ = {"error", {}, "Windows color picker failed"}; }
+  try {
+    RunDesktop();
+  } catch (const std::exception &error) {
+    result_ = {"error", {}, error.what()};
+  } catch (...) {
+    result_ = {"error", {}, "Windows color picker failed"};
+  }
 #endif
-  if (cancelled_.load()) result_ = {"cancel", {}, {}};
-  try { completion_(std::move(result_)); } catch (...) {}
+  if (cancelled_.load())
+    result_ = {"cancel", {}, {}};
+  try {
+    completion_(std::move(result_));
+  } catch (...) {
+  }
 }
 #ifdef NAIR_WINDOWS_TEST_INPUT
 void ColorPicker::TestInput(UINT message, COLORREF color) {
   std::lock_guard<std::mutex> lock(test_mutex_);
-  if (test_message_) throw std::runtime_error("Synthetic picker input queue is full");
+  if (test_message_)
+    throw std::runtime_error("Synthetic picker input queue is full");
   test_message_ = message;
   test_color_ = color;
   SetEvent(test_event_);
@@ -145,7 +164,7 @@ namespace {
 void TestMessage(HWND preview, UINT message, WPARAM x, LPARAM y) {
   DWORD_PTR result = 0;
   Require(preview && SendMessageTimeoutW(preview, message, x, y, SMTO_ABORTIFHUNG, 3000, &result) && result == 1,
-    "Local desktop picker command timed out");
+          "Local desktop picker command timed out");
 }
 }
 void ColorPicker::TestMove(POINT point) {
@@ -160,7 +179,7 @@ void ColorPicker::TestEscape() {
 COLORREF ColorPicker::TestPreviewColor() {
   DWORD_PTR result = 0;
   Require(SendMessageTimeoutW(TestPreview(), WM_APP + 4, 0, 0, SMTO_ABORTIFHUNG, 3000, &result) != 0,
-    "Cannot query owned preview color");
+          "Cannot query owned preview color");
   return static_cast<COLORREF>(result);
 }
 #endif
@@ -191,10 +210,13 @@ void ColorPicker::UpdatePreview(POINT point) {
           "Cannot read color picker monitor bounds");
   const RECT bounds = PickerPreviewBounds(point, monitor.rcWork);
   // On pathological tiny work areas there may be no room beside the cursor.
-  if (PtInRect(&bounds, point)) { ShowWindow(preview_, SW_HIDE); return; }
+  if (PtInRect(&bounds, point)) {
+    ShowWindow(preview_, SW_HIDE);
+    return;
+  }
   Require(SetWindowPos(preview_, HWND_TOPMOST, bounds.left, bounds.top,
-    bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_SHOWWINDOW) != FALSE,
-    "Cannot position color picker preview");
+                       bounds.right - bounds.left, bounds.bottom - bounds.top, SWP_NOACTIVATE | SWP_SHOWWINDOW) != FALSE,
+          "Cannot position color picker preview");
   InvalidateRect(preview_, nullptr, FALSE);
 }
 LRESULT CALLBACK ColorPicker::MouseHook(int code, WPARAM message, LPARAM data) {
@@ -210,18 +232,23 @@ LRESULT CALLBACK ColorPicker::MouseHook(int code, WPARAM message, LPARAM data) {
         picker->selection_point_ = point;
         picker->sample_pending_ = true;
       }
-      if (finish) SetEvent(picker->stop_event_);
+      if (finish)
+        SetEvent(picker->stop_event_);
       if (message == WM_MOUSEMOVE && !picker->input_.complete && !picker->input_.swallowing_click) {
         // Do not capture pixels from inside a low-level hook: keep it fast enough
         // to avoid Windows silently removing it after LowLevelHooksTimeout.
         if (picker->crosshair_) {
-          if (!picker->changed_cursor_) picker->previous_cursor_ = GetCursor();
+          if (!picker->changed_cursor_)
+            picker->previous_cursor_ = GetCursor();
           SetCursor(picker->crosshair_);
           picker->changed_cursor_ = true;
         }
       }
-    } catch (const std::exception &error) { picker->Finish({"error", {}, error.what()}); }
-    if (suppress) return 1;
+    } catch (const std::exception &error) {
+      picker->Finish({"error", {}, error.what()});
+    }
+    if (suppress)
+      return 1;
   }
   return CallNextHookEx(nullptr, code, message, data);
 }
@@ -231,9 +258,11 @@ LRESULT CALLBACK ColorPicker::KeyboardHook(int code, WPARAM message, LPARAM data
       return CallNextHookEx(nullptr, code, message, data);
     bool finish;
     const bool suppress = current_picker->input_.Keyboard(static_cast<UINT>(message),
-      reinterpret_cast<KBDLLHOOKSTRUCT *>(data)->vkCode, finish);
-    if (finish) current_picker->Finish({"cancel", {}, {}});
-    if (suppress) return 1;
+                                                          reinterpret_cast<KBDLLHOOKSTRUCT *>(data)->vkCode, finish);
+    if (finish)
+      current_picker->Finish({"cancel", {}, {}});
+    if (suppress)
+      return 1;
   }
   return CallNextHookEx(nullptr, code, message, data);
 }
@@ -241,7 +270,10 @@ void ColorPicker::PaintPreview(HDC dc, RECT rect) {
   FillRect(dc, &rect, reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
   RECT swatch{6, 6, 40, 42};
   const HBRUSH brush = CreateSolidBrush(color_);
-  if (brush) { FillRect(dc, &swatch, brush); DeleteObject(brush); }
+  if (brush) {
+    FillRect(dc, &swatch, brush);
+    DeleteObject(brush);
+  }
   SetTextColor(dc, RGB(255, 255, 255));
   SetBkMode(dc, TRANSPARENT);
   char text[8];
@@ -251,7 +283,8 @@ void ColorPicker::PaintPreview(HDC dc, RECT rect) {
 void ColorPicker::CreatePreview() {
   HMODULE module = nullptr;
   Require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    reinterpret_cast<LPCWSTR>(&WindowProc), &module) != FALSE, "Cannot find color picker module");
+                             reinterpret_cast<LPCWSTR>(&WindowProc), &module) != FALSE,
+          "Cannot find color picker module");
   WNDCLASSEXW klass{sizeof(WNDCLASSEXW)};
   klass.lpfnWndProc = WindowProc;
   klass.hInstance = module;
@@ -261,14 +294,17 @@ void ColorPicker::CreatePreview() {
   preview_module_ = module;
   preview_class_owned_ = atom != 0;
   preview_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
-    preview_class, L"", WS_POPUP, 0, 0, 140, 48, nullptr, nullptr, module, this);
+                             preview_class, L"", WS_POPUP, 0, 0, 140, 48, nullptr, nullptr, module, this);
   Require(preview_ != nullptr, "Cannot create color picker preview");
 }
 void ColorPicker::DestroyPreview() {
 #ifdef NAIR_WINDOWS_DESKTOP_TEST
   desktop_test_preview_ = nullptr;
 #endif
-  if (preview_) { DestroyWindow(preview_); preview_ = nullptr; }
+  if (preview_) {
+    DestroyWindow(preview_);
+    preview_ = nullptr;
+  }
   if (preview_class_owned_) {
     UnregisterClassW(preview_class, preview_module_);
     preview_class_owned_ = false;
@@ -281,7 +317,8 @@ LRESULT CALLBACK ColorPicker::WindowProc(HWND window, UINT message, WPARAM wpara
   }
   auto picker = reinterpret_cast<ColorPicker *>(GetWindowLongPtrW(window, GWLP_USERDATA));
 #ifdef NAIR_WINDOWS_DESKTOP_TEST
-  if (picker && message == WM_APP + 4) return picker->color_;
+  if (picker && message == WM_APP + 4)
+    return picker->color_;
   if (picker && message >= WM_APP + 1 && message <= WM_APP + 3) {
     try {
       const POINT point{static_cast<LONG>(wparam), static_cast<LONG>(lparam)};
@@ -295,19 +332,24 @@ LRESULT CALLBACK ColorPicker::WindowProc(HWND window, UINT message, WPARAM wpara
       } else {
         picker->Finish({"cancel", {}, {}});
       }
-    } catch (const std::exception &error) { picker->Finish({"error", {}, error.what()}); }
+    } catch (const std::exception &error) {
+      picker->Finish({"error", {}, error.what()});
+    }
     return 1;
   }
 #endif
-  if (message == WM_NCHITTEST) return HTTRANSPARENT;
-  if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+  if (message == WM_NCHITTEST)
+    return HTTRANSPARENT;
+  if (message == WM_MOUSEACTIVATE)
+    return MA_NOACTIVATE;
   if ((message == WM_PAINT || message == WM_PRINTCLIENT) && picker) {
     PAINTSTRUCT paint{};
     const HDC dc = message == WM_PAINT ? BeginPaint(window, &paint) : reinterpret_cast<HDC>(wparam);
     RECT rect{};
     GetClientRect(window, &rect);
     picker->PaintPreview(dc, rect);
-    if (message == WM_PAINT) EndPaint(window, &paint);
+    if (message == WM_PAINT)
+      EndPaint(window, &paint);
     return 0;
   }
   return DefWindowProcW(window, message, wparam, lparam);
@@ -324,7 +366,8 @@ void ColorPicker::RunDesktop() {
     // Low-level hooks are dispatched on this worker's message loop.
     HMODULE module = nullptr;
     Require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-      reinterpret_cast<LPCWSTR>(&MouseHook), &module) != FALSE, "Cannot find color picker hook module");
+                               reinterpret_cast<LPCWSTR>(&MouseHook), &module) != FALSE,
+            "Cannot find color picker hook module");
     crosshair_ = LoadCursorW(nullptr, IDC_CROSS);
     mouse_hook_ = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, module, 0);
     Require(mouse_hook_ != nullptr, "Cannot install color picker mouse hook");
@@ -340,7 +383,8 @@ void ColorPicker::RunDesktop() {
 #else
       Require(GetCursorPos(&point) != FALSE, "Cannot read color picker cursor");
 #endif
-      if (!input_.swallowing_click && !input_.complete) UpdatePreview(point);
+      if (!input_.swallowing_click && !input_.complete)
+        UpdatePreview(point);
 #ifdef NAIR_WINDOWS_DESKTOP_TEST
       UpdateWindow(preview_);
       Require(SUCCEEDED(DwmFlush()), "Cannot compose owned picker preview");
@@ -350,7 +394,10 @@ void ColorPicker::RunDesktop() {
       Require(wait != WAIT_FAILED, "Color picker message wait failed");
       MSG message{};
       while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-        if (message.message == WM_QUIT) { SetEvent(stop_event_); break; }
+        if (message.message == WM_QUIT) {
+          SetEvent(stop_event_);
+          break;
+        }
         TranslateMessage(&message);
         DispatchMessageW(&message);
       }
@@ -360,19 +407,34 @@ void ColorPicker::RunDesktop() {
       }
     }
   } catch (...) {
-    if (mouse_hook_) { UnhookWindowsHookEx(mouse_hook_); mouse_hook_ = nullptr; }
-    if (keyboard_hook_) { UnhookWindowsHookEx(keyboard_hook_); keyboard_hook_ = nullptr; }
+    if (mouse_hook_) {
+      UnhookWindowsHookEx(mouse_hook_);
+      mouse_hook_ = nullptr;
+    }
+    if (keyboard_hook_) {
+      UnhookWindowsHookEx(keyboard_hook_);
+      keyboard_hook_ = nullptr;
+    }
     DestroyPreview();
-    if (changed_cursor_) SetCursor(previous_cursor_);
+    if (changed_cursor_)
+      SetCursor(previous_cursor_);
     current_picker = nullptr;
-    if (old_dpi) SetThreadDpiAwarenessContext(old_dpi);
+    if (old_dpi)
+      SetThreadDpiAwarenessContext(old_dpi);
     desktop_owned = false;
     throw;
   }
-  if (mouse_hook_) { UnhookWindowsHookEx(mouse_hook_); mouse_hook_ = nullptr; }
-  if (keyboard_hook_) { UnhookWindowsHookEx(keyboard_hook_); keyboard_hook_ = nullptr; }
+  if (mouse_hook_) {
+    UnhookWindowsHookEx(mouse_hook_);
+    mouse_hook_ = nullptr;
+  }
+  if (keyboard_hook_) {
+    UnhookWindowsHookEx(keyboard_hook_);
+    keyboard_hook_ = nullptr;
+  }
   DestroyPreview();
-  if (changed_cursor_) SetCursor(previous_cursor_);
+  if (changed_cursor_)
+    SetCursor(previous_cursor_);
   current_picker = nullptr;
   SetThreadDpiAwarenessContext(old_dpi);
   desktop_owned = false;

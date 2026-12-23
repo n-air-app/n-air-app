@@ -7,32 +7,27 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace
-{
-  void Check(bool value, const char *message)
-  {
-    if (!value)
-      throw std::runtime_error(message);
-  }
-  void *Create(obs_data_t *, obs_source_t *source) { return source; }
-  const char *Name(void *) { return "Owned audio fixture"; }
-  struct Captured
-  {
-    unsigned frames = 0;
-    bool valid = true;
-  };
-  void Capture(void *param, obs_source_t *, const audio_data *audio, bool muted)
-  {
-    auto &captured = *static_cast<Captured *>(param);
-    captured.frames += audio->frames;
-    captured.valid &= !muted;
-    for (int channel = 0; channel < 2; ++channel)
-      for (uint32_t frame = 0; frame < audio->frames; ++frame)
-        captured.valid &= std::fabs(reinterpret_cast<const float *>(audio->data[channel])[frame] - 0.125f) < 0.00001f;
-  }
+namespace {
+void Check(bool value, const char *message) {
+  if (!value)
+    throw std::runtime_error(message);
 }
-int main(int argc, char **argv)
-{
+void *Create(obs_data_t *, obs_source_t *source) { return source; }
+const char *Name(void *) { return "Owned audio fixture"; }
+struct Captured {
+  unsigned frames = 0;
+  bool valid = true;
+};
+void Capture(void *param, obs_source_t *, const audio_data *audio, bool muted) {
+  auto &captured = *static_cast<Captured *>(param);
+  captured.frames += audio->frames;
+  captured.valid &= !muted;
+  for (int channel = 0; channel < 2; ++channel)
+    for (uint32_t frame = 0; frame < audio->frames; ++frame)
+      captured.valid &= std::fabs(reinterpret_cast<const float *>(audio->data[channel])[frame] - 0.125f) < 0.00001f;
+}
+}
+int main(int argc, char **argv) {
   if (argc != 3)
     return 1;
   bridge_qt::Host qt;
@@ -43,22 +38,16 @@ int main(int argc, char **argv)
   HMODULE fixture = nullptr;
   Captured captured;
   bool capturing = false;
-  auto drain = [&]
-  {
-    if (videoReady)
-    {
-      while (obs_wait_for_destroy_queue())
-      {
+  auto drain = [&] {
+    if (videoReady) {
+      while (obs_wait_for_destroy_queue()) {
       }
-    }
-    else
-    {
+    } else {
       obs_queue_task(OBS_TASK_DESTROY, [](void *) {}, nullptr, true);
     }
     bridge_qt::Pump();
   };
-  auto cleanup = [&]
-  {
+  auto cleanup = [&] {
     if (capturing && source)
       obs_source_remove_audio_capture_callback(source, Capture, &captured);
     capturing = false;
@@ -68,20 +57,17 @@ int main(int argc, char **argv)
     filter = nullptr;
     obs_source_release(source);
     source = nullptr;
-    if (started)
-    {
+    if (started) {
       drain();
       obs_shutdown();
       started = false;
     }
-    if (fixture)
-    {
+    if (fixture) {
       FreeLibrary(fixture);
       fixture = nullptr;
     }
   };
-  try
-  {
+  try {
     const auto runtime = std::filesystem::u8path(argv[1]);
     const auto root = runtime.parent_path().parent_path();
     qt.Initialize(runtime);
@@ -157,9 +143,7 @@ int main(int argc, char **argv)
     Check(counter(5) == 1 && counter(6) == 1, "VST mains activation/deactivation differ");
     cleanup();
     return 0;
-  }
-  catch (const std::exception &error)
-  {
+  } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     cleanup();
     return 1;

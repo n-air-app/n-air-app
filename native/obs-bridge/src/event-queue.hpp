@@ -13,25 +13,29 @@
 class EventQueue {
 public:
   using Json = nlohmann::json;
-  using Publisher = std::function<bool(const Json&, const std::atomic<bool>&)>;
-  enum class Failure { None, Overflow, Publisher };
+  using Publisher = std::function<bool(const Json &, const std::atomic<bool> &)>;
+  enum class Failure { None,
+                       Overflow,
+                       Publisher };
   using FailureHandler = std::function<void(Failure)>;
   Failure GetFailure() const { return failure_.load(std::memory_order_acquire); }
   explicit EventQueue(Publisher publish, FailureHandler onFailure = {})
       : publish_(std::move(publish)), onFailure_(std::move(onFailure)), worker_([this] { Run(); }) {}
-  explicit EventQueue(std::function<bool(const Json&)> publish, FailureHandler onFailure = {})
-      : EventQueue(Publisher([publish = std::move(publish)](const Json& event, const std::atomic<bool>&) {
-          return publish(event);
-        }), std::move(onFailure)) {}
+  explicit EventQueue(std::function<bool(const Json &)> publish, FailureHandler onFailure = {})
+      : EventQueue(Publisher([publish = std::move(publish)](const Json &event, const std::atomic<bool> &) {
+                     return publish(event);
+                   }),
+                   std::move(onFailure)) {}
   ~EventQueue() { Stop(); }
-  EventQueue(const EventQueue&) = delete;
-  EventQueue& operator=(const EventQueue&) = delete;
+  EventQueue(const EventQueue &) = delete;
+  EventQueue &operator=(const EventQueue &) = delete;
 
-  bool Enqueue(const Json& event) {
+  bool Enqueue(const Json &event) {
     bool failed = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (stopped_) return false;
+      if (stopped_)
+        return false;
       if (events_.size() >= 4096) {
         failed = Fail(Failure::Overflow);
       } else {
@@ -40,7 +44,8 @@ public:
         return true;
       }
     }
-    if (failed) NotifyFailure(Failure::Overflow);
+    if (failed)
+      NotifyFailure(Failure::Overflow);
     return false;
   }
 
@@ -52,7 +57,8 @@ public:
       events_.clear();
     }
     wake_.notify_all();
-    if (!worker_.joinable()) return;
+    if (!worker_.joinable())
+      return;
     // A disconnected or undrained client must not block OBS shutdown.
     while (!exited_.load(std::memory_order_acquire)) {
       CancelSynchronousIo(worker_.native_handle());
@@ -77,8 +83,10 @@ private:
   void NotifyFailure(Failure failure) noexcept {
     // Runs outside mutex_ on the detecting thread; handlers must not destroy/join this queue.
     try {
-      if (onFailure_) onFailure_(failure);
-    } catch (...) {}
+      if (onFailure_)
+        onFailure_(failure);
+    } catch (...) {
+    }
   }
   void Run() {
     for (;;) {
@@ -86,21 +94,25 @@ private:
       {
         std::unique_lock<std::mutex> lock(mutex_);
         wake_.wait(lock, [this] { return stopped_ || !events_.empty(); });
-        if (stopped_) break;
+        if (stopped_)
+          break;
         event = std::move(events_.front());
         events_.pop_front();
       }
       bool published = false;
       try {
         published = publish_(event, cancelled_);
-      } catch (...) {}
+      } catch (...) {
+      }
       if (!published) {
         bool failed = false;
         {
           std::lock_guard<std::mutex> lock(mutex_);
-          if (!stopped_) failed = Fail(Failure::Publisher);
+          if (!stopped_)
+            failed = Fail(Failure::Publisher);
         }
-        if (failed) NotifyFailure(Failure::Publisher);
+        if (failed)
+          NotifyFailure(Failure::Publisher);
         break;
       }
     }

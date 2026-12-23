@@ -8,12 +8,15 @@
 using namespace nair_windows;
 namespace {
 void Verify(bool value, const char *message) {
-  if (!value) throw std::runtime_error(message);
+  if (!value)
+    throw std::runtime_error(message);
 }
 constexpr wchar_t fixture_class[] = L"NairColorPickerOwnedDesktopFixture";
 LRESULT CALLBACK FixtureProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-  if (message == WM_NCHITTEST) return HTCLIENT;
-  if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+  if (message == WM_NCHITTEST)
+    return HTCLIENT;
+  if (message == WM_MOUSEACTIVATE)
+    return MA_NOACTIVATE;
   if (message == WM_PAINT) {
     PAINTSTRUCT paint{};
     HDC dc = BeginPaint(window, &paint);
@@ -31,24 +34,28 @@ struct Fixture {
   Fixture() {
     MONITORINFO monitor{sizeof(MONITORINFO)};
     Verify(GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &monitor) != FALSE,
-      "Cannot find desktop fixture monitor");
+           "Cannot find desktop fixture monitor");
     const auto work = monitor.rcWork;
     Verify(work.right - work.left >= 680 && work.bottom - work.top >= 520,
-      "Desktop fixture needs a 680x520 monitor work area");
+           "Desktop fixture needs a 680x520 monitor work area");
     POINT cursor{};
     Verify(GetCursorPos(&cursor) != FALSE, "Cannot locate cursor for safe fixture placement");
     // Select an owned patch away from the user's current cursor; never move it.
     const int width = 320;
     const int height = 220;
     RECT candidates[] = {
-      {work.left + 12, work.top + 12, work.left + 12 + width, work.top + 12 + height},
-      {work.right - 12 - width, work.bottom - 12 - height, work.right - 12, work.bottom - 12},
+        {work.left + 12, work.top + 12, work.left + 12 + width, work.top + 12 + height},
+        {work.right - 12 - width, work.bottom - 12 - height, work.right - 12, work.bottom - 12},
     };
     bool found = false;
     for (const auto candidate : candidates) {
       RECT exclusion = candidate;
       InflateRect(&exclusion, 30, 30);
-      if (!PtInRect(&exclusion, cursor)) { bounds = candidate; found = true; break; }
+      if (!PtInRect(&exclusion, cursor)) {
+        bounds = candidate;
+        found = true;
+        break;
+      }
     }
     Verify(found, "Cannot place fixture away from the current cursor");
     const HMODULE module = GetModuleHandleW(nullptr);
@@ -58,15 +65,16 @@ struct Fixture {
     klass.lpszClassName = fixture_class;
     Verify(RegisterClassExW(&klass) != 0, "Cannot register desktop fixture");
     window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
-      fixture_class, L"N Air owned picker test surface", WS_POPUP,
-      bounds.left, bounds.top, width, height, nullptr, nullptr, module, nullptr);
+                             fixture_class, L"N Air owned picker test surface", WS_POPUP,
+                             bounds.left, bounds.top, width, height, nullptr, nullptr, module, nullptr);
     Verify(window != nullptr, "Cannot create desktop fixture");
     ShowWindow(window, SW_SHOWNOACTIVATE);
     UpdateWindow(window);
     Verify(SUCCEEDED(DwmFlush()), "Cannot compose owned desktop fixture");
   }
   ~Fixture() {
-    if (window) DestroyWindow(window);
+    if (window)
+      DestroyWindow(window);
     UnregisterClassW(fixture_class, GetModuleHandleW(nullptr));
   }
 };
@@ -114,14 +122,16 @@ void VerifyPreview(HWND preview, POINT point) {
   Verify(IsWindowVisible(preview) != FALSE, "Production preview not visible");
   const auto style = GetWindowLongPtrW(preview, GWL_EXSTYLE);
   Verify((style & (WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) ==
-    (WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT), "Production preview styles");
+             (WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT),
+         "Production preview styles");
   Verify(SendMessageW(preview, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE, "Production preview focus guard");
   RECT bounds{};
   Verify(GetWindowRect(preview, &bounds) != FALSE && !PtInRect(&bounds, point), "Production preview covers selected point");
   MONITORINFO monitor{sizeof(MONITORINFO)};
   Verify(GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE, "Preview monitor");
   Verify(bounds.left >= monitor.rcWork.left && bounds.top >= monitor.rcWork.top &&
-    bounds.right <= monitor.rcWork.right && bounds.bottom <= monitor.rcWork.bottom, "Production preview outside work bounds");
+             bounds.right <= monitor.rcWork.right && bounds.bottom <= monitor.rcWork.bottom,
+         "Production preview outside work bounds");
 }
 }
 int main() {
@@ -146,7 +156,7 @@ int main() {
         Verify(PtInRect(&fixture.bounds, formerly_covered) != FALSE, "Exclusion sample outside owned fixture");
         session.picker.TestMove(formerly_covered);
         Verify(session.picker.TestPreviewColor() == RGB(255, 255, 255),
-          "Production moving preview sampled its own black background");
+               "Production moving preview sampled its own black background");
         VerifyPreview(preview, formerly_covered);
         Verify(GetWindowRect(preview, &bounds) != FALSE, "Cannot locate moved preview");
         const POINT click_under_preview{bounds.left + 2, bounds.top + 2};
@@ -154,7 +164,7 @@ int main() {
         session.picker.TestClick(click_under_preview);
         const auto event = session.Finish();
         Verify(event.event == "mouseClick" && event.hex == "#ffffff" && event.error.empty(),
-          "Production desktop GetPixel did not return the owned fixture color");
+               "Production desktop GetPixel did not return the owned fixture color");
       } else if (iteration == 1) {
         session.picker.TestEscape();
         Verify(session.Finish().event == "cancel", "Local desktop cancellation did not complete");
@@ -175,13 +185,14 @@ int main() {
       Verify(retry.Finish().hex == "#ffffff", "Desktop picker retry failed");
     }
     Verify(GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS) <= handles_before,
-      "Desktop picker leaked USER resources across sessions");
+           "Desktop picker leaked USER resources across sessions");
     Verify(GetForegroundWindow() == foreground, "Desktop fixture test changed foreground focus");
     SetThreadDpiAwarenessContext(old_dpi);
     std::puts("production desktop picker owned-fixture contracts passed");
     return 0;
   } catch (const std::exception &error) {
-    if (old_dpi) SetThreadDpiAwarenessContext(old_dpi);
+    if (old_dpi)
+      SetThreadDpiAwarenessContext(old_dpi);
     std::fprintf(stderr, "%s\n", error.what());
     return 1;
   }

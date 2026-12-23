@@ -4,7 +4,8 @@
 
 using namespace nair_windows;
 static void Verify(bool value, const char *message) {
-  if (!value) throw std::runtime_error(message);
+  if (!value)
+    throw std::runtime_error(message);
 }
 namespace nair_windows {
 struct ColorPickerPreviewTest {
@@ -17,7 +18,7 @@ struct ColorPickerPreviewTest {
     Verify(!IsWindowVisible(window), "preview starts hidden");
     const auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
     Verify((style & WS_EX_NOACTIVATE) && (style & WS_EX_TOPMOST) && (style & WS_EX_TOOLWINDOW),
-      "preview activation styles");
+           "preview activation styles");
     Verify(SendMessageW(window, WM_NCHITTEST, 0, 0) == HTTRANSPARENT, "preview hit test");
     Verify(SendMessageW(window, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE, "preview cannot activate");
     HDC dc = CreateCompatibleDC(nullptr);
@@ -52,10 +53,10 @@ int main() {
     Verify(PickerHex(RGB(255, 255, 255)) == "#ffffff", "hex lowercase");
     for (const RECT work : {RECT{-1920, -100, 0, 980}, RECT{0, 0, 1920, 1080}, RECT{1920, 0, 3840, 2160}}) {
       for (const POINT point : {POINT{work.left, work.top}, POINT{work.right - 1, work.bottom - 1},
-        POINT{(work.left + work.right) / 2, (work.top + work.bottom) / 2}}) {
+                                POINT{(work.left + work.right) / 2, (work.top + work.bottom) / 2}}) {
         const auto rect = PickerPreviewBounds(point, work);
         Verify(rect.left >= work.left && rect.top >= work.top && rect.right <= work.right && rect.bottom <= work.bottom,
-          "monitor bounds including negative coordinates");
+               "monitor bounds including negative coordinates");
         Verify(!PtInRect(&rect, point), "preview does not overlap cursor");
       }
     }

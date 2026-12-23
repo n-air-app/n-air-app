@@ -6,71 +6,59 @@
 #include <cassert>
 #include <initializer_list>
 
-namespace
-{
-  int resets = 0, renders = 0;
-  bool active = false;
-  obs_video_info video{};
-  obs_scene_t *scene = reinterpret_cast<obs_scene_t *>(2);
-  obs_source_t *source = reinterpret_cast<obs_source_t *>(3);
-  std::vector<obs_sceneitem_t *> ordered;
-  video_t *mainOutput = reinterpret_cast<video_t *>(5);
-  obs_encoder_t *videoEncoder = reinterpret_cast<obs_encoder_t *>(6);
-  int encoderVideoSets = 0;
-  template <class F>
-  void Unsupported(F operation)
-  {
-    try
-    {
-      operation();
-    }
-    catch (const bridge_backend::Error &error)
-    {
-      assert(error.code == "unsupported_feature");
-      return;
-    }
-    assert(false && "operation must reject unsupported semantics");
+namespace {
+int resets = 0, renders = 0;
+bool active = false;
+obs_video_info video{};
+obs_scene_t *scene = reinterpret_cast<obs_scene_t *>(2);
+obs_source_t *source = reinterpret_cast<obs_source_t *>(3);
+std::vector<obs_sceneitem_t *> ordered;
+video_t *mainOutput = reinterpret_cast<video_t *>(5);
+obs_encoder_t *videoEncoder = reinterpret_cast<obs_encoder_t *>(6);
+int encoderVideoSets = 0;
+template <class F>
+void Unsupported(F operation) {
+  try {
+    operation();
+  } catch (const bridge_backend::Error &error) {
+    assert(error.code == "unsupported_feature");
+    return;
   }
+  assert(false && "operation must reject unsupported semantics");
+}
 }
 
-extern "C"
-{
-  bool obs_video_active(void) { return active; }
-  video_t *obs_get_video(void) { return mainOutput; }
-  obs_encoder_type obs_encoder_get_type(const obs_encoder_t *value)
-  {
-    return value == videoEncoder ? OBS_ENCODER_VIDEO : OBS_ENCODER_AUDIO;
-  }
-  void obs_encoder_set_video(obs_encoder_t *encoder, video_t *value)
-  {
-    assert(encoder == videoEncoder && value == mainOutput);
-    ++encoderVideoSets;
-  }
-  int obs_reset_video(obs_video_info *info)
-  {
-    ++resets;
-    video = *info;
-    return OBS_VIDEO_SUCCESS;
-  }
-  bool obs_get_video_info(obs_video_info *info)
-  {
-    *info = video;
-    return true;
-  }
-  obs_scene_t *obs_sceneitem_get_scene(const obs_sceneitem_t *) { return scene; }
-  obs_source_t *obs_scene_get_source(const obs_scene_t *) { return source; }
-  obs_sceneitem_t *obs_scene_find_sceneitem_by_id(obs_scene_t *, int64_t id) { return reinterpret_cast<obs_sceneitem_t *>(id); }
-  bool obs_scene_reorder_items(obs_scene_t *, obs_sceneitem_t *const *items, size_t size)
-  {
-    ordered.assign(items, items + size);
-    return false; // Also returned for an unchanged order.
-  }
-  void obs_render_main_texture(void) { ++renders; }
-  obs_source_type obs_source_get_type(const obs_source_t *) { return OBS_SOURCE_TYPE_SCENE; }
+extern "C" {
+bool obs_video_active(void) { return active; }
+video_t *obs_get_video(void) { return mainOutput; }
+obs_encoder_type obs_encoder_get_type(const obs_encoder_t *value) {
+  return value == videoEncoder ? OBS_ENCODER_VIDEO : OBS_ENCODER_AUDIO;
+}
+void obs_encoder_set_video(obs_encoder_t *encoder, video_t *value) {
+  assert(encoder == videoEncoder && value == mainOutput);
+  ++encoderVideoSets;
+}
+int obs_reset_video(obs_video_info *info) {
+  ++resets;
+  video = *info;
+  return OBS_VIDEO_SUCCESS;
+}
+bool obs_get_video_info(obs_video_info *info) {
+  *info = video;
+  return true;
+}
+obs_scene_t *obs_sceneitem_get_scene(const obs_sceneitem_t *) { return scene; }
+obs_source_t *obs_scene_get_source(const obs_scene_t *) { return source; }
+obs_sceneitem_t *obs_scene_find_sceneitem_by_id(obs_scene_t *, int64_t id) { return reinterpret_cast<obs_sceneitem_t *>(id); }
+bool obs_scene_reorder_items(obs_scene_t *, obs_sceneitem_t *const *items, size_t size) {
+  ordered.assign(items, items + size);
+  return false; // Also returned for an unchanged order.
+}
+void obs_render_main_texture(void) { ++renders; }
+obs_source_type obs_source_get_type(const obs_source_t *) { return OBS_SOURCE_TYPE_SCENE; }
 }
 
-int main()
-{
+int main() {
   using namespace bridge_obs;
   VideoInfo bootstrap{};
   bootstrap.base_width = 640;
@@ -87,8 +75,7 @@ int main()
   assert(SetVideo(first, &bootstrap) == OBS_VIDEO_SUCCESS && resets == 1);
   assert(first->fps_type == 1 && configuredFpsType == 1);
   assert(RemoveVideo(nullptr) == OBS_VIDEO_INVALID_PARAM);
-  Unsupported([]
-              { CreateVideo(); });
+  Unsupported([] { CreateVideo(); });
   VideoInfo info{};
   info.fps_type = 2;
   info.fps_num = 60000;
@@ -107,27 +94,19 @@ int main()
   ValidateSceneCanvas(scene, first);
   SetItemCanvas(item, first);
   assert(mainVideo == first);
-  Unsupported([&]
-              { SetItemCanvas(item, &info); });
-  Unsupported([&]
-              { ValidateSceneCanvas(scene, &info); });
+  Unsupported([&] { SetItemCanvas(item, &info); });
+  Unsupported([&] { ValidateSceneCanvas(scene, &info); });
   ValidateVisibility(true, true);
-  Unsupported([]
-              { ValidateVisibility(false, true); });
-  Unsupported([]
-              { ValidateVisibility(true, false); });
-  Unsupported([]
-              { ValidateVisibility(false, false); });
+  Unsupported([] { ValidateVisibility(false, true); });
+  Unsupported([] { ValidateVisibility(true, false); });
+  Unsupported([] { ValidateVisibility(false, false); });
   ValidateSourceSettings({{"custom_font", ""}, {"caching", false}});
   ValidateSourceSettings({{"custom_font", "font.ttf"}});
   ValidateSourceSettings({{"custom_font", nullptr}});
-  try
-  {
+  try {
     ValidateSourceSettings({{"custom_font", true}});
     assert(false);
-  }
-  catch (const bridge_backend::Error &error)
-  {
+  } catch (const bridge_backend::Error &error) {
     assert(error.code == "invalid_argument");
   }
   ValidateSourceSettings(nlohmann::json::object());
@@ -136,15 +115,11 @@ int main()
   ValidateSourceSettings(legacyCache);
   assert(legacyCache.at("caching") == true && !legacyCache.contains("full_decode"));
   for (const auto &invalid : {nlohmann::json(1), nlohmann::json("true"),
-                              nlohmann::json::array(), nlohmann::json::object()})
-  {
-    try
-    {
+                              nlohmann::json::array(), nlohmann::json::object()}) {
+    try {
       ValidateSourceSettings({{"caching", invalid}});
       assert(false);
-    }
-    catch (const bridge_backend::Error &error)
-    {
+    } catch (const bridge_backend::Error &error) {
       assert(error.code == "invalid_argument");
     }
   }

@@ -29,7 +29,7 @@ struct PickerInput {
 };
 
 class ColorPicker {
- public:
+public:
   using Completion = std::function<void(PickerResult)>;
   explicit ColorPicker(Completion completion);
   ~ColorPicker();
@@ -47,7 +47,7 @@ class ColorPicker {
   void TestInput(UINT message, COLORREF color = RGB(0, 0, 0));
   void TestInitiallyHeld(bool held) { input_.held = held; }
 #endif
- private:
+private:
   friend struct ColorPickerPreviewTest;
   void PaintPreview(HDC dc, RECT rect);
   void CreatePreview();

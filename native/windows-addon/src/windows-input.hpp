@@ -5,8 +5,12 @@
 #include <string>
 
 namespace nair_windows {
-enum Modifier : unsigned { Alt = 1, Ctrl = 2, Shift = 4, Meta = 8 };
-enum class Event { Down, Up };
+enum Modifier : unsigned { Alt = 1,
+                           Ctrl = 2,
+                           Shift = 4,
+                           Meta = 8 };
+enum class Event { Down,
+                   Up };
 using Snapshot = std::array<bool, 256>;
 
 int VirtualKey(const std::string &code);
@@ -33,8 +37,10 @@ struct BindingState {
     const bool starts = down && !was_down && (actual & ~own) == (modifiers & ~own);
     const bool ends = latched && (!down || (actual & modifiers) != modifiers);
     was_down = down;
-    if (ends) latched = false;
-    if (starts) latched = true;
+    if (ends)
+      latched = false;
+    if (starts)
+      latched = true;
     return event == Event::Down ? starts : ends;
   }
 

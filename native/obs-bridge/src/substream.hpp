@@ -11,12 +11,13 @@ public:
   using Json = nlohmann::json;
   Substream();
   ~Substream();
-  Substream(const Substream&) = delete;
-  Substream& operator=(const Substream&) = delete;
-  Json Operation(const std::string& operation, const Json& args);
+  Substream(const Substream &) = delete;
+  Substream &operator=(const Substream &) = delete;
+  Json Operation(const std::string &operation, const Json &args);
   bool IsActive() const;
   void Shutdown(std::chrono::steady_clock::time_point deadline =
-    std::chrono::steady_clock::now() + std::chrono::seconds(45));
+                    std::chrono::steady_clock::now() + std::chrono::seconds(45));
+
 private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

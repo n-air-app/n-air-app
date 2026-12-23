@@ -5,8 +5,7 @@
 #include <cassert>
 #include <string_view>
 
-int main()
-{
+int main() {
   constexpr auto pluginError = "rtmp://example.invalid/live/synthetic-key";
   const auto stopped = bridge_output::SignalStatus("stop", OBS_OUTPUT_SUCCESS, pluginError);
   assert(stopped.code == OBS_OUTPUT_SUCCESS && std::string_view(stopped.error).empty());

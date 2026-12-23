@@ -4,8 +4,7 @@
 #include <util/platform.h>
 
 // Request-thread lifetime, created after obs_startup and destroyed before obs_shutdown.
-class PerformanceStatistics
-{
+class PerformanceStatistics {
 public:
   PerformanceStatistics();
   ~PerformanceStatistics();
@@ -14,8 +13,7 @@ public:
   Outputs::Json Sample(const Outputs &outputs, config_t *basic);
 
 private:
-  struct SampleState
-  {
+  struct SampleState {
     uint64_t generation = 0;
     uint64_t bytes = 0;
     uint64_t time = 0;

@@ -4,8 +4,7 @@
 #endif
 #include <cassert>
 
-int main()
-{
+int main() {
   using namespace bridge_obs;
   {
     const std::filesystem::path runtime = LR"(C:\selected\upstream-runtime\bin\64bit)";
