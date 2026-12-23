@@ -19,6 +19,7 @@ const {
   printTimingSummary,
 } = require('./scripts/log');
 const { confirm } = require('./scripts/prompt');
+const { executeCmdWithRetry } = require('./scripts/retry');
 const { checkEnv, getTagCommitId } = require('./scripts/util');
 const {
   getVersionContext,
@@ -43,6 +44,46 @@ function eslintFix(filename) {
   const gitRootDir = executeCmd('git rev-parse --show-toplevel', { silent: true }).stdout.trim();
   const eslint = path.resolve(gitRootDir, 'node_modules/.bin/eslint');
   executeCmd(`${eslint} --fix ${filename}`);
+}
+
+/**
+ * Sentry の release にコミットを紐づける。git push の後に呼ぶこと
+ * (Sentry は GitHub 連携でコミットを取りに行くので、push 前の HEAD は見つからない)。
+ * 失敗してもリリース自体は止めず、目立つ警告を出す。
+ * @param {object} param0
+ * @param {string} param0.version 新しい release のバージョン
+ * @param {string} param0.previousVersion 同じチャンネルの前のバージョン
+ * @param {{organization: string, project: string}} param0.sentry
+ * @param {{organization: string, repository: string}} param0.target
+ * @returns {boolean} 成功したか
+ */
+function setSentryCommits({ version, previousVersion, sentry, target }) {
+  const repo = `${target.organization}/${target.repository}`;
+  const head = executeCmd('git rev-parse HEAD', { silent: true }).stdout.trim();
+  const previous = getTagCommitId(`v${previousVersion}`);
+  // Sentry 上の「前のリリース」は作成日時順で unstable や dwango 版が挟まるため、
+  // 同じチャンネルの前のタグを明示して範囲がずれないようにする
+  const range = previous ? `${repo}@${previous}..${head}` : `${repo}@${head}`;
+  if (!previous) {
+    log(
+      colors.yellow(
+        `tag v${previousVersion} not found: setting HEAD only without a range. ` +
+          'Sentry will guess the range from its previous release (ordered by date), which may be wrong.',
+      ),
+    );
+  }
+  const cmd = `npx @sentry/cli releases --org ${sentry.organization} --project ${sentry.project} set-commits ${version} --commit "${range}"`;
+  log(`Executing: ${cmd}`);
+  const result = /** @type {sh.ExecOutputReturnValue} */ (sh.exec(cmd));
+  if (result.code !== 0) {
+    log(colors.yellow('============================================================'));
+    log(colors.yellow(`WARNING: failed to set commits to the Sentry release ${version}.`));
+    log(colors.yellow('resolve in commit will not work for this release.'));
+    log(colors.yellow(`retry manually: ${cmd}`));
+    log(colors.yellow('============================================================'));
+    return false;
+  }
+  return true;
 }
 
 async function postToSlack(message) {
@@ -215,6 +256,9 @@ async function runScript({
 
     executeCmd('git status'); // there should be nothing to commit
     executeCmd('git diff -s --exit-code'); // and nothing changed
+    // git diff はステージ済みの変更を見ないので、別に確かめる
+    // (前回の実行が git commit で止まると、バージョンを上げた変更がステージされたまま残る)
+    executeCmd('git diff --cached -s --exit-code'); // and nothing staged
   }
 
   info('pulling fresh repogitory...');
@@ -231,13 +275,31 @@ async function runScript({
   eslintFix(noteFilename);
   info(`generated patch-note file: ${noteFilename}.`);
 
+  // Sentry の set-commits で範囲の始点にする、同じチャンネルの前のバージョン。
+  // 起動時に読んだ package.json ではなく、git pull と(リトライ時の)revert が済んだ今の値を使う。
+  // 失敗した版を同じバージョンで出し直すとき、起動時の値はその失敗した版自身になっていて、
+  // そのタグはこのあと HEAD に付け直すので、範囲が HEAD..HEAD になってしまう。
+  const previousVersion = JSON.parse(
+    fs.readFileSync(path.resolve(projectRoot, 'package.json'), 'utf-8'),
+  ).version;
+
   // update package.json with newVersion (without git operations)
   executeCmd(`pnpm version ${newVersion} --no-git-tag-version`);
 
   // commit both notes.ts and package.json together, then create tag
   executeCmd(`git add ${noteFilename} package.json`);
-  executeCmd(`git commit -m "${newVersion}"`);
-  executeCmd(`git tag v${newVersion}`);
+  // コミットとタグの間で止まると、タグが無いので次回の実行で自動で戻せない。
+  // 署名の承認待ちのタイムアウトなどで失敗しても、終了せずにユーザーが戻るのを待ってリトライする
+  if (!(await executeCmdWithRetry(`git commit -m "${newVersion}"`, { ask: confirm }))) {
+    error('Release aborted before committing. To restore the working tree:');
+    log(`  git restore --staged --worktree ${noteFilename} package.json`);
+    sh.exit(1);
+  }
+  if (!(await executeCmdWithRetry(`git tag v${newVersion}`, { ask: confirm }))) {
+    error('Release aborted after committing but before tagging. To undo the commit (not pushed yet):');
+    log('  git reset --hard HEAD^');
+    sh.exit(1);
+  }
 
   if (skipBuild) {
     info('SKIP build process since skipBuild is set...');
@@ -301,6 +363,13 @@ async function runScript({
   executeCmd(`git push ${target.remote} ${target.branch}`);
   executeCmd(`git push ${target.remote} ${newTag}`);
   endPhase('git push');
+
+  if (!skipBuild) {
+    startPhase('Sentry set-commits');
+    info('Associating commits with the Sentry release...');
+    setSentryCommits({ version: newVersion, previousVersion, sentry, target });
+    endPhase('Sentry set-commits');
+  }
 
   info(`version: ${newVersion}`);
 

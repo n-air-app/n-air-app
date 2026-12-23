@@ -61,11 +61,13 @@ beforeEach(() => {
   mockCollectPluginDiagnostics.mockReset();
   mockCollectPluginDiagnostics.mockReturnValue({
     dll: { exists: true, size: 1234 },
+    vcRuntime: { 'VCRUNTIME140.dll': true, 'VCRUNTIME140_1.dll': true, 'MSVCP140.dll': true },
     obsLog: {
       filename: 'log.txt',
       lines: [],
       pluginLoaded: true,
       moduleNotLoaded: false,
+      loadError: null,
       pipeCreateFailed: false,
       clientConnected: 0,
     },

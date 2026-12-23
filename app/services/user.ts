@@ -22,6 +22,7 @@ import {
   IStreamingSetting,
   TPlatform,
 } from './platforms';
+import { redactAuthUrlForLog, stringifyPlatformForLog } from './platforms/redact-for-log';
 import { UuidService } from './uuid';
 
 // Eventually we will support authing multiple platforms at once
@@ -84,7 +85,7 @@ export class UserService extends PersistentStatefulService<IUserServiceState> {
   validateLogin(): Promise<void> {
     if (!this.isLoggedIn()) return Promise.resolve();
 
-    console.log('validateLogin: this.platform=' + JSON.stringify(this.platform));
+    console.log('validateLogin: this.platform=' + stringifyPlatformForLog(this.platform));
     const service = getPlatformService(this.platform!.type);
     if (service && service.isLoggedIn) {
       return service
@@ -260,13 +261,15 @@ export class UserService extends PersistentStatefulService<IUserServiceState> {
     });
 
     authWindow.webContents.on('did-navigate', async (e, url) => {
+      // ログイン完了時の URL のクエリにはトークン類が入っているので、伏せてから breadcrumb に載せる
       Sentry.addBreadcrumb({
         category: 'authWindow.did-navigate',
-        message: url,
+        message: redactAuthUrlForLog(url),
       });
 
       const parsed = this.parseAuthFromUrl(url);
-      console.log('parsed = ' + JSON.stringify(parsed)); // DEBUG
+      // apiToken(N Air API のトークン)は出さず、platform も token を伏せて出す
+      console.log('parsed = ' + (parsed ? stringifyPlatformForLog(parsed.platform) : 'false')); // DEBUG
 
       if (parsed) {
         // OAuthの認可が確認できたとき
