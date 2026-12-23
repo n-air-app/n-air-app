@@ -20,7 +20,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'loudness-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
@@ -290,7 +290,19 @@ test('OSN source, filter and scene facades run synchronously against the real li
     slideshow.update({ files: slideFiles });
     slideshow.save();
     assert.deepEqual(slideshow.properties.get('files').value, slideFiles);
+    const slideshowUid = resolveInputSourceUid(slideshow);
     slideshow.release();
+    // A property keeps the source UID, not the released JS handle. Wait for libobs
+    // to drop any remaining references before checking that the UID is invalid.
+    await until(() => {
+      try {
+        session.request('source.get', [slideshowUid, 'name']);
+        return false;
+      } catch (error) {
+        if (error.code !== 'invalid_reference') throw error;
+        return true;
+      }
+    }, 'Released slideshow still has a live source reference');
     assert.throws(() => filesProperty.modified({ files: [] }), { code: 'invalid_reference' });
     for (let attempt = 0; attempt < 20; attempt++) {
       const name = `slideshow lifecycle ${attempt}`;

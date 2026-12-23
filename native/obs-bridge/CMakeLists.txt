@@ -310,10 +310,11 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
         set_tests_properties(motion-official-pixels PROPERTIES ENVIRONMENT
           "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60 RUN_SERIAL TRUE)
       endif()
-      # This shared file still contains obsolete deployment tests; do not run them.
+      # The mutable development runtime intentionally omits RTVC provenance.
+      # Verify the original deployment without copying its receipt into that runtime.
       add_test(NAME rtvc-official-runtime COMMAND "${NODE_EXECUTABLE}" --test --test-name-pattern "^(deployed RTVC assets|real RTVC VVFX)" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtvc-runtime.test.cjs")
       set_tests_properties(rtvc-official-runtime PROPERTIES ENVIRONMENT
-        "OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR};OBS_BRIDGE_SUPPLIER=official;RTVC_MICROPHONE_TEST=0" TIMEOUT 60)
+        "OBS_BRIDGE_RUNTIME=${CMAKE_BINARY_DIR}/official-runtime/bin/64bit;OBS_BRIDGE_SUPPLIER=official;RTVC_MICROPHONE_TEST=0" TIMEOUT 60)
       # Existing facade tests use 'upstream' to mean the stock API, not source builds.
       set_property(TEST source-libobs source-facade-libobs video-facade-libobs settings-libobs outputs-libobs outputs-transition-libobs APPEND PROPERTY ENVIRONMENT "OBS_BRIDGE_SUPPLIER=upstream")
     endif()
