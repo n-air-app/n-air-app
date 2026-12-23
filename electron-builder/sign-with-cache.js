@@ -166,13 +166,14 @@ function writeAtomically(dest, write) {
  */
 
 /**
+ * @template {SignTask} T
  * @param {{
  *   cacheDir: string,
- *   signFile: (task: SignTask) => Promise<void>,
+ *   signFile: (task: T) => Promise<void>,
  *   isCacheable: (filePath: string) => boolean,
  *   log: Logger,
  * }} deps
- * @returns {(task: SignTask) => Promise<void>}
+ * @returns {(task: T) => Promise<void>}
  */
 function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
   return async (originalTask) => {
@@ -185,16 +186,16 @@ function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
 
     // キャッシュ対象はチャンネル間で共有されるので、署名にチャンネルの製品名（社内版など）が入らないよう、
     // 説明文（/d、/du）を付けずに署名する
-    /** @type {SignTask} */
     //
     // 証明書をサブジェクト名で指定している場合、electron-builder の doSign は computeSignToolArgs を使わず、
     // name / site から引数を組み立て直す。両方を外さないと説明文が残る。
-    const task = {
+    const task = /** @type {T} */ ({
       ...originalTask,
       name: undefined,
       site: undefined,
-      computeSignToolArgs: (isWin) => stripDescriptionArgs(originalTask.computeSignToolArgs(isWin)),
-    };
+      computeSignToolArgs: (/** @type {boolean} */ isWin) =>
+        stripDescriptionArgs(originalTask.computeSignToolArgs(isWin)),
+    });
 
     const key = computeCacheKey(sha256File(filePath), task.computeSignToolArgs(true));
     const cachedFile = path.join(cacheDir, `${key}${path.extname(filePath)}`);
@@ -362,7 +363,9 @@ async function sign(configuration, packager) {
   }
   const signer = createCachedSigner({
     cacheDir,
-    signFile: () => manager.doSign(configuration, packager),
+    signFile: (
+      /** @type {import('app-builder-lib').CustomWindowsSignTaskConfiguration} */ task,
+    ) => manager.doSign(task, packager),
     isCacheable: (filePath) =>
       shouldCache(filePath, {
         productFilename: packager.appInfo.productFilename,
