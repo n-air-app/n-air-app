@@ -106,12 +106,18 @@ module.exports = function (env, argv) {
       authToken: process.env.SENTRY_AUTH_TOKEN,
       release: {
         name: package.version,
+        // コミットの紐づけは mini-release.js が git push の後に行う
+        // (ここでは HEAD がまだ push されておらず、失敗しても気付けない)
+        setCommits: false,
       },
       // disable: true, // DEBUG
     }),
   );
   plugins.push(new VueLoaderPlugin());
-  plugins.push(new ESLintPlugin({ extensions: ['js', 'ts'], configType: 'flat' }));
+  // CI では lint ジョブが別に ESLint を走らせるので、重複を避けるために止められるようにする
+  if (process.env.SKIP_WEBPACK_ESLINT !== 'true') {
+    plugins.push(new ESLintPlugin({ extensions: ['js', 'ts'], configType: 'flat' }));
+  }
 
   /** @type {(name: string) => import('webpack').Configuration} */
   const createCommonConfig = (name) => ({

@@ -62,6 +62,8 @@ libobs 側の実装 (`libobs/obs-audio-controls.c`) を確認した結果:
 
 ## 4. 既存の拡張手段: 独自 OBS プラグイン
 
+以下は調査当時の構成。公式 OBS ブリッジ版のサブ配信は `NodeObs.OBS_substream_call` を使い、旧 `NamedPipeClient` は使わない。
+
 N Air は既に独自 OBS プラグインを 2 つ持っており、`additional/additional.json` で postinstall 時に `obs-plugins/64bit` に配置している:
 
 | プラグイン | リポジトリ | アプリとの通信 |
@@ -217,7 +219,9 @@ substream (`release/1.1.x-osn0.25.56`) の構成を雛形にする。
   - `enable()` (パネルの表示時) / `disable()` (パネルを非表示に設定したとき) で配信トラックのメーターを作成・破棄し、200ms ごとに `get` をポーリング
   - start / stop / poll は `lifecycle` Promise で直列化
   - 配信トラックは `SettingsService.state.Output` の `Mode` / `TrackIndex` から決める (native を呼ばない)。ポーリング時に変化を検知したらメーターを作り直す
-  - 接続できない・エラー応答は `unavailable` にして Sentry に 1 回だけ送る (DLL は同梱前提なので異常扱い。ユーザー判断)
+  - 公式 OBS ブリッジ版では、失敗時にメーターの作成・計測を 1, 2, 5, 10, 30 秒 (以降 30 秒ごと) の間隔で再試行する。OBS セッション自体は再接続しない。3 回続けて失敗したら `unavailable` にして Sentry に 1 回だけ送る
+    - Sentry の issue はブリッジのエラーコードで分け、失敗した操作と所要時間などを付ける。旧プラグインの DLL や OBS ログは収集しない
+    - 送った後に直ったら、それも 1 回だけ warning で送る (ずっと使えないのか一時的だったのかを見るため)
   - 目標値 `targetLufs` (初期値 -15) とパネルの表示状態 (初期値は表示) は state に永続化
 - `app/services/loudness/loudness-level.ts`: 配信音声の大きさの判定 (目標 ±3 LU を適正) と、目標から外れた (小さい・大きい) 状態の保持
 - `app/services/loudness/loudness-gain.ts`: ゲインの段階、ソースが音を出しているかの判定

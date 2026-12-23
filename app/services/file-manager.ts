@@ -108,7 +108,9 @@ export class FileManagerService extends Service {
         }
       } catch (e) {
         if (opts.retries > 0) {
-          this.read(filePath, {
+          // 再試行で読めた内容は、再試行側がキャッシュに入れて返す。ここで結果を捨てると、
+          // 下で空の data をキャッシュに上書きして、読めたはずのファイルを空として返してしまう。
+          return this.read(filePath, {
             ...opts,
             retries: opts.retries - 1,
           });
@@ -246,7 +248,11 @@ export class FileManagerService extends Service {
     return new Promise((resolve, reject) => {
       const tmpPath = `${filePath}.tmp`;
 
-      fs.writeFile(tmpPath, data, (err) => {
+      // rename の前に .tmp の中身をディスクへ書き出しておく(flush: true は書き込み後に fsync する)。
+      // これがないと、OS のクラッシュや電源断のあとに、サイズだけ確保されて中身が NUL で埋まった
+      // ファイルが残ることがある。シーンコレクションと manifest は本体と .bak を短い間隔で
+      // 書き直すので、両方が同時に壊れて読み込めなくなっていた(N-AIR-APP-G6M / G8A)。
+      fs.writeFile(tmpPath, data, { flush: true }, (err) => {
         if (err) {
           logWriteError(err);
           reject(err);

@@ -9,9 +9,17 @@ jest.mock('obs/api', () => ({
 }));
 
 const mockCaptureException = jest.fn();
+const mockCaptureMessage = jest.fn();
+const mockScope = {
+  setFingerprint: jest.fn(),
+  setTags: jest.fn(),
+  setExtras: jest.fn(),
+  setLevel: jest.fn(),
+};
 jest.mock('@sentry/vue', () => ({
-  withScope: (cb: (scope: { setFingerprint: jest.Mock }) => void) => cb({ setFingerprint: jest.fn() }),
+  withScope: (cb: (scope: typeof mockScope) => void) => cb(mockScope),
   captureException: (...args: unknown[]) => mockCaptureException(...args),
+  captureMessage: (...args: unknown[]) => mockCaptureMessage(...args),
 }));
 
 jest.mock('services/settings', () => ({}));
@@ -38,11 +46,16 @@ beforeEach(() => {
   clock = FakeTimers.install();
   mockCallEx.mockReset();
   mockCaptureException.mockReset();
+  mockCaptureMessage.mockReset();
+  Object.values(mockScope).forEach((fn) => fn.mockReset());
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'info').mockImplementation(() => {});
 });
 
 afterEach(() => {
   clock.uninstall();
   jest.resetModules();
+  jest.restoreAllMocks();
 });
 
 function getService(output: OutputState = { Mode: 'Simple' }): LoudnessService {
@@ -63,7 +76,7 @@ function fakePlugin(get: () => Partial<ILoudness> & { error?: string } = () => (
         return { meterId: nextId++ };
       case 'get': {
         const snapshot = get();
-        if (snapshot.error) throw new Error(snapshot.error);
+        if (snapshot.error) throw Object.assign(new Error(snapshot.error), { code: 'invalid_reference' });
         return snapshot;
       }
       default:
@@ -72,8 +85,9 @@ function fakePlugin(get: () => Partial<ILoudness> & { error?: string } = () => (
   });
 }
 
+// ブリッジ RPC の [操作, 引数]
 function callsOf(fn: string) {
-  return mockCallEx.mock.calls.filter(([name]) => name === fn);
+  return mockCallEx.mock.calls.filter(([name]) => name === fn).map(([name, arg]) => [name, arg]);
 }
 
 async function flush() {
@@ -269,19 +283,73 @@ describe('offTarget', () => {
 });
 
 describe('バックエンドの計測が使えないとき', () => {
-  test('接続できなければ unavailable にして Sentry に1回だけ送る', async () => {
-    mockCallEx.mockImplementation(() => { throw new Error('Backend unavailable'); });
+  function notInitialized(): never {
+    throw Object.assign(new Error('OBS is not initialized'), { code: 'not_initialized' });
+  }
+
+  // 時間を進めて、接続し直し (start) を待つ
+  async function advance(ms: number) {
+    await clock.tickAsync(ms);
+    await flush();
+  }
+
+  test('1回失敗しても使えないとは表示せず、接続し直して計測を始める', async () => {
+    fakePlugin(() => ({ momentary: -20, shortTerm: -18 }));
+    mockCallEx.mockImplementationOnce(notInitialized);
     const service = getService();
     const statuses: LoudnessStatus[] = [];
     service.status.subscribe((s) => statuses.push(s));
 
     service.enable();
     await flush();
+    expect(statuses).not.toContain('unavailable');
+    expect(callsOf('create')).toHaveLength(0);
 
+    await advance(1000);
+    expect(callsOf('create')).toHaveLength(1);
+    expect(statuses.at(-1)).toBe('running');
+
+    await advance(200);
+    expect(callsOf('get')).toHaveLength(1);
+    expect(statuses).not.toContain('unavailable');
+    expect(mockCaptureException).not.toHaveBeenCalled();
+    expect(mockCaptureMessage).not.toHaveBeenCalled();
+  });
+
+  test('3回続けて失敗したら unavailable にして、調査用の情報を付けて Sentry に1回だけ送る', async () => {
+    mockCallEx.mockImplementation(notInitialized);
+    const service = getService();
+    const statuses: LoudnessStatus[] = [];
+    service.status.subscribe((s) => statuses.push(s));
+
+    service.enable();
+    await flush();
+    await advance(1000);
+    expect(statuses).not.toContain('unavailable');
+    expect(callsOf('destroyAll')).toHaveLength(2);
+
+    await advance(2000);
+    expect(callsOf('destroyAll')).toHaveLength(3);
     expect(statuses.at(-1)).toBe('unavailable');
     expect(mockCaptureException).toHaveBeenCalledTimes(1);
 
-    // 再度 enable しても重複して送らない
+    const error = mockCaptureException.mock.calls[0][0] as Error;
+    expect(error.message).toBe('OBS loudness destroyAll: OBS is not initialized');
+    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'not_initialized']);
+    expect(mockScope.setTags).toHaveBeenCalledWith(
+      expect.objectContaining({
+        'loudness.kind': 'not_initialized',
+        'loudness.fn': 'destroyAll',
+        'loudness.backend': 'official-bridge',
+      }),
+    );
+    expect(mockScope.setExtras).toHaveBeenCalledWith(
+      expect.objectContaining({ failures: 3, sinceFirstFailureMs: 3000, sinceFirstEnabledMs: 3000 }),
+    );
+
+    // その後も接続し直し続けるが、重複して送らない。再度 enable しても送らない
+    await advance(5000);
+    expect(callsOf('destroyAll')).toHaveLength(4);
     service.disable();
     service.enable();
     await flush();
@@ -289,7 +357,97 @@ describe('バックエンドの計測が使えないとき', () => {
     expect(statuses.at(-1)).toBe('unavailable');
   });
 
-  test('ポーリング中にエラーが返ったらポーリングを止める', async () => {
+  test('間隔を広げながら接続し直し、30秒より広げない', async () => {
+    mockCallEx.mockImplementation(notInitialized);
+    const service = getService();
+    service.enable();
+    await flush();
+
+    const expected = [1000, 2000, 5000, 10000, 30000, 30000];
+    for (const [i, delay] of expected.entries()) {
+      await advance(delay - 1);
+      expect(callsOf('destroyAll')).toHaveLength(i + 1);
+      await advance(1);
+      expect(callsOf('destroyAll')).toHaveLength(i + 2);
+    }
+  });
+
+  test('タイムアウトは timeout として分ける', async () => {
+    mockCallEx.mockImplementation(() => { throw new Error('Backend request timed out'); });
+    const service = getService();
+    service.enable();
+    await flush();
+    await advance(1000);
+    await advance(2000);
+
+    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'timeout']);
+  });
+
+  test('使えないと送った後に直ったら、そのことも1回だけ送る', async () => {
+    let failing = true;
+    fakePlugin(() => ({ momentary: -20 }));
+    const plugin = mockCallEx.getMockImplementation()!;
+    mockCallEx.mockImplementation((fn: string, arg: unknown) => {
+      if (failing) notInitialized();
+      return plugin(fn, arg);
+    });
+    const service = getService();
+    const statuses: LoudnessStatus[] = [];
+    service.status.subscribe((s) => statuses.push(s));
+
+    service.enable();
+    await flush();
+    await advance(1000);
+    await advance(2000);
+    expect(statuses.at(-1)).toBe('unavailable');
+
+    failing = false;
+    await advance(5000);
+    expect(statuses.at(-1)).toBe('unavailable');
+    await advance(200);
+    expect(statuses.at(-1)).toBe('running');
+    expect(mockCaptureMessage).toHaveBeenCalledWith('nair-loudness recovered after being unavailable');
+    // 最初の失敗から、接続し直し (1s + 2s + 5s) と最初のポーリング (200ms) まで
+    expect(mockScope.setExtras).toHaveBeenLastCalledWith({ failures: 3, sinceFirstFailureMs: 8200 });
+
+    // もう一度使えなくなって直っても送らない
+    failing = true;
+    await advance(200);
+    await advance(1000);
+    await advance(2000);
+    failing = false;
+    await advance(5000);
+    await advance(200);
+    expect(mockCaptureException).toHaveBeenCalledTimes(1);
+    expect(mockCaptureMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('ポーリング中にエラーが返ったらメーターを作り直す', async () => {
+    let getError = true;
+    fakePlugin(() => (getError ? { error: 'meter not found' } : { momentary: -20 }));
+    const service = getService();
+    const statuses: LoudnessStatus[] = [];
+    service.status.subscribe((s) => statuses.push(s));
+
+    service.enable();
+    await flush();
+    await advance(200);
+    expect(callsOf('get')).toHaveLength(1);
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
+
+    // 失敗の後は次の接続し直しまでポーリングしない
+    await advance(999);
+    expect(callsOf('get')).toHaveLength(1);
+
+    getError = false;
+    await advance(1);
+    expect(callsOf('create')).toHaveLength(2);
+    await advance(200);
+    expect(callsOf('get').at(-1)).toEqual(['get', 2]);
+    expect(statuses).not.toContain('unavailable');
+  });
+
+  test('メーターは作れても値を取れないのが続いたら、使えないと表示する', async () => {
     fakePlugin(() => ({ error: 'meter not found' }));
     const service = getService();
     const statuses: LoudnessStatus[] = [];
@@ -297,16 +455,27 @@ describe('バックエンドの計測が使えないとき', () => {
 
     service.enable();
     await flush();
-    await clock.tickAsync(200);
-    await flush();
+    await advance(200);
+    await advance(1000);
+    await advance(200);
+    await advance(2000);
+    await advance(200);
 
     expect(statuses.at(-1)).toBe('unavailable');
-    expect(mockCaptureException).toHaveBeenCalledTimes(1);
+    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'invalid_reference']);
+    expect((mockCaptureException.mock.calls[0][0] as Error).message).toBe('OBS loudness get: meter not found');
+  });
 
-    const getCount = callsOf('get').length;
-    await clock.tickAsync(1000);
+  test('接続し直しを待っている間に disable したら、接続し直さない', async () => {
+    mockCallEx.mockImplementation(notInitialized);
+    const service = getService();
+    service.enable();
     await flush();
-    expect(callsOf('get')).toHaveLength(getCount);
+
+    service.disable();
+    await flush();
+    await advance(60000);
+    expect(callsOf('destroyAll')).toHaveLength(1);
   });
 });
 

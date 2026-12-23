@@ -35,6 +35,10 @@ interface ILoudnessState {
 }
 
 const POLL_INTERVAL_MS = 200;
+// 失敗したら、この間隔で計測を再試行する (最後の値で繰り返す)
+const RETRY_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
+// この回数続けて失敗したら、使えないと表示して Sentry に送る。起動直後の一時的な失敗では表示も送信もしない
+const UNAVAILABLE_AFTER_FAILURES = 3;
 
 const EMPTY_LOUDNESS: ILoudness = {
   momentary: null,
@@ -42,6 +46,32 @@ const EMPTY_LOUDNESS: ILoudness = {
   integrated: null,
   range: null,
 };
+
+type LoudnessCommand = Parameters<typeof NodeObs.OBS_loudness_call>[0];
+
+/** RPC エラーコードと、ネイティブトランスポートの失敗を分類する。 */
+function failureKind(e: unknown): string {
+  if (e instanceof Error) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (typeof code === 'string') return code;
+    if (e.message.startsWith('Backend request timed out')) return 'timeout';
+    if (e.message.startsWith('Backend disconnected')) return 'disconnected';
+  }
+  return 'other';
+}
+
+/** 計測のどの操作が、どれだけ待って失敗したかを持つ。 */
+class LoudnessCallError extends Error {
+  constructor(
+    readonly fn: string,
+    readonly kind: string,
+    readonly elapsedMs: number,
+    cause: unknown,
+  ) {
+    super(`OBS loudness ${fn}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = 'LoudnessCallError';
+  }
+}
 
 export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   @Inject() private settingsService: SettingsService;
@@ -66,6 +96,14 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   // 計測するか (enable / disable で切り替える)
   private running = false;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  // 続けて失敗した回数。値を取得できたら 0 に戻す
+  private failures = 0;
+  private firstFailureAt: number | null = null;
+  private firstEnabledAt: number | null = null;
+  // Sentry に送るのは1回の起動で1回だけ
+  private unavailableReported = false;
+  private recoveryReported = false;
   private meterId: number | null = null;
   private meterTrack: number | null = null;
   // enable/disable が連続しても start/stop が並行しないように直列化する
@@ -101,12 +139,14 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   }
 
   /**
-   * 計測を始める。パネルが表示されたときに呼ぶ (計測中なら何もしない。使えなかった場合は再接続を試す)。
+  * 計測を始める。パネルが表示されたときに呼ぶ (すでに有効なら何もしない)。
    * パネルが作り直されても (コンパクトモードの切り替えなど) 計測を続けるため、パネルが消えても止めない。
    * 止めるのはパネルを非表示に設定したときだけ
    */
   enable(): void {
+    if (this.running) return;
     this.running = true;
+    this.firstEnabledAt ??= Date.now();
     this.lifecycle = this.lifecycle.then(() => this.start());
   }
 
@@ -182,26 +222,30 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   }
 
   private async start(): Promise<void> {
+    this.clearRetry();
     if (!this.running || this.meterId !== null) return;
     try {
       // 所有レンダラーを再読み込みした場合に残ったメーターもリセットする
-      NodeObs.OBS_loudness_call('destroyAll');
+      this.call('destroyAll');
       await this.createMeter();
     } catch (e) {
-      this.reportUnavailable(e);
+      this.handleFailure(e);
       return;
     }
-    this.statusSubject.next('running');
+    if (this.statusSubject.getValue() !== 'unavailable') this.statusSubject.next('running');
     this.schedulePoll();
   }
 
   private async stop(): Promise<void> {
     if (this.running) return;
+    this.clearRetry();
     if (this.pollTimer !== null) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
     await this.destroyMeter();
+    this.failures = 0;
+    this.firstFailureAt = null;
     this.loudnessSubject.next(EMPTY_LOUDNESS);
     this.offTargetSubject.next(false);
     if (this.statusSubject.getValue() !== 'unavailable') {
@@ -211,8 +255,7 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
 
   private async createMeter(): Promise<void> {
     const track = this.getStreamingTrack();
-    const res = NodeObs.OBS_loudness_call('create', track);
-    if (!res || !Number.isSafeInteger(res.meterId)) throw new Error('Invalid loudness meter ID');
+    const res = this.call('create', track);
     this.meterId = res.meterId;
     this.meterTrack = track;
   }
@@ -246,8 +289,7 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
         await this.destroyMeter();
         await this.createMeter();
       }
-      const res = NodeObs.OBS_loudness_call('get', this.meterId ?? undefined);
-      if (!res) throw new Error('Missing loudness snapshot');
+      const res = this.call('get', this.meterId ?? undefined);
       const loudness: ILoudness = {
         momentary: res.momentary ?? null,
         shortTerm: res.shortTerm ?? null,
@@ -259,23 +301,108 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
       this.offTargetSubject.next(nextOffTarget(this.offTargetSubject.getValue(), level));
     } catch (e) {
       await this.destroyMeter();
-      this.reportUnavailable(e);
+      this.handleFailure(e);
       return;
     }
 
+    // メーターを作れても値を取れないことがあるので、失敗の回数は値を取れてから戻す
+    if (this.statusSubject.getValue() !== 'running') this.statusSubject.next('running');
+    if (this.failures > 0) this.handleRecovered();
     if (this.running) this.schedulePoll();
   }
 
-  private reportUnavailable(e: unknown): void {
+  private call(fn: LoudnessCommand, arg?: number) {
+    const startedAt = Date.now();
+    let res: ReturnType<typeof NodeObs.OBS_loudness_call>;
+    try {
+      res = arg === undefined ? NodeObs.OBS_loudness_call(fn) : NodeObs.OBS_loudness_call(fn, arg);
+    } catch (e) {
+      throw new LoudnessCallError(fn, failureKind(e), Date.now() - startedAt, e);
+    }
+    if (fn === 'create' && !Number.isSafeInteger(res?.meterId)) {
+      throw new LoudnessCallError(fn, 'invalid_reply', Date.now() - startedAt, new Error('Invalid loudness meter ID'));
+    }
+    if (fn === 'get' && !res) {
+      throw new LoudnessCallError(fn, 'invalid_reply', Date.now() - startedAt, new Error('Missing loudness snapshot'));
+    }
+    return res ?? {};
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer === null) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  /**
+  * 失敗したら間隔を空けて計測を再試行する。OBS セッション自体は再接続しない。
+   * 起動直後は一時的に失敗しうるので、何回か続けて失敗してから使えないと表示する
+   */
+  private handleFailure(e: unknown): void {
     this.meterId = null;
     this.meterTrack = null;
     this.loudnessSubject.next(EMPTY_LOUDNESS);
     this.offTargetSubject.next(false);
-    if (this.statusSubject.getValue() === 'unavailable') return;
-    this.statusSubject.next('unavailable');
-    console.error('LoudnessService: OBS loudness meter is not available', e);
+
+    this.failures += 1;
+    this.firstFailureAt ??= Date.now();
+    // 接続し直し続けるので、ログに出すのは使えないと判断するまで
+    if (this.failures <= UNAVAILABLE_AFTER_FAILURES) {
+      console.warn(`LoudnessService: nair-loudness call failed (${this.failures})`, e);
+    }
+    if (this.failures >= UNAVAILABLE_AFTER_FAILURES) {
+      if (this.statusSubject.getValue() !== 'unavailable') this.statusSubject.next('unavailable');
+      this.reportUnavailable(e);
+    }
+
+    if (!this.running) return;
+    const delay = RETRY_DELAYS_MS[Math.min(this.failures, RETRY_DELAYS_MS.length) - 1];
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.lifecycle = this.lifecycle.then(() => this.start());
+    }, delay);
+  }
+
+  private handleRecovered(): void {
+    const failures = this.failures;
+    const sinceFirstFailureMs = this.firstFailureAt === null ? null : Date.now() - this.firstFailureAt;
+    this.failures = 0;
+    this.firstFailureAt = null;
+    console.info('LoudnessService: nair-loudness recovered', { failures, sinceFirstFailureMs });
+
+    // 使えないと送った後に直ったなら、ずっと使えないのか一時的だったのかを知るために送る
+    if (!this.unavailableReported || this.recoveryReported) return;
+    this.recoveryReported = true;
     Sentry.withScope((scope) => {
-      scope.setFingerprint(['nair-loudness-unavailable']);
+      scope.setLevel('warning');
+      scope.setFingerprint(['nair-loudness-recovered']);
+      scope.setExtras({ failures, sinceFirstFailureMs });
+      Sentry.captureMessage('nair-loudness recovered after being unavailable');
+    });
+  }
+
+  private reportUnavailable(e: unknown): void {
+    if (this.unavailableReported) return;
+    this.unavailableReported = true;
+
+    const kind = e instanceof LoudnessCallError ? e.kind : failureKind(e);
+    const fn = e instanceof LoudnessCallError ? e.fn : 'unknown';
+    const now = Date.now();
+
+    Sentry.withScope((scope) => {
+      scope.setFingerprint(['nair-loudness-unavailable', kind]);
+      scope.setTags({
+        'loudness.kind': kind,
+        'loudness.fn': fn,
+        'loudness.backend': 'official-bridge',
+      });
+      scope.setExtras({
+        failures: this.failures,
+        elapsedMs: e instanceof LoudnessCallError ? e.elapsedMs : null,
+        sinceFirstFailureMs: this.firstFailureAt === null ? null : now - this.firstFailureAt,
+        sinceFirstEnabledMs: this.firstEnabledAt === null ? null : now - this.firstEnabledAt,
+        uptimeMs: Math.round(performance.now()),
+      });
       Sentry.captureException(e);
     });
   }
