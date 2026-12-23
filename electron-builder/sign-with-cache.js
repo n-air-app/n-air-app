@@ -154,6 +154,8 @@ function writeAtomically(dest, write) {
 /**
  * @typedef {{
  *   path: string,
+ *   name?: string,
+ *   site?: string,
  *   computeSignToolArgs: (isWin: boolean) => string[],
  * }} SignTask
  *
