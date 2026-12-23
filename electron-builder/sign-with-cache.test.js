@@ -95,16 +95,21 @@ test('説明文（/d、/du）だけが違うなら、チャンネルをまたい
 
 test('キャッシュ対象は説明文（/d、/du）を付けずに署名し、対象外は付けたまま署名する', async () => {
   const signed = [];
-  const recordArgs = async (task) => signed.push(task.computeSignToolArgs(true));
+  const recordArgs = async (task) => signed.push({ args: task.computeSignToolArgs(true), task });
   const withDescription = [...ARGS, '/d', 'N Air(社内版)', '/du', 'https://a.example'];
+  const withName = (task) => ({ ...task, name: 'N Air(社内版)', site: 'https://a.example' });
 
-  await makeSigner({ signFile: recordArgs })(makeTask('a.dll', 'x', withDescription));
+  await makeSigner({ signFile: recordArgs })(withName(makeTask('a.dll', 'x', withDescription)));
   await makeSigner({ signFile: recordArgs, isCacheable: () => false })(
-    makeTask('main.exe', 'y', withDescription),
+    withName(makeTask('main.exe', 'y', withDescription)),
   );
 
-  expect(signed[0].join(' ')).not.toMatch(/社内版|\/du|\/d /);
-  expect(signed[1]).toContain('N Air(社内版)');
+  expect(signed[0].args.join(' ')).not.toMatch(/社内版|\/du|\/d /);
+  // サブジェクト名指定の証明書では electron-builder が name / site から引数を作り直す
+  expect(signed[0].task.name).toBeUndefined();
+  expect(signed[0].task.site).toBeUndefined();
+  expect(signed[1].args).toContain('N Air(社内版)');
+  expect(signed[1].task.name).toBe('N Air(社内版)');
 });
 
 describe('pruneCache', () => {

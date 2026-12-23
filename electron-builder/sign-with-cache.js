@@ -184,8 +184,13 @@ function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
     // キャッシュ対象はチャンネル間で共有されるので、署名にチャンネルの製品名（社内版など）が入らないよう、
     // 説明文（/d、/du）を付けずに署名する
     /** @type {SignTask} */
+    //
+    // 証明書をサブジェクト名で指定している場合、electron-builder の doSign は computeSignToolArgs を使わず、
+    // name / site から引数を組み立て直す。両方を外さないと説明文が残る。
     const task = {
       ...originalTask,
+      name: undefined,
+      site: undefined,
       computeSignToolArgs: (isWin) => stripDescriptionArgs(originalTask.computeSignToolArgs(isWin)),
     };
 
