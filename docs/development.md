@@ -345,14 +345,18 @@ pnpm run native:test:e2e --test-name-pattern '^A native hotkey switches to the b
 
 ### 同梱 DLL などの署名
 
-Electron が同梱する `ffmpeg.dll` などや、obs-studio-node のプラグイン DLL（`obs-ffmpeg.dll`、`nair-loudness.dll`、`nair-rtvc-source.dll` など）は署名なしで配布されています。Smart App Control / WDAC が有効な環境では、未署名 DLL の読み込みがブロックされて、起動に失敗したり一部の機能が使えなくなったりします（Sentry N-AIR-APP-GT1 / FWJ / GVK / CSP、issue #1632）。そこで署名時（`CERTIFICATE_SUBJECT_NAME` 設定時）は、`win.signExts` に `sign-with-cache.js` の `SIGN_EXTS`（`.dll`、`.node`、`.vvfx`）を指定して exe 以外も署名関数に渡してもらい、`sign-with-cache.js` で次のように絞り込んでいます。
+Electron 同梱の `ffmpeg.dll` など、未署名の DLL は Smart App Control / WDAC が有効な環境で読み込みをブロックされることがあります（issue #1632）。署名時（`CERTIFICATE_SUBJECT_NAME` 設定時）は、`win.signExts` に `sign-with-cache.js` の `SIGN_EXTS`（`.dll`、`.node`、`.vvfx`）を指定して、electron-builder の走査対象にある EXE 以外のバイナリも署名します。
 
-- 署名するのは **場所を問わず（`resources/app.asar.unpacked` 配下や extraFiles を含む）未署名のファイルだけ**
+- electron-builder の走査対象（アプリ直下や `resources/app.asar.unpacked` など）では、これらの拡張子のうち署名が埋め込まれていないファイルだけを署名する
 - `.vvfx` はボイスチェンジャーの本体（`rtvc.vvfx`）で、拡張子は違うが中身は DLL。このように `.dll` 以外の拡張子を持つ DLL を新しく同梱するときは、`SIGN_EXTS` に加える
 - Intel や Microsoft などが署名済みのファイル（`d3dcompiler_47.dll` など）は、自社の証明書で上書きしない。electron-builder はこれらにも先に `signing` とログを出すが、続けて `skip signing: already signed` が出ていれば署名していない
 - 署名キャッシュの対象。中身が変わるのは依存を更新したときだけなので、各チャンネルの初回以外は署名時間がほとんど増えない
 - 計測値（`package:local`、署名あり）: 新規に 70 ファイルを署名した初回 7分4秒 → 全 95 ファイルがキャッシュから取得された2回目 2分26秒
 - 署名されたかは `signtool verify /pa <ファイル>` で確認できる
+
+公式 OBS ブリッジの `resources/obs-bridge` は通常の署名走査対象外です。`CERTIFICATE_SUBJECT_NAME` が設定された Windows x64 パッケージでは、検証済みのブリッジを一時ディレクトリにコピーし、未署名の `.exe` / `.dll` / `.node` / `.vvfx` を ASAR の作成前に署名します。既存の有効な埋め込み署名はそのまま残し、無効・不明な署名状態はエラーにします。起動時に公式の来歴と直接照合するバイナリは、既存の有効な署名を必須とし変更しません。
+
+新規署名の証明書、タイムスタンプ、署名領域以外の一致を確認した後、配布用コピーからマニフェストを再生成します。パッケージ作成時に ASAR のメタデータと照合し、配置後の資産ハッシュも検証します。元の ZIP、開発ステージ、ビルド成果物や来歴の記録は変更しません。証明書未指定時は従来どおり署名せずに配置します。Smart App Control / WDAC が有効な端末での起動・機能確認は別途必要です。
 
 ---
 

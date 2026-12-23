@@ -84,6 +84,7 @@
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@eslint/js": "^10.0.1",
     "@fetch-mock/jest": "^0.2.20",
     "@sentry/webpack-plugin": "^5.4.1",

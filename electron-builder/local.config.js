@@ -3,8 +3,8 @@ const path = require('path');
 
 const config = require('./stable.config.js');
 
-// Local packaging never enables publication.
-delete config.beforePack;
+// Local packaging never enables publication, but can exercise the release signing path.
+if (!process.env.CERTIFICATE_SUBJECT_NAME) delete config.beforePack;
 config.productName += '(Local)';
 delete config.publish;
 delete config.upload;
