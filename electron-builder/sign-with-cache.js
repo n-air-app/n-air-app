@@ -23,7 +23,7 @@
 //   そこで `win.signExts` に SIGN_EXTS を指定して electron-builder から渡してもらい、場所を問わず署名する。
 // - .vvfx はボイスチェンジャーの本体（rtvc.vvfx）。拡張子は違うが中身は DLL で、nair-rtvc-source.dll が読み込む。
 // - Intel や Microsoft などが署名済みのファイルは、自社の証明書で上書きしないよう署名しない。
-// - 署名済みでスキップしたファイルのログは、数が多くなるのでアプリ直下のものだけ出す。
+//   electron-builder はスキップするファイルにも先に「signing」とログを出すので、続けてスキップしたことを出す。
 // - 署名は1ファイル数秒かかるが、中身が変わらなければ署名キャッシュが効く。
 
 const crypto = require('crypto');
@@ -85,14 +85,10 @@ function hasEmbeddedSignature(filePath) {
  * electron-builder から渡されたファイルを実際に署名するか。
  * exe は従来どおりすべて署名する。SIGN_EXTS のファイルは、まだ署名されていないものだけ署名する。
  * @param {string} filePath
- * @returns {{ sign: boolean, reason?: 'already signed' }}
  */
-function decideSign(filePath) {
-  if (!SIGN_EXTS.includes(path.extname(filePath).toLowerCase())) return { sign: true };
-  if (hasEmbeddedSignature(filePath)) {
-    return { sign: false, reason: 'already signed' };
-  }
-  return { sign: true };
+function shouldSign(filePath) {
+  if (!SIGN_EXTS.includes(path.extname(filePath).toLowerCase())) return true;
+  return !hasEmbeddedSignature(filePath);
 }
 
 /**
@@ -223,15 +219,8 @@ async function sign(configuration, packager) {
     );
   }
   const { log } = require('electron-builder');
-  const decision = decideSign(configuration.path);
-  if (!decision.sign) {
-    // app.asar.unpacked 配下には署名済みのファイルが多数あるので、ログに出すのはアプリ直下のものだけにする
-    const inAppRoot = fs.existsSync(
-      path.join(path.dirname(configuration.path), `${packager.appInfo.productFilename}.exe`),
-    );
-    if (decision.reason === 'already signed' && inAppRoot) {
-      log.info({ file: path.basename(configuration.path) }, 'skip signing: already signed');
-    }
+  if (!shouldSign(configuration.path)) {
+    log.info({ file: path.basename(configuration.path) }, 'skip signing: already signed');
     return;
   }
   const manager = /** @type {import('app-builder-lib').WindowsSignToolManager} */ (
@@ -256,6 +245,6 @@ module.exports = {
   createCachedSigner,
   shouldCache,
   computeCacheKey,
-  decideSign,
+  shouldSign,
   hasEmbeddedSignature,
 };

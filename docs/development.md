@@ -233,7 +233,7 @@ Electron が同梱する `ffmpeg.dll` などや、obs-studio-node のプラグ�
 
 - 署名するのは **場所を問わず（`resources/app.asar.unpacked` 配下や extraFiles を含む）未署名のファイルだけ**
 - `.vvfx` はボイスチェンジャーの本体（`rtvc.vvfx`）で、拡張子は違うが中身は DLL。このように `.dll` 以外の拡張子を持つ DLL を新しく同梱するときは、`SIGN_EXTS` に加える
-- Intel や Microsoft などが署名済みのファイル（`d3dcompiler_47.dll` など）は、自社の証明書で上書きしない。ビルドログに `skip signing: already signed` が出るのはアプリ直下のファイルだけ（配下は数が多いので出さない）
+- Intel や Microsoft などが署名済みのファイル（`d3dcompiler_47.dll` など）は、自社の証明書で上書きしない。electron-builder はこれらにも先に `signing` とログを出すが、続けて `skip signing: already signed` が出ていれば署名していない
 - 署名キャッシュの対象。中身が変わるのは依存を更新したときだけなので、各チャンネルの初回以外は署名時間がほとんど増えない
 - 計測値（`package:local`、署名あり）: 新規に 70 ファイルを署名した初回 7分4秒 → 全 95 ファイルがキャッシュから取得された2回目 2分26秒
 - 署名されたかは `signtool verify /pa <ファイル>` で確認できる
