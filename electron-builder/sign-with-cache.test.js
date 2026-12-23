@@ -6,7 +6,7 @@ const {
   createCachedSigner,
   shouldCache,
   computeCacheKey,
-  decideSign,
+  shouldSign,
   hasEmbeddedSignature,
 } = require('./sign-with-cache');
 
@@ -184,8 +184,8 @@ describe('hasEmbeddedSignature', () => {
   });
 });
 
-describe('decideSign', () => {
-  const appInfo = { productFilename: 'N Air' };
+describe('shouldSign', () => {
+  const signed = { certificateSize: 0x2000 };
 
   /** @param {string} relativePath @param {Buffer} content */
   function put(relativePath, content) {
@@ -195,30 +195,36 @@ describe('decideSign', () => {
     return filePath;
   }
 
-  beforeEach(() => {
-    put('N Air.exe', makePe());
-  });
-
   test('アプリ直下の未署名 DLL は署名する', () => {
-    expect(decideSign(put('ffmpeg.dll', makePe()), appInfo)).toEqual({ sign: true });
+    expect(shouldSign(put('ffmpeg.dll', makePe()))).toBe(true);
   });
 
   test('アプリ直下でも署名済みの DLL は署名しない', () => {
-    const filePath = put('d3dcompiler_47.dll', makePe({ certificateSize: 0x2000 }));
-    expect(decideSign(filePath, appInfo)).toEqual({ sign: false, reason: 'already signed' });
+    const filePath = put('d3dcompiler_47.dll', makePe(signed));
+    expect(shouldSign(filePath)).toBe(false);
   });
 
-  test('アプリ直下以外の DLL は署名しない', () => {
+  test('app.asar.unpacked 配下の未署名 DLL も署名する', () => {
     const filePath = put(
       path.join('resources', 'app.asar.unpacked', 'node_modules', 'obs-studio-node', 'obs.dll'),
       makePe(),
     );
-    expect(decideSign(filePath, appInfo)).toEqual({ sign: false, reason: 'not in app root' });
+    expect(shouldSign(filePath)).toBe(true);
+  });
+
+  test('app.asar.unpacked 配下でも署名済みの DLL は署名しない', () => {
+    const filePath = put(path.join('resources', 'app.asar.unpacked', 'tbb.dll'), makePe(signed));
+    expect(shouldSign(filePath)).toBe(false);
+  });
+
+  test.each(['.node', '.vvfx'])('%s も未署名なら署名し、署名済みなら署名しない', (ext) => {
+    expect(shouldSign(put(path.join('x', `a${ext}`), makePe()))).toBe(true);
+    expect(shouldSign(put(path.join('x', `b${ext}`), makePe(signed)))).toBe(false);
   });
 
   test('拡張子の大文字小文字は区別しない', () => {
-    const filePath = put(path.join('nvoice', 'UV.DLL'), makePe());
-    expect(decideSign(filePath, appInfo)).toEqual({ sign: false, reason: 'not in app root' });
+    const filePath = put(path.join('nvoice', 'UV.DLL'), makePe(signed));
+    expect(shouldSign(filePath)).toBe(false);
   });
 
   test('exe は場所や署名の有無に関係なく署名する', () => {
@@ -226,6 +232,6 @@ describe('decideSign', () => {
       path.join('resources', 'app.asar.unpacked', 'node_modules', 'obs-studio-node', 'obs64.exe'),
       makePe({ certificateSize: 0x2000 }),
     );
-    expect(decideSign(filePath, appInfo)).toEqual({ sign: true });
+    expect(shouldSign(filePath)).toBe(true);
   });
 });

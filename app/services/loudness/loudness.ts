@@ -390,6 +390,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     const diagnostics = collectPluginDiagnostics();
     const log = 'error' in diagnostics.obsLog ? null : diagnostics.obsLog;
     const dll = 'error' in diagnostics.dll ? null : diagnostics.dll;
+    const vc = 'error' in diagnostics.vcRuntime ? null : diagnostics.vcRuntime;
+    const missingVc = vc ? Object.keys(vc).filter((name) => !vc[name]) : null;
     console.warn('LoudnessService: nair-loudness is not available', e, diagnostics);
 
     Sentry.withScope((scope) => {
@@ -401,6 +403,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
         'loudness.pluginLoaded': log ? String(log.pluginLoaded) : 'unknown',
         'loudness.moduleNotLoaded': log ? String(log.moduleNotLoaded) : 'unknown',
         'loudness.pipeCreateFailed': log ? String(log.pipeCreateFailed) : 'unknown',
+        'loudness.vcRuntimeMissing': missingVc ? (missingVc.length ? missingVc.join(',') : 'none') : 'unknown',
+        ...(log?.loadError ? { 'loudness.loadError': log.loadError } : {}),
       });
       scope.setExtras({
         failures: this.failures,
@@ -409,6 +413,7 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
         sinceFirstEnabledMs: this.firstEnabledAt === null ? null : now - this.firstEnabledAt,
         uptimeMs: Math.round(performance.now()),
         dll: diagnostics.dll,
+        vcRuntime: diagnostics.vcRuntime,
         obsLog: diagnostics.obsLog,
       });
       Sentry.captureException(e);
