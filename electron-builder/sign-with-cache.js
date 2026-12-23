@@ -10,9 +10,9 @@
 //
 // - キーは「署名前ファイルの sha256」と「入力パスと説明文（/d、/du）を除いた signtool の引数」。引数には
 //   証明書の thumbprint、ハッシュアルゴリズム、タイムスタンプサーバなどが含まれるので、証明書の更新では
-//   別のキーになる。説明文（チャンネルごとの製品名）はキーに含めないので、stable / unstable / 社内版 /
-//   local のどれかで署名した同じファイルは、他のチャンネルのビルドでも使い回される。
-//   使い回された署名には、最初に署名したチャンネルの説明文が入っている（同梱の補助 exe / DLL では表に出ない）。
+//   別のキーになる。説明文（チャンネルごとの製品名）はキーに含めず、キャッシュ対象のファイルは説明文を
+//   付けずに署名する。そのため stable / unstable / 社内版 / local のどれかで署名した同じファイルは、
+//   他のチャンネルのビルドでも使い回され、署名に社内版などの名前が混ざることもない。
 // - バージョンが埋め込まれるメイン exe、インストーラ、アンインストーラは毎回中身が変わるのでキャッシュしない。
 // - キャッシュの場所は既定で %LOCALAPPDATA%\n-air-app\sign-cache。`NAIR_SIGN_CACHE_DIR` で変更できる。
 //   キャッシュを捨てて署名し直したいときは、このディレクトリを消せばよい。
@@ -119,15 +119,6 @@ function stripDescriptionArgs(args) {
 }
 
 /**
- * 署名時の説明文（`/d` の値）。どのチャンネルの署名か調べられるよう、メタ情報に残す。
- * @param {string[]} args
- */
-function describeArgs(args) {
-  const i = args.findIndex((a) => a.toLowerCase() === '/d');
-  return i >= 0 ? args[i + 1] : undefined;
-}
-
-/**
  * signtool の引数から入力ファイル（最後の引数）と説明文を除き、キャッシュのキーを作る。
  * @param {string} fileSha256
  * @param {string[]} signToolArgs
@@ -182,13 +173,21 @@ function writeAtomically(dest, write) {
  * @returns {(task: SignTask) => Promise<void>}
  */
 function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
-  return async (task) => {
-    const filePath = task.path;
+  return async (originalTask) => {
+    const filePath = originalTask.path;
     const file = path.basename(filePath);
     if (!isCacheable(filePath)) {
-      await signFile(task);
+      await signFile(originalTask);
       return;
     }
+
+    // キャッシュ対象はチャンネル間で共有されるので、署名にチャンネルの製品名（社内版など）が入らないよう、
+    // 説明文（/d、/du）を付けずに署名する
+    /** @type {SignTask} */
+    const task = {
+      ...originalTask,
+      computeSignToolArgs: (isWin) => stripDescriptionArgs(originalTask.computeSignToolArgs(isWin)),
+    };
 
     const key = computeCacheKey(sha256File(filePath), task.computeSignToolArgs(true));
     const cachedFile = path.join(cacheDir, `${key}${path.extname(filePath)}`);
@@ -223,7 +222,6 @@ function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
               formatVersion: CACHE_FORMAT_VERSION,
               file,
               signedSha256,
-              description: describeArgs(task.computeSignToolArgs(true)),
               createdAt: new Date().toISOString(),
             },
             null,

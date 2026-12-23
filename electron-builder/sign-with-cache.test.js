@@ -93,6 +93,20 @@ test('説明文（/d、/du）だけが違うなら、チャンネルをまたい
   expect(fs.readFileSync(task.path, 'utf8')).toBe('same|signed#1');
 });
 
+test('キャッシュ対象は説明文（/d、/du）を付けずに署名し、対象外は付けたまま署名する', async () => {
+  const signed = [];
+  const recordArgs = async (task) => signed.push(task.computeSignToolArgs(true));
+  const withDescription = [...ARGS, '/d', 'N Air(社内版)', '/du', 'https://a.example'];
+
+  await makeSigner({ signFile: recordArgs })(makeTask('a.dll', 'x', withDescription));
+  await makeSigner({ signFile: recordArgs, isCacheable: () => false })(
+    makeTask('main.exe', 'y', withDescription),
+  );
+
+  expect(signed[0].join(' ')).not.toMatch(/社内版|\/du|\/d /);
+  expect(signed[1]).toContain('N Air(社内版)');
+});
+
 describe('pruneCache', () => {
   const DAY = 24 * 60 * 60 * 1000;
   const prune = (now = Date.now()) => pruneCache(cacheDir, { maxAgeMs: 90 * DAY, now, log });
