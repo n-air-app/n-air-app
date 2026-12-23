@@ -8,12 +8,16 @@
 // 署名前の中身と signtool の引数が同じなら署名結果も同じものを使ってよい（タイムスタンプ付きの
 // 署名は後から使い回しても有効）ので、署名済みファイルをキャッシュしてコピーで済ませる。
 //
-// - キーは「署名前ファイルの sha256」と「入力パスを除いた signtool の引数」。引数には証明書の
-//   thumbprint、ハッシュアルゴリズム、タイムスタンプサーバ、説明文（/d、製品名）などが含まれるので、
-//   証明書の更新や stable / unstable の違いでは別のキーになる。
+// - キーは「署名前ファイルの sha256」と「入力パスと説明文（/d、/du）を除いた signtool の引数」。引数には
+//   証明書の thumbprint、ハッシュアルゴリズム、タイムスタンプサーバなどが含まれるので、証明書の更新では
+//   別のキーになる。説明文（チャンネルごとの製品名）はキーに含めないので、stable / unstable / 社内版 /
+//   local のどれかで署名した同じファイルは、他のチャンネルのビルドでも使い回される。
+//   使い回された署名には、最初に署名したチャンネルの説明文が入っている（同梱の補助 exe / DLL では表に出ない）。
 // - バージョンが埋め込まれるメイン exe、インストーラ、アンインストーラは毎回中身が変わるのでキャッシュしない。
 // - キャッシュの場所は既定で %LOCALAPPDATA%\n-air-app\sign-cache。`NAIR_SIGN_CACHE_DIR` で変更できる。
 //   キャッシュを捨てて署名し直したいときは、このディレクトリを消せばよい。
+// - 使うたびにエントリの更新日時を更新し、PRUNE_MAX_AGE_DAYS 日以上使われていないエントリ（依存を更新して
+//   不要になった古いファイルなど）と、古い形式・壊れたエントリは、ビルドごとに1回自動で掃除する。
 //
 // DLL / .node / .vvfx の署名:
 // - Electron 同梱の ffmpeg.dll などは署名なしで配布されていて、Smart App Control / WDAC が有効な環境では
@@ -31,7 +35,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const CACHE_FORMAT_VERSION = 1;
+// キーの作り方やメタ情報を変えたら上げる。古い形式のエントリは掃除で消える
+const CACHE_FORMAT_VERSION = 2;
+
+/** この日数使われていないキャッシュエントリは掃除で消す */
+const PRUNE_MAX_AGE_DAYS = 90;
 
 /** exe に加えて署名の対象にする拡張子（`win.signExts` に渡す）。どれも中身は DLL */
 const SIGN_EXTS = ['.dll', '.node', '.vvfx'];
@@ -92,7 +100,35 @@ function shouldSign(filePath) {
 }
 
 /**
- * signtool の引数から入力ファイル（最後の引数）を除き、キャッシュのキーを作る。
+ * 署名の説明文（`/d <説明>`、`/du <URL>`）とその値を取り除く。チャンネルごとに違う製品名が入るので、
+ * キーに含めるとチャンネル間でキャッシュが共有できない。
+ * @param {string[]} args
+ */
+function stripDescriptionArgs(args) {
+  /** @type {string[]} */
+  const result = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i].toLowerCase();
+    if (arg === '/d' || arg === '/du') {
+      i++; // 値も飛ばす
+      continue;
+    }
+    result.push(args[i]);
+  }
+  return result;
+}
+
+/**
+ * 署名時の説明文（`/d` の値）。どのチャンネルの署名か調べられるよう、メタ情報に残す。
+ * @param {string[]} args
+ */
+function describeArgs(args) {
+  const i = args.findIndex((a) => a.toLowerCase() === '/d');
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+/**
+ * signtool の引数から入力ファイル（最後の引数）と説明文を除き、キャッシュのキーを作る。
  * @param {string} fileSha256
  * @param {string[]} signToolArgs
  */
@@ -103,7 +139,7 @@ function computeCacheKey(fileSha256, signToolArgs) {
       JSON.stringify({
         v: CACHE_FORMAT_VERSION,
         fileSha256,
-        args: signToolArgs.slice(0, -1),
+        args: stripDescriptionArgs(signToolArgs.slice(0, -1)),
       }),
     )
     .digest('hex');
@@ -163,6 +199,7 @@ function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
         const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
         if (meta.signedSha256 === sha256File(cachedFile)) {
           writeAtomically(filePath, (tmp) => fs.copyFileSync(cachedFile, tmp));
+          touch(metaFile); // 掃除で「使われている」と分かるようにする
           log.info({ file, key: key.slice(0, 12) }, 'sign cache hit');
           return;
         }
@@ -182,7 +219,13 @@ function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
         fs.writeFileSync(
           tmp,
           JSON.stringify(
-            { file, signedSha256, createdAt: new Date().toISOString() },
+            {
+              formatVersion: CACHE_FORMAT_VERSION,
+              file,
+              signedSha256,
+              description: describeArgs(task.computeSignToolArgs(true)),
+              createdAt: new Date().toISOString(),
+            },
             null,
             2,
           ),
@@ -195,6 +238,88 @@ function createCachedSigner({ cacheDir, signFile, isCacheable, log }) {
     }
   };
 }
+
+/** @param {string} filePath */
+function touch(filePath) {
+  try {
+    const now = new Date();
+    fs.utimesSync(filePath, now, now);
+  } catch {
+    // 更新日時を更新できなくても、キャッシュは使える
+  }
+}
+
+/**
+ * キャッシュの掃除。次のエントリ（と古い一時ファイル）を消す。
+ * - 古い形式、メタ情報が読めない、署名済みファイルがない、のいずれかのエントリ
+ * - maxAgeMs 以上使われていない（メタ情報の更新日時が古い）エントリ
+ * 失敗してもビルドは止めない。
+ * @param {string} cacheDir
+ * @param {{ maxAgeMs: number, now?: number, log: Logger }} options
+ */
+function pruneCache(cacheDir, { maxAgeMs, now = Date.now(), log }) {
+  let names;
+  try {
+    names = fs.readdirSync(cacheDir);
+  } catch {
+    return; // キャッシュがまだない
+  }
+  const removed = { entries: 0, bytes: 0 };
+  /** @param {string} name */
+  const remove = (name) => {
+    const full = path.join(cacheDir, name);
+    try {
+      removed.bytes += fs.statSync(full).size;
+      fs.rmSync(full, { force: true });
+    } catch (e) {
+      log.warn({ file: name, error: e.message }, 'failed to prune sign cache');
+    }
+  };
+
+  /** @type {Map<string, string[]>} キー → そのエントリのファイル名（メタ情報と署名済みファイル） */
+  const entries = new Map();
+  for (const name of names) {
+    if (name.endsWith('.tmp')) {
+      // 署名中のものを消さないよう、1日以上前の残骸だけ
+      try {
+        if (now - fs.statSync(path.join(cacheDir, name)).mtimeMs > 24 * 60 * 60 * 1000) remove(name);
+      } catch {
+        // 消えていれば何もしない
+      }
+      continue;
+    }
+    const key = path.basename(name, path.extname(name));
+    entries.set(key, [...(entries.get(key) ?? []), name]);
+  }
+
+  for (const [key, files] of entries) {
+    const metaName = `${key}.json`;
+    let stale;
+    try {
+      const metaPath = path.join(cacheDir, metaName);
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      stale =
+        meta.formatVersion !== CACHE_FORMAT_VERSION ||
+        !files.some((n) => n !== metaName) ||
+        now - fs.statSync(metaPath).mtimeMs > maxAgeMs;
+    } catch {
+      stale = true; // メタ情報がない・壊れている
+    }
+    if (stale) {
+      files.forEach(remove);
+      removed.entries++;
+    }
+  }
+
+  if (removed.entries > 0) {
+    log.info(
+      { entries: removed.entries, mb: Math.round(removed.bytes / 1024 / 1024) },
+      'pruned sign cache',
+    );
+  }
+}
+
+let pruned = false;
 
 function defaultCacheDir() {
   if (process.env.NAIR_SIGN_CACHE_DIR) return process.env.NAIR_SIGN_CACHE_DIR;
@@ -226,8 +351,13 @@ async function sign(configuration, packager) {
   const manager = /** @type {import('app-builder-lib').WindowsSignToolManager} */ (
     /** @type {unknown} */ (await packager.signingManager.value)
   );
+  const cacheDir = defaultCacheDir();
+  if (!pruned) {
+    pruned = true; // ビルドごとに1回だけ
+    pruneCache(cacheDir, { maxAgeMs: PRUNE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000, log });
+  }
   const signer = createCachedSigner({
-    cacheDir: defaultCacheDir(),
+    cacheDir,
     signFile: () => manager.doSign(configuration, packager),
     isCacheable: (filePath) =>
       shouldCache(filePath, {
@@ -243,8 +373,10 @@ module.exports = {
   SIGN_EXTS,
   sign,
   createCachedSigner,
+  pruneCache,
   shouldCache,
   computeCacheKey,
+  stripDescriptionArgs,
   shouldSign,
   hasEmbeddedSignature,
 };

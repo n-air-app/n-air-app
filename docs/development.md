@@ -221,9 +221,10 @@ node --test --test-force-exit --test-concurrency=1 test-dist\test\e2e\hotkeys.js
 
 `CERTIFICATE_SUBJECT_NAME` が設定されているときは、`win.signtoolOptions.sign` に `electron-builder/sign-with-cache.js` を指定し、同梱 exe（obs-studio-node、crash-handler、vosk-cli、n-voice、elevate.exe など）の署名済みファイルをキャッシュします。2回目以降のビルドでは signtool を呼ばずにコピーで済ませます（PIN 入力も不要）。
 
-- キャッシュのキーは「署名前ファイルの sha256」と「入力パスを除いた signtool の引数」（証明書の thumbprint、ハッシュアルゴリズム、タイムスタンプサーバ、`/d` の製品名など）。証明書の更新や stable / unstable / 社内版 / local の違いではキーが変わり、それぞれ初回は全部署名します
+- キャッシュのキーは「署名前ファイルの sha256」と「入力パスと説明文（`/d`、`/du`）を除いた signtool の引数」（証明書の thumbprint、ハッシュアルゴリズム、タイムスタンプサーバなど）。説明文（チャンネルごとの製品名）はキーに含めないので、stable / unstable / 社内版 / local で同じファイルの署名結果が共有されます（先に署名したチャンネルの説明文が入ったものが使われますが、同梱の補助 exe / DLL では表に出ません）。証明書を更新するとキーが変わり、全部署名し直します
 - バージョンが埋め込まれるメイン exe・インストーラ・アンインストーラは毎回署名します
-- キャッシュの場所は `%LOCALAPPDATA%\n-air-app\sign-cache`（`NAIR_SIGN_CACHE_DIR` で変更可）。署名し直したいときはこのディレクトリを削除してください。古いエントリは自動では消えないので、依存更新が続いて大きくなったら削除して構いません
+- キャッシュの場所は `%LOCALAPPDATA%\n-air-app\sign-cache`（`NAIR_SIGN_CACHE_DIR` で変更可）。署名し直したいときはこのディレクトリを削除してください
+- 掃除は自動です。キャッシュを使うたびにエントリの更新日時を更新し、ビルドごとに1回、90 日以上使われていないエントリ（依存更新で不要になったファイルなど）、古い形式・壊れたエントリ、古い一時ファイルを削除します（ログに `pruned sign cache`）。キャッシュ形式を変えた初回は旧エントリがすべて消え、1回だけ全部署名し直します
 - ビルドログの `sign cache hit` / `sign cache stored` でキャッシュの利用状況を確認できます
 - 計測値（`package:local`、署名あり）: 初回 3分22秒 → 2回目 2分11秒（同梱 exe 21 ファイルがキャッシュから取得、約70秒短縮）
 

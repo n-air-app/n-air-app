@@ -4,6 +4,7 @@ const path = require('path');
 
 const {
   createCachedSigner,
+  pruneCache,
   shouldCache,
   computeCacheKey,
   shouldSign,
@@ -22,6 +23,8 @@ async function fakeSignFile(task) {
   signCount++;
   fs.appendFileSync(task.path, `|signed#${signCount}`);
 }
+
+const sha = (content) => require('crypto').createHash('sha256').update(content).digest('hex');
 
 function makeTask(name, content, args = ARGS) {
   const filePath = path.join(workDir, name);
@@ -79,6 +82,70 @@ test('signtool の引数（証明書など）が違えば署名し直す', async
   await signer(makeTask('a.exe', 'same'));
   await signer(makeTask('a.exe', 'same', [...ARGS.slice(0, 4), 'OTHER_THUMBPRINT', ...ARGS.slice(5)]));
   expect(signCount).toBe(2);
+});
+
+test('説明文（/d、/du）だけが違うなら、チャンネルをまたいでキャッシュを共有する', async () => {
+  const signer = makeSigner();
+  await signer(makeTask('a.exe', 'same', [...ARGS, '/d', 'N Air', '/du', 'https://a.example']));
+  const task = makeTask('a.exe', 'same', [...ARGS, '/d', 'N Air 実験版']);
+  await signer(task);
+  expect(signCount).toBe(1);
+  expect(fs.readFileSync(task.path, 'utf8')).toBe('same|signed#1');
+});
+
+describe('pruneCache', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const prune = (now = Date.now()) => pruneCache(cacheDir, { maxAgeMs: 90 * DAY, now, log });
+  const listFiles = () => fs.readdirSync(cacheDir).sort();
+
+  test('使われているエントリは残し、長期間使われていないエントリは消す', async () => {
+    const signer = makeSigner();
+    await signer(makeTask('old.exe', 'old'));
+    await signer(makeTask('new.exe', 'new'));
+    const oldKey = computeCacheKey(sha('old'), makeTask('old.exe', 'old').computeSignToolArgs(true));
+    const past = new Date(Date.now() - 100 * DAY);
+    fs.utimesSync(path.join(cacheDir, `${oldKey}.json`), past, past);
+
+    prune();
+    expect(listFiles()).toHaveLength(2);
+    expect(listFiles().some((f) => f.startsWith(oldKey))).toBe(false);
+  });
+
+  test('キャッシュを使うと更新日時が更新され、掃除で消えない', async () => {
+    const signer = makeSigner();
+    await signer(makeTask('a.exe', 'x'));
+    const key = computeCacheKey(sha('x'), makeTask('a.exe', 'x').computeSignToolArgs(true));
+    const past = new Date(Date.now() - 100 * DAY);
+    fs.utimesSync(path.join(cacheDir, `${key}.json`), past, past);
+
+    await signer(makeTask('a.exe', 'x')); // hit
+    prune();
+    expect(listFiles()).toHaveLength(2);
+  });
+
+  test('古い形式・メタ情報がない・署名済みファイルがないエントリは消す', async () => {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'aaa.json'), JSON.stringify({ file: 'x.exe' })); // 旧形式
+    fs.writeFileSync(path.join(cacheDir, 'aaa.exe'), 'signed');
+    fs.writeFileSync(path.join(cacheDir, 'bbb.exe'), 'orphan'); // メタ情報なし
+    fs.writeFileSync(path.join(cacheDir, 'ccc.json'), JSON.stringify({ formatVersion: 2 })); // 本体なし
+    prune();
+    expect(listFiles()).toEqual([]);
+  });
+
+  test('古い一時ファイルだけ消す', () => {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'a.exe.1.tmp'), 'x');
+    fs.writeFileSync(path.join(cacheDir, 'b.exe.2.tmp'), 'x');
+    const past = new Date(Date.now() - 2 * DAY);
+    fs.utimesSync(path.join(cacheDir, 'a.exe.1.tmp'), past, past);
+    prune();
+    expect(listFiles()).toEqual(['b.exe.2.tmp']);
+  });
+
+  test('キャッシュのディレクトリがなくてもエラーにしない', () => {
+    expect(() => prune()).not.toThrow();
+  });
 });
 
 test('入力ファイルのパスが違っても、中身と引数が同じならキャッシュを使う', async () => {
