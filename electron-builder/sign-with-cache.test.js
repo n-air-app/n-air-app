@@ -329,3 +329,46 @@ describe('shouldSign', () => {
     expect(shouldSign(filePath)).toBe(true);
   });
 });
+
+describe('sign（electron-builder から呼ばれる入口）', () => {
+  const OLD_ENV = process.env.NAIR_SIGN_CACHE_DIR;
+
+  afterEach(() => {
+    if (OLD_ENV === undefined) delete process.env.NAIR_SIGN_CACHE_DIR;
+    else process.env.NAIR_SIGN_CACHE_DIR = OLD_ENV;
+    jest.resetModules();
+    jest.dontMock('electron-builder');
+  });
+
+  test('doSign には、説明文（name / site / /d）を外した task を渡す', async () => {
+    process.env.NAIR_SIGN_CACHE_DIR = cacheDir;
+    jest.resetModules();
+    jest.doMock('electron-builder', () => ({ log: { info: jest.fn(), warn: jest.fn() } }), {
+      virtual: true,
+    });
+    const { sign } = require('./sign-with-cache');
+
+    const doSign = jest.fn(async () => {});
+    const packager = {
+      appInfo: { productFilename: 'N Air', version: '1.0.0' },
+      signingManager: { value: Promise.resolve({ doSign }) },
+    };
+    const filePath = path.join(workDir, 'obs64.exe');
+    fs.writeFileSync(filePath, 'unsigned');
+    const configuration = {
+      path: filePath,
+      cscInfo: {},
+      name: 'N Air(社内版)',
+      site: 'https://a.example',
+      computeSignToolArgs: () => [...ARGS, '/d', 'N Air(社内版)', filePath],
+    };
+
+    await sign(configuration, packager);
+
+    expect(doSign).toHaveBeenCalledTimes(1);
+    const [task] = doSign.mock.calls[0];
+    expect(task.name).toBeUndefined();
+    expect(task.site).toBeUndefined();
+    expect(task.computeSignToolArgs(true).join(' ')).not.toContain('社内版');
+  });
+});
