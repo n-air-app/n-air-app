@@ -87,13 +87,14 @@ const config = {
 if (process.env.CERTIFICATE_SUBJECT_NAME) {
   // @ts-expect-error - signtoolOptions は型定義上 readonly だが、動的に設定する必要がある
   config.win.signtoolOptions.certificateSubjectName = process.env.CERTIFICATE_SUBJECT_NAME;
-  // 中身が変わらない同梱 exe の署名結果をキャッシュして、署名し直す時間を省く
+  const { sign, SIGN_EXTS } = require('./sign-with-cache.js');
+  // 中身が変わらない同梱ファイルの署名結果をキャッシュして、署名し直す時間を省く
   // @ts-expect-error - 同上
-  config.win.signtoolOptions.sign = require('./sign-with-cache.js').sign;
-  // Electron 同梱の ffmpeg.dll などを署名するため、DLL も署名関数に渡してもらう。
-  // 実際に署名するのはアプリ直下の未署名 DLL だけ（絞り込みは sign-with-cache.js 側で行う）
+  config.win.signtoolOptions.sign = sign;
+  // Electron 同梱の ffmpeg.dll や obs-studio-node のプラグイン DLL などを署名するため、exe 以外も署名関数に渡してもらう。
+  // 実際に署名するのは未署名のものだけ（絞り込みは sign-with-cache.js 側で行う）
   // @ts-expect-error - win は型定義上 readonly だが、動的に設定する必要がある
-  config.win.signExts = ['.dll'];
+  config.win.signExts = SIGN_EXTS;
 }
 
 module.exports = config;
