@@ -13,6 +13,8 @@
           track-by="family"
           label="family"
           :searchable="true"
+          :loading="fontsLoading"
+          :placeholder="fontsLoading ? value.value?.face : ''"
           @input="setFamily"
         >
           <template #option="props">
@@ -38,6 +40,7 @@
           :options="selectedFamily.fonts"
           track-by="style"
           label="style"
+          :loading="fontsLoading"
           @input="setStyle"
         >
           <template #option="props">

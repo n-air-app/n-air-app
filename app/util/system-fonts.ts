@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { TextDecoder } from 'node:util';
 
@@ -50,7 +50,10 @@ $json = ConvertTo-Json -InputObject $items.ToArray() -Depth 3 -Compress
 [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
 `;
 
-let cachedFonts: IFontDescriptor[] | undefined;
+// Starting PowerShell and WPF takes seconds, and over 30 seconds on slow machines.
+const TIMEOUT_MS = 120000;
+
+let fontsPromise: Promise<IFontDescriptor[]> | undefined;
 
 function isFontDescriptor(value: unknown): value is IFontDescriptor {
   if (!value || typeof value !== 'object') return false;
@@ -65,27 +68,28 @@ function isFontDescriptor(value: unknown): value is IFontDescriptor {
     && typeof font.monospace === 'boolean';
 }
 
-/** Enumerate real installed Windows faces, including per-user fonts.
- * WPF does not expose PostScript names or fixed-pitch flags; those unused
- * compatibility fields are empty/false. Failures are not cached or hidden.
- */
-export function getAvailableFontsSync(): IFontDescriptor[] {
-  if (cachedFonts) return cachedFonts.map(font => ({ ...font }));
+function runPowerShell(executable: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(executable, args, {
+      encoding: 'utf8',
+      timeout: TIMEOUT_MS,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+      shell: false,
+    }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  });
+}
+
+async function enumerateFonts(): Promise<IFontDescriptor[]> {
   if (process.platform !== 'win32') throw new Error('System font enumeration requires Windows');
   const root = process.env.SystemRoot;
   if (!root || !win32.isAbsolute(root)) throw new Error('SystemRoot must be an absolute Windows path');
   const executable = win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   try {
-    const output = execFileSync(executable, [
+    const output = (await runPowerShell(executable, [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand',
       Buffer.from(ENUMERATE_FONTS, 'utf16le').toString('base64'),
-    ], {
-      encoding: 'utf8',
-      timeout: 30000,
-      maxBuffer: 8 * 1024 * 1024,
-      windowsHide: true,
-      shell: false,
-    }).replace(/^\uFEFF/, '').trim();
+    ])).replace(/^\uFEFF/, '').trim();
     if (!output || output.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(output)) {
       throw new Error('Invalid font enumeration payload');
     }
@@ -101,11 +105,23 @@ export function getAvailableFontsSync(): IFontDescriptor[] {
         font.weight, font.width, font.italic, font.oblique]);
       unique.set(key, font);
     }
-    cachedFonts = [...unique.values()];
-    return cachedFonts.map(font => ({ ...font }));
+    return [...unique.values()];
   } catch (cause) {
     throw new Error('Failed to enumerate installed Windows fonts using WPF', { cause });
   }
 }
 
-export default { getAvailableFontsSync };
+/** Enumerate real installed Windows faces, including per-user fonts.
+ * Never blocks the window. Concurrent callers share one enumeration.
+ * WPF does not expose PostScript names or fixed-pitch flags; those unused
+ * compatibility fields are empty/false. Failures are not cached or hidden.
+ */
+export async function getAvailableFonts(): Promise<IFontDescriptor[]> {
+  if (!fontsPromise) {
+    fontsPromise = enumerateFonts();
+    fontsPromise.catch(() => { fontsPromise = undefined; });
+  }
+  return (await fontsPromise).map(font => ({ ...font }));
+}
+
+export default { getAvailableFonts };

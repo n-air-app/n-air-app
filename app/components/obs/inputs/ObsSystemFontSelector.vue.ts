@@ -2,7 +2,8 @@ import Dropdown from 'components/shared/Dropdown.vue';
 import groupBy from 'lodash/groupBy';
 import sortBy from 'lodash/sortBy';
 import { EFontStyle } from 'obs/compatibility-values';
-import { getAvailableFontsSync, IFontDescriptor } from 'util/system-fonts';
+import { SentryReport } from 'util/sentry-report';
+import { getAvailableFonts, IFontDescriptor } from 'util/system-fonts';
 import { defineComponent, PropType } from 'vue';
 
 import ObsFontSizeSelector from './ObsFontSizeSelector.vue';
@@ -24,8 +25,12 @@ export default defineComponent({
   data() {
     return {
       testingAnchor: `Form/SystemFont/${this.value.name}`,
-      fonts: getAvailableFontsSync(),
+      fonts: [] as IFontDescriptor[],
+      fontsLoading: true,
     };
+  },
+  created() {
+    this.loadFonts();
   },
   computed: {
     selectedFamily(): { family: string; fonts: IFontDescriptor[] } {
@@ -49,6 +54,16 @@ export default defineComponent({
     },
   },
   methods: {
+    async loadFonts() {
+      try {
+        this.fonts = await getAvailableFonts();
+      } catch (e) {
+        // 一覧を出せなくても、保存済みのフォントやサイズの変更は使えるようにする
+        SentryReport.error('ObsSystemFontSelector', 'loadFonts', e);
+      } finally {
+        this.fontsLoading = false;
+      }
+    },
     emitInput(eventData: IObsInput<IObsFont>) {
       this.$emit('input', eventData);
     },
@@ -94,10 +109,13 @@ export default defineComponent({
     setFont(args: IObsFont) {
       const fontObj = { ...args };
       fontObj.path = '';
-      const fontRef = (this.$refs.font as IFontSelect);
-      if (fontObj.face === undefined) fontObj.face = fontRef.value.family;
+      // 一覧の取得前や、保存済みのフォントがインストールされていないときは undefined
+      const font: IFontDescriptor | undefined = (this.$refs.font as IFontSelect).value;
+      if (fontObj.face === undefined) fontObj.face = font?.family ?? this.value.value?.face;
       if (fontObj.size === undefined) fontObj.size = this.value.value?.size;
-      if (fontObj.flags === undefined) fontObj.flags = this.getFlagsFromFont(fontRef.value);
+      if (fontObj.flags === undefined) {
+        fontObj.flags = font ? this.getFlagsFromFont(font) : this.value.value?.flags;
+      }
       this.emitInput({ ...this.value, value: fontObj });
     },
   },

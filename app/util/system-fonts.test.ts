@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 
 import type { IFontDescriptor } from './system-fonts';
 
 jest.mock('node:child_process');
-let mockExec = jest.mocked(execFileSync);
+let mockExec = jest.mocked(execFile) as unknown as jest.Mock;
 const descriptor: IFontDescriptor = {
   path: 'C:\\Users\\test\\AppData\\Local\\Microsoft\\Windows\\Fonts\\日本語.ttf',
   postscriptName: '', family: '日本語フォント', style: '標準', weight: 400, width: 5,
@@ -16,17 +16,24 @@ function payload(value: unknown): string {
   return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
 }
 
-function enumerate(): IFontDescriptor[] {
-  return require('./system-fonts').getAvailableFontsSync();
+function respond(output: string | Error) {
+  return (_file: string, _args: string[], _options: object, callback: (error: Error | null, stdout: string) => void) => {
+    if (output instanceof Error) callback(output, '');
+    else callback(null, output);
+  };
+}
+
+function enumerate(): Promise<IFontDescriptor[]> {
+  return require('./system-fonts').getAvailableFonts();
 }
 
 beforeEach(() => {
   jest.resetModules();
-  mockExec = jest.mocked(require('node:child_process').execFileSync);
+  mockExec = require('node:child_process').execFile;
   mockExec.mockReset();
   process.env.SystemRoot = 'C:\\Windows';
   Object.defineProperty(process, 'platform', { value: 'win32' });
-  mockExec.mockReturnValue(payload([descriptor]));
+  mockExec.mockImplementation(respond(payload([descriptor])));
 });
 
 afterAll(() => {
@@ -35,21 +42,27 @@ afterAll(() => {
   Object.defineProperty(process, 'platform', originalPlatform);
 });
 
-test('preserves Unicode, includes user fonts, caches success without exposing mutable state', () => {
-  const first = enumerate();
+test('preserves Unicode, includes user fonts, caches success without exposing mutable state', async () => {
+  const first = await enumerate();
   expect(first).toEqual([descriptor]);
   first[0].family = 'modified';
   first.push(descriptor);
-  expect(enumerate()).toEqual([descriptor]);
+  expect(await enumerate()).toEqual([descriptor]);
   expect(mockExec).toHaveBeenCalledTimes(1);
 });
 
-test('uses bounded noninteractive absolute PowerShell execution without a shell', () => {
-  enumerate();
+test('concurrent callers share one enumeration', async () => {
+  const [first, second] = await Promise.all([enumerate(), enumerate()]);
+  expect(first).toEqual(second);
+  expect(mockExec).toHaveBeenCalledTimes(1);
+});
+
+test('uses bounded noninteractive absolute PowerShell execution without a shell', async () => {
+  await enumerate();
   const [executable, args, options] = mockExec.mock.calls[0];
   expect(executable).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
   expect(args).toEqual(expect.arrayContaining(['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand']));
-  expect(options).toMatchObject({ timeout: 30000, maxBuffer: 8 * 1024 * 1024,
+  expect(options).toMatchObject({ timeout: 120000, maxBuffer: 8 * 1024 * 1024,
     encoding: 'utf8', windowsHide: true, shell: false });
   const script = Buffer.from(args![args!.length - 1], 'base64').toString('utf16le');
   expect(script).toContain('SystemFontFamilies');
@@ -60,37 +73,37 @@ test('uses bounded noninteractive absolute PowerShell execution without a shell'
   expect(script).not.toContain('modified');
 });
 
-test('accepts an optional output BOM and whitespace without corrupting Unicode', () => {
-  mockExec.mockReturnValue('\uFEFF' + payload([descriptor]) + '\r\n');
-  expect(enumerate()).toEqual([descriptor]);
+test('accepts an optional output BOM and whitespace without corrupting Unicode', async () => {
+  mockExec.mockImplementation(respond('\uFEFF' + payload([descriptor]) + '\r\n'));
+  expect(await enumerate()).toEqual([descriptor]);
 });
 
-test('deduplicates identical physical faces, preserving distinct styles', () => {
-  mockExec.mockReturnValue(payload([descriptor, { ...descriptor, path: descriptor.path.toUpperCase() },
-    { ...descriptor, style: 'Bold', weight: 700 }]));
-  expect(enumerate()).toHaveLength(2);
+test('deduplicates identical physical faces, preserving distinct styles', async () => {
+  mockExec.mockImplementation(respond(payload([descriptor, { ...descriptor, path: descriptor.path.toUpperCase() },
+    { ...descriptor, style: 'Bold', weight: 700 }])));
+  expect(await enumerate()).toHaveLength(2);
 });
 
 test.each(['not base64', payload({}), payload([]), payload([{ ...descriptor, weight: '400' }]),
   payload([{ ...descriptor, italic: 0 }]), payload([{ ...descriptor, family: '' }]),
   payload([{ ...descriptor, path: 'relative.ttf' }]), payload([{ ...descriptor, width: 10 }]),
-  Buffer.from('broken json').toString('base64')])('fails clearly on invalid output %s', output => {
-  mockExec.mockReturnValue(output);
-  expect(enumerate).toThrow('Failed to enumerate installed Windows fonts using WPF');
+  Buffer.from('broken json').toString('base64')])('fails clearly on invalid output %s', async output => {
+  mockExec.mockImplementation(respond(output));
+  await expect(enumerate()).rejects.toThrow('Failed to enumerate installed Windows fonts using WPF');
 });
 
-test('does not cache failures or silently fall back to a native module', () => {
-  mockExec.mockImplementationOnce(() => { throw new Error('ETIMEDOUT'); });
-  expect(enumerate).toThrow('Failed to enumerate installed Windows fonts using WPF');
-  expect(enumerate()).toEqual([descriptor]);
+test('does not cache failures or silently fall back to a native module', async () => {
+  mockExec.mockImplementationOnce(respond(new Error('ETIMEDOUT')));
+  await expect(enumerate()).rejects.toThrow('Failed to enumerate installed Windows fonts using WPF');
+  expect(await enumerate()).toEqual([descriptor]);
   expect(mockExec).toHaveBeenCalledTimes(2);
 });
 
-test('rejects unsupported platforms and nonabsolute SystemRoot before launching', () => {
+test('rejects unsupported platforms and nonabsolute SystemRoot before launching', async () => {
   Object.defineProperty(process, 'platform', { value: 'linux' });
-  expect(enumerate).toThrow('requires Windows');
+  await expect(enumerate()).rejects.toThrow('requires Windows');
   Object.defineProperty(process, 'platform', { value: 'win32' });
   process.env.SystemRoot = 'Windows';
-  expect(enumerate).toThrow('absolute Windows path');
+  await expect(enumerate()).rejects.toThrow('absolute Windows path');
   expect(mockExec).not.toHaveBeenCalled();
 });
