@@ -217,7 +217,7 @@ substream (`release/1.1.x-osn0.25.56`) の構成を雛形にする。
   - `enable()` (パネルの表示時) / `disable()` (パネルを非表示に設定したとき) で配信トラックのメーターを作成・破棄し、200ms ごとに `get` をポーリング
   - start / stop / poll は `lifecycle` Promise で直列化
   - 配信トラックは `SettingsService.state.Output` の `Mode` / `TrackIndex` から決める (native を呼ばない)。ポーリング時に変化を検知したらメーターを作り直す
-  - 接続できない・タイムアウト (5 秒)・エラー応答のときは、接続を捨てて 1, 2, 5, 10, 30 秒 (以降 30 秒ごと) の間隔で接続し直す。3 回続けて失敗したら `unavailable` にして Sentry に 1 回だけ送る (DLL は同梱前提なので異常扱い。ユーザー判断)。起動直後の一時的な失敗 (1.1.20261222-1 の N-AIR-APP-GVH) では表示も送信もしない
+  - 接続できない・タイムアウト (5 秒)・エラー応答のときは、接続を捨てて 1, 2, 5, 10, 30 秒 (以降 30 秒ごと) の間隔で接続し直す。3 回続けて失敗したら `unavailable` にして Sentry に 1 回だけ送る (DLL は同梱前提なので異常扱い。ユーザー判断)。起動直後の一時的な失敗 (1.1.20261222-1 の N-AIR-APP-GVH) では表示も送信もしない。obs64 との接続が切れた後 (`ObsIpcHealthService.isLost`) は、パイプがないのは当然なので、表示だけして送信しない
     - Sentry の issue は失敗の種類 (`timeout` / `ENOENT` / `error-response` など) で分ける。同梱 DLL の有無とサイズ、OBS ログの nair-loudness の行 (読み込めたか・`LoadLibrary failed`・パイプ作成失敗) を付ける (`loudness-diagnostics.ts`)
     - 送った後に直ったら、それも 1 回だけ warning で送る (ずっと使えないのか一時的だったのかを見るため)
   - 目標値 `targetLufs` (初期値 -15) とパネルの表示状態 (初期値は表示) は state に永続化

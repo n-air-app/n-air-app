@@ -3,6 +3,7 @@ import { BehaviorSubject, Observable } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
 import { Inject, mutation, PersistentStatefulService } from 'services/core';
 import { $t } from 'services/i18n';
+import { ObsIpcHealthService } from 'services/obs-ipc-health';
 import { SettingsService } from 'services/settings';
 import { ISourceFilter, SourceFiltersService } from 'services/source-filters';
 import { NamedPipeClient } from 'services/substream/NamedPipeClient';
@@ -80,6 +81,7 @@ export class LoudnessCallError extends Error {
 export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   @Inject() private settingsService: SettingsService;
   @Inject() private sourceFiltersService: SourceFiltersService;
+  @Inject() private obsIpcHealthService: ObsIpcHealthService;
 
   static defaultState: ILoudnessState = {
     targetLufs: -15,
@@ -382,6 +384,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   // nair-loudness.dll はアプリに同梱するため、続けて接続できないのは異常。調査用の情報を付けて Sentry に送る
   private reportUnavailable(e: unknown): void {
     if (this.unavailableReported) return;
+    // obs64 が落ちると、プラグインのパイプも一緒になくなる。そのことは ObsIpcHealthService が送るので、重ねて送らない
+    if (this.obsIpcHealthService.isLost) return;
     this.unavailableReported = true;
 
     const kind = e instanceof LoudnessCallError ? e.kind : failureKind(e);
