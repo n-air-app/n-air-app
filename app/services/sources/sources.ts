@@ -38,6 +38,7 @@ import { DefaultManager } from './properties-managers/default-manager';
 import { NVoiceCharacterManager } from './properties-managers/nvoice-character-manager';
 import { ReplayManager } from './properties-managers/replay-manager';
 import { TextTranscriptionManager } from './properties-managers/text-transcription-manager';
+import { isRtvcDllInitFailed } from './rtvc-availability';
 
 const AudioFlag = obs.ESourceOutputFlags.Audio;
 const VideoFlag = obs.ESourceOutputFlags.Video;
@@ -456,7 +457,8 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
       obsAvailableTypes.includes(type),
     );
 
-    // for investigation: if 'nair-rtvc-source' is not in the list, send a log via Sentry
+    // 'nair-rtvc-source' がないとき、CPU が AVX2 に対応していないためなら案内を出し、
+    // それ以外なら調査用にログを付けて Sentry に送る
     if (!availableWhitelistedType.includes('nair-rtvc-source')) {
       console.info('nair-rtvc-source is not available');
       const audioDevices = this.audioService
@@ -501,37 +503,42 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
         cpuModel,
       });
 
-      Sentry.withScope((scope) => {
-        scope.setLevel('error');
-        scope.setTags({
-          'nair-rtvc-source': 'not-available',
-          audioDevices: audioDevices.length,
-          obsPluginFiles: obsPluginFiles.files.length,
-          failedToLoadVVFX,
-          rtvcModuleNotLoaded,
-          cpu: cpuModel,
+      if (isRtvcDllInitFailed(rtvcRelatedLines)) {
+        // 仕様どおりなので Sentry には送らない
+        availableWhitelistedType.push('nair-rtvc-guide');
+      } else {
+        Sentry.withScope((scope) => {
+          scope.setLevel('error');
+          scope.setTags({
+            'nair-rtvc-source': 'not-available',
+            audioDevices: audioDevices.length,
+            obsPluginFiles: obsPluginFiles.files.length,
+            failedToLoadVVFX,
+            rtvcModuleNotLoaded,
+            cpu: cpuModel,
+          });
+          if (notLoadedDlls.length > 0) {
+            scope.setTag('obsPluginNotLoaded', notLoadedDlls.join(','));
+          }
+
+          // attach obs log
+          scope.addAttachment({
+            filename: obsLog.filename,
+            data: obsLog.data,
+            contentType: 'text/plain',
+          });
+
+          // list of available audio sources
+          scope.setExtra('audioSource', audioDevices);
+          // list of OBS plugin files
+          scope.setExtra('obsPluginFiles', obsPluginFiles);
+          // list of RTVC plugin related lines
+          scope.setExtra('rtvcRelatedLines', rtvcRelatedLines);
+
+          scope.setFingerprint(['nair-rtvc-source']);
+          Sentry.captureMessage('nair-rtvc-source is not available');
         });
-        if (notLoadedDlls.length > 0) {
-          scope.setTag('obsPluginNotLoaded', notLoadedDlls.join(','));
-        }
-
-        // attach obs log
-        scope.addAttachment({
-          filename: obsLog.filename,
-          data: obsLog.data,
-          contentType: 'text/plain',
-        });
-
-        // list of available audio sources
-        scope.setExtra('audioSource', audioDevices);
-        // list of OBS plugin files
-        scope.setExtra('obsPluginFiles', obsPluginFiles);
-        // list of RTVC plugin related lines
-        scope.setExtra('rtvcRelatedLines', rtvcRelatedLines);
-
-        scope.setFingerprint(['nair-rtvc-source']);
-        Sentry.captureMessage('nair-rtvc-source is not available');
-      });
+      }
     }
 
     // 'scene' is not an obs input type so we have to set it manually

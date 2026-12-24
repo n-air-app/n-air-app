@@ -545,6 +545,10 @@
     "name": "CUSTOM CAST",
     "description": "Add CUSTOM CAST NDI® output stream to your scene."
   },
+  "nair-rtvc-guide": {
+    "name": "Voice Changer",
+    "description": "Converts your own voice."
+  },
   "ffmpeg_source_replay": {
     "name": "Replay playback",
     "description": "Add a replay playback source to your scene."
