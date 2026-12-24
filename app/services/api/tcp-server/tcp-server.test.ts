@@ -71,6 +71,27 @@ describe('TcpServerService', () => {
     };
   });
 
+  test('応答とイベントに含まれる OBS オブジェクトは、内部状態を出さず参照に置き換えて送る', () => {
+    class VideoContext {
+      session = { executable: 'C:\\private\\obs_backend.exe' };
+    }
+    const { installBridgeReferenceCodec } = require('obs/reference-rpc');
+    installBridgeReferenceCodec({
+      encode: (value: any) => ({ ...value, result: { output: value.result.output instanceof VideoContext ? 'reference' : 'raw' } }),
+      decode: (value: any) => value,
+    });
+    const write = jest.fn();
+    instance.log = jest.fn();
+    try {
+      instance.sendResponse({ socket: { writable: true, write } }, {
+        jsonrpc: '2.0', id: '1', result: { output: new VideoContext() },
+      });
+    } finally {
+      installBridgeReferenceCodec();
+    }
+    expect(JSON.parse(write.mock.calls[0][0])).toEqual({ jsonrpc: '2.0', id: '1', result: { output: 'reference' } });
+  });
+
   describe('shouldEnableTcp', () => {
     test('本番ビルド・環境変数なし・明示設定なしでは false', () => {
       expect(instance.shouldEnableTcp()).toBe(false);
