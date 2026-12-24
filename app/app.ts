@@ -130,7 +130,7 @@ const IPC_ERROR_NAMES: Record<number, string> = {
 };
 
 export const ipcHostErrorToMessage = (hostResult: number): string => {
-  // 前回起動の obs64.exe がまだ終了していないケース。実際に起こりうる最有力パターンなので専用文言にする
+  // 前回起動の OBS バックエンドがまだ終了していないケース。実際に起こりうる最有力パターンなので専用文言にする
   if (hostResult === obs.EIPCError.STILL_RUNNING) {
     if (locale === 'ja') {
       return '前回の終了処理が完了していません。しばらく待ってから、もう一度起動してください。';

@@ -17,8 +17,8 @@ allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/rpc.js:*), Bash(node ${CLAU
    アプリが起動中だと二重起動できないので、先に終了させ（API で終了できる。「頻出操作」の「アプリの終了」を参照）、終了を待ってから起動する。起動後は API が応答するまで待つ（いずれもバックグラウンドで実行する）。
    ```bash
    RPC="node ${CLAUDE_SKILL_DIR}/scripts/rpc.js"
-   # 終了を待つ: TCP API が応答しなくなり、OBS のバックエンド（obs64.exe）もいなくなるまで
-   until ! $RPC StreamingService getModel >/dev/null 2>&1 && ! tasklist //FI "IMAGENAME eq obs64.exe" //NH | grep -qi obs64; do sleep 3; done
+   # 終了を待つ: TCP API が応答しなくなり、OBS のバックエンド（obs_backend.exe）もいなくなるまで
+   until ! $RPC StreamingService getModel >/dev/null 2>&1 && ! tasklist //FI "IMAGENAME eq obs_backend.exe" //NH | grep -qi obs_backend; do sleep 3; done
    # 起動して、API が応答するまで待つ
    NAIR_ENABLE_TCP_API=1 pnpm start:unstable > C:/temp/app.log 2>&1 &
    until $RPC StreamingService getModel 2>/dev/null | grep -q streamingStatus; do sleep 3; done
@@ -92,7 +92,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 
 いずれも `RPC="node ${CLAUDE_SKILL_DIR}/scripts/rpc.js"` を定義してある前提。文字列の引数は JSON なので、シェルでは `'"文字列"'` のように二重に引用する。
 
-- **アプリの終了:** `$RPC WindowsService closeMainWindow`。通常のウィンドウ閉じと同じ経路で、OBS のバックエンドも片付く。プロセスを kill するより安全なので、まずこちらを使う。終了の確認は、起動の節にある `until` ループ（API が応答せず `obs64.exe` もいない状態を待つ）を使う。
+- **アプリの終了:** `$RPC WindowsService closeMainWindow`。通常のウィンドウ閉じと同じ経路で、OBS のバックエンドも片付く。プロセスを kill するより安全なので、まずこちらを使う。終了の確認は、起動の節にある `until` ループ（API が応答せず `obs_backend.exe` もいない状態を待つ）を使う。
 - **現在の状態を見る:** `StreamingService getModel`（`streamingStatus` / `recordingStatus`）、`AudioService getSources`（音声ソースの一覧。数を数えれば増減が分かる）、`SourcesService getSources`。
 - **使い捨ての音声ソース:** `$RPC SourcesService createSource '"vm-test"' '"wasapi_output_capture"'` の結果の `sourceId` を `$RPC SourcesService removeSource "\"$ID\""` で削除する。デスクトップ音声はデバイスを掴まないので、マイクやWebカメラの検証で既存のソースを触りたくないときの代わりになる。
 - **設定 > 音声 の有効化・無効化:** UI と同じ `setSettings` → `removeSource` の経路を通せる。
@@ -122,7 +122,8 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 
 ## OBS ログの見方
 
-- `%APPDATA%/n-air-app-unstable/node-obs/logs/` の最新ファイル。`Update called`、`obs_encoder_initialize_internal` などで時系列を追う。
+- `%APPDATA%/n-air-app-unstable/Logs/obs-backend/` の最新ファイル（起動ごとに1つ。ファイル名の先頭は起動時刻のエポックミリ秒）。各行に時刻やレベルは付かないので、行の並びで前後関係を追う。
+- 配信先の情報や認証情報が含まれうる。貼り付け・引用するときは必要な行だけにする。
 - 警告の連続区間を前後イベントと並べると原因を切り分けやすい（例: issue #1582）。
 
 ## 注意
@@ -130,7 +131,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/stream-cycle.js 20 --pattern "nair-rtvc-source.
 - 配信開始はニコ生の番組を実際に開始する。繰り返しは短い間隔にしすぎない。
 - 録画の開始/停止（`startRecording` / `stopRecording`）は、録画フォルダに動画ファイルを残す。使ったら、ユーザーに削除を伝える。
 - シーン構成を変える操作（ソースの削除・再作成など）の前に、ソースの設定（`Source["<id>"]` の `getSettings`）とシーンコレクションのファイル（`%APPDATA%/n-air-app-unstable/SceneCollections/`）を控える。`removeSource` はシーンアイテムが残っていると解放されないので、先に各シーンで `removeItem` する。
-- アプリを kill するときは `electron.exe` だけでなく `obs64.exe` / `crashpad_handler.exe` の残存を確認し、PID を個別指定する（Webカメラ等を掴み続けることがある）。
+- アプリを kill するときは `electron.exe` だけでなく `obs_backend.exe` / `crashpad_handler.exe` の残存を確認し、PID を個別指定する（Webカメラ等を掴み続けることがある）。
 - ログやコンソール出力にログイントークンが出ることがある。貼り付け・引用しない。
 - 一時ファイルは `C:/temp/` を使う。
 
