@@ -24,10 +24,11 @@ jest.mock('@sentry/vue', () => ({
 }));
 
 const mockGetLatestObsLog = jest.fn();
+let mockPluginFiles: string[] = [];
 jest.mock('services/ipc-wrapper', () => ({
   IPCWrapper: {
     getLatestObsLog: () => mockGetLatestObsLog(),
-    getObsPluginFilesList: () => ({ path: '', files: [] }),
+    getObsPluginFilesList: () => ({ path: '', files: mockPluginFiles }),
     getCpuModel: () => 'test cpu',
   },
 }));
@@ -478,8 +479,9 @@ describe('fixSourceSettings', () => {
 });
 
 describe('getAvailableSourcesTypes: ボイスチェンジャー', () => {
-  function getTypes(obsTypes: string[], loadLibraryError?: string): string[] {
+  function getTypes(obsTypes: string[], loadLibraryError?: string, pluginFiles = ['VVFX\\rtvc.vvfx']): string[] {
     setup();
+    mockPluginFiles = pluginFiles;
     jest.spyOn(console, 'info').mockImplementation(() => {});
     mockInputTypes.mockReturnValue(obsTypes);
     mockGetLatestObsLog.mockReturnValue({
@@ -504,6 +506,12 @@ describe('getAvailableSourcesTypes: ボイスチェンジャー', () => {
     expect(types).not.toContain('nair-rtvc-source');
     expect(types).toContain('nair-rtvc-guide');
     expect(mockCaptureMessage).not.toHaveBeenCalled();
+  });
+
+  test('rtvc.vvfx がないときは、案内を出さず Sentry に送る', () => {
+    const types = getTypes([], 'A dynamic link library (DLL) initialization routine failed.', []);
+    expect(types).not.toContain('nair-rtvc-guide');
+    expect(mockCaptureMessage).toHaveBeenCalledWith('nair-rtvc-source is not available');
   });
 
   test('それ以外の理由で使えないときは、案内を出さず Sentry に送る', () => {

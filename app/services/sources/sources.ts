@@ -38,7 +38,7 @@ import { DefaultManager } from './properties-managers/default-manager';
 import { NVoiceCharacterManager } from './properties-managers/nvoice-character-manager';
 import { ReplayManager } from './properties-managers/replay-manager';
 import { TextTranscriptionManager } from './properties-managers/text-transcription-manager';
-import { getRtvcRelatedLines, isRtvcDllInitFailed } from './rtvc-availability';
+import { getRtvcRelatedLines, isRtvcUnsupportedCpu } from './rtvc-availability';
 
 const AudioFlag = obs.ESourceOutputFlags.Audio;
 const VideoFlag = obs.ESourceOutputFlags.Video;
@@ -503,7 +503,7 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
         cpuModel,
       });
 
-      if (isRtvcDllInitFailed(rtvcRelatedLines)) {
+      if (isRtvcUnsupportedCpu(rtvcRelatedLines, obsPluginFiles.files)) {
         // 仕様どおりなので Sentry には送らない
         availableWhitelistedType.push('nair-rtvc-guide');
       } else {
@@ -579,7 +579,10 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
 
   /** ボイスチェンジャーを使えない原因が、CPU が AVX2 に対応していないことか */
   isRtvcCpuUnsupported(): boolean {
-    return isRtvcDllInitFailed(getRtvcRelatedLines(IPCWrapper.getLatestObsLog().data));
+    return isRtvcUnsupportedCpu(
+      getRtvcRelatedLines(IPCWrapper.getLatestObsLog().data),
+      IPCWrapper.getObsPluginFilesList().files,
+    );
   }
 
   refreshSourceAttributes() {

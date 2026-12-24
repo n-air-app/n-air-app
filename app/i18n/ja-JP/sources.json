@@ -6,7 +6,7 @@
   "gameCaptureMessage": "※PCゲームの種類によってはキャプチャできない場合があります。その際はウィンドウキャプチャをお試しください。",
   "installNdiMessage": "※NDI®を使用するには、NDI®のウィブサイトから NDI® Toolsまたは NDI® Runtimeをダウンロード、インストールしてWindowsを再起動してください。",
   "downloadNdiRuntime": "NDI® Runtimeをブラウザでダウンロードする",
-  "rtvcUnsupportedCpuMessage": "※ボイスチェンジャーは、AVX2に対応していないCPUでは利用できません。",
+  "rtvcUnsupportedCpuMessage": "※お使いのパソコンのCPUが、ボイスチェンジャーに必要な機能（AVX2）に対応していないため、利用できません。N Airの設定や再インストールでは解決しません。",
   "openRtvcRequirements": "対応CPUについてブラウザで見る",
 
   "sourcesWelcomeMessage": "ここではシーンに追加するソースを選択できます。",
