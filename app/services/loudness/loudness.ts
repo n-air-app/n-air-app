@@ -4,6 +4,7 @@ import { BehaviorSubject, Observable } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
 import { Inject, mutation, PersistentStatefulService } from 'services/core';
 import { $t } from 'services/i18n';
+import { ObsIpcHealthService } from 'services/obs-ipc-health';
 import { SettingsService } from 'services/settings';
 import { ISourceFilter, SourceFiltersService } from 'services/source-filters';
 
@@ -76,6 +77,7 @@ class LoudnessCallError extends Error {
 export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   @Inject() private settingsService: SettingsService;
   @Inject() private sourceFiltersService: SourceFiltersService;
+  @Inject() private obsIpcHealthService: ObsIpcHealthService;
 
   static defaultState: ILoudnessState = {
     targetLufs: -15,
@@ -383,6 +385,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
 
   private reportUnavailable(e: unknown): void {
     if (this.unavailableReported) return;
+    // バックエンドが落ちると計測もできなくなる。そのことは ObsIpcHealthService が送るので、重ねて送らない
+    if (this.obsIpcHealthService.isLost) return;
     this.unavailableReported = true;
 
     const kind = e instanceof LoudnessCallError ? e.kind : failureKind(e);

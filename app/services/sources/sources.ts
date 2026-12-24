@@ -38,6 +38,7 @@ import { DefaultManager } from './properties-managers/default-manager';
 import { NVoiceCharacterManager } from './properties-managers/nvoice-character-manager';
 import { ReplayManager } from './properties-managers/replay-manager';
 import { TextTranscriptionManager } from './properties-managers/text-transcription-manager';
+import { getRtvcRelatedLines, isRtvcUnsupportedCpu } from './rtvc-availability';
 
 const AudioFlag = obs.ESourceOutputFlags.Audio;
 const VideoFlag = obs.ESourceOutputFlags.Video;
@@ -458,21 +459,18 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
       obsAvailableTypes.includes(type),
     );
 
-    // for investigation: if 'nair-rtvc-source' is not in the list, send a log via Sentry
+    // 'nair-rtvc-source' がないとき、CPU が AVX2 に対応していないためなら案内を出し、
+    // それ以外なら調査用にログを付けて Sentry に送る
     if (!availableWhitelistedType.includes('nair-rtvc-source')) {
       console.info('nair-rtvc-source is not available');
       const audioDevices = this.audioService
         .getVisibleSourcesForCurrentScene()
         .map((source) => source.name);
-      const latestObsLog = IPCWrapper.getLatestObsLog();
-      const obsLog = {
-        filename: latestObsLog?.filename ?? 'no log file found',
-        data: latestObsLog?.data ?? '',
-      };
-      const re = /([^/']*\.dll)' not loaded/g;
+      const obsLog = IPCWrapper.getLatestObsLog();
+      const re = /LoadLibrary failed for '[^']*?([^\\/']*\.dll)'/g;
       const notLoadedDlls = [...obsLog.data.matchAll(re)].map((m) => m[1]);
       const obsPluginFiles = IPCWrapper.getObsPluginFilesList();
-      const rtvcRelatedLines = [...obsLog.data.matchAll(/.*nair-rtvc-source.*/g)].map((m) => m[0]);
+      const rtvcRelatedLines = getRtvcRelatedLines(obsLog.data);
       const cpuModel = IPCWrapper.getCpuModel();
 
       /* DLL自体がロードできなかったとき:
@@ -494,7 +492,7 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
         line.includes('failed to load rtvc.vvfx'),
       );
       const rtvcModuleNotLoaded = rtvcRelatedLines.some((line) =>
-        line.includes("nair-rtvc-source.dll' not loaded"),
+        /LoadLibrary failed for '[^']*nair-rtvc-source\.dll'/.test(line),
       );
 
       console.info({
@@ -507,37 +505,42 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
         cpuModel,
       });
 
-      Sentry.withScope((scope) => {
-        scope.setLevel('error');
-        scope.setTags({
-          'nair-rtvc-source': 'not-available',
-          audioDevices: audioDevices.length,
-          obsPluginFiles: obsPluginFiles.files.length,
-          failedToLoadVVFX,
-          rtvcModuleNotLoaded,
-          cpu: cpuModel,
+      if (isRtvcUnsupportedCpu(rtvcRelatedLines, obsPluginFiles.files)) {
+        // 仕様どおりなので Sentry には送らない
+        availableWhitelistedType.push('nair-rtvc-guide');
+      } else {
+        Sentry.withScope((scope) => {
+          scope.setLevel('error');
+          scope.setTags({
+            'nair-rtvc-source': 'not-available',
+            audioDevices: audioDevices.length,
+            obsPluginFiles: obsPluginFiles.files.length,
+            failedToLoadVVFX,
+            rtvcModuleNotLoaded,
+            cpu: cpuModel,
+          });
+          if (notLoadedDlls.length > 0) {
+            scope.setTag('obsPluginNotLoaded', notLoadedDlls.join(','));
+          }
+
+          // attach obs log
+          scope.addAttachment({
+            filename: obsLog.filename,
+            data: obsLog.data,
+            contentType: 'text/plain',
+          });
+
+          // list of available audio sources
+          scope.setExtra('audioSource', audioDevices);
+          // list of OBS plugin files
+          scope.setExtra('obsPluginFiles', obsPluginFiles);
+          // list of RTVC plugin related lines
+          scope.setExtra('rtvcRelatedLines', rtvcRelatedLines);
+
+          scope.setFingerprint(['nair-rtvc-source']);
+          Sentry.captureMessage('nair-rtvc-source is not available');
         });
-        if (notLoadedDlls.length > 0) {
-          scope.setTag('obsPluginNotLoaded', notLoadedDlls.join(','));
-        }
-
-        // attach obs log
-        scope.addAttachment({
-          filename: obsLog.filename,
-          data: obsLog.data,
-          contentType: 'text/plain',
-        });
-
-        // list of available audio sources
-        scope.setExtra('audioSource', audioDevices);
-        // list of OBS plugin files
-        scope.setExtra('obsPluginFiles', obsPluginFiles);
-        // list of RTVC plugin related lines
-        scope.setExtra('rtvcRelatedLines', rtvcRelatedLines);
-
-        scope.setFingerprint(['nair-rtvc-source']);
-        Sentry.captureMessage('nair-rtvc-source is not available');
-      });
+      }
     }
 
     // 'scene' is not an obs input type so we have to set it manually
@@ -569,6 +572,19 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
 
   getAvailableSourcesTypes() {
     return this.getAvailableSourcesTypesList().map((listItem) => listItem.value);
+  }
+
+  /** ボイスチェンジャーのプラグインを読み込めているか */
+  isRtvcAvailable(): boolean {
+    return obs.InputFactory.types().includes('nair-rtvc-source');
+  }
+
+  /** ボイスチェンジャーを使えない原因が、CPU が AVX2 に対応していないことか */
+  isRtvcCpuUnsupported(): boolean {
+    return isRtvcUnsupportedCpu(
+      getRtvcRelatedLines(IPCWrapper.getLatestObsLog().data),
+      IPCWrapper.getObsPluginFilesList().files,
+    );
   }
 
   refreshSourceAttributes() {

@@ -24,6 +24,7 @@ jest.mock('@sentry/vue', () => ({
 
 jest.mock('services/settings', () => ({}));
 jest.mock('services/i18n', () => ({ $t: (key: string) => key }));
+jest.mock('services/obs-ipc-health', () => ({}));
 
 type OutputState = { Mode?: string; TrackIndex?: number | string };
 
@@ -34,6 +35,7 @@ function makeSetup(output: OutputState) {
     },
     injectee: {
       SettingsService: { state: { Output: output } },
+      ObsIpcHealthService: { isLost: false },
     },
   });
 }
@@ -355,6 +357,22 @@ describe('バックエンドの計測が使えないとき', () => {
     await flush();
     expect(mockCaptureException).toHaveBeenCalledTimes(1);
     expect(statuses.at(-1)).toBe('unavailable');
+  });
+
+  test('バックエンドとの接続が切れた後は、unavailable にするが Sentry には送らない', async () => {
+    mockCallEx.mockImplementation(notInitialized);
+    const service = getService();
+    const statuses: LoudnessStatus[] = [];
+    service.status.subscribe((s) => statuses.push(s));
+
+    service.enable();
+    await flush();
+    // createSetupFunction は injectee をコピーするので、サービスが参照している方を書き換える
+    (service as any).obsIpcHealthService.isLost = true;
+    await advance(1000);
+    await advance(2000);
+    expect(statuses.at(-1)).toBe('unavailable');
+    expect(mockCaptureException).not.toHaveBeenCalled();
   });
 
   test('間隔を広げながら接続し直し、30秒より広げない', async () => {

@@ -43,12 +43,30 @@ test('dump directory is inside the isolated userData and overrides inherited pat
   }
 });
 
-test('OBS log report never reads or returns backend stderr for Sentry attachments', () => {
-  const read = jest.spyOn(fs, 'readFileSync');
+test('OBS log report returns only plugin load results, never other backend log lines', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-backend-log-'));
   try {
-    expect(getBackendLogForReport()).toEqual({ filename: 'local-only OBS bridge log', data: null });
-    expect(read).not.toHaveBeenCalled();
-  } finally { read.mockRestore(); }
+    const failed = "LoadLibrary failed for 'C:/obs-plugins/64bit/nair-rtvc-source.dll': A dynamic link library (DLL) initialization routine failed.";
+    const vvfx = '[nair-rtvc-source] failed to load rtvc.vvfx';
+    const file = path.join(directory, 'backend.log');
+    fs.writeFileSync(file, [
+      'Loading up D3D11 on adapter',
+      `${failed}\r`,
+      ' (1114)',
+      vvfx,
+      "[rtmp stream: 'x'] Connecting to RTMP URL rtmp://example/secret-key",
+      "settings: LoadLibrary failed for 'secret-key'",
+    ].join('\n'));
+    expect(getBackendLogForReport({ NAIR_OBS_BRIDGE_STDERR_PATH: file }).data).toBe(`${failed}\n${vvfx}`);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('OBS log report is an empty string when the backend log is not available', () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(getBackendLogForReport({}).data).toBe('');
+    expect(getBackendLogForReport({ NAIR_OBS_BRIDGE_STDERR_PATH: 'C:\\missing\\backend.log' }).data).toBe('');
+  } finally { log.mockRestore(); }
 });
 
 test('stderr directory failure fails closed and clears inherited destination', () => {

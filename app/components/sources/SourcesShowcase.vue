@@ -143,6 +143,20 @@
         </add-source-info>
 
         <add-source-info
+          v-if="inspectedSource === 'nair-rtvc-guide'"
+          sourceType="nair-rtvc-guide"
+          key="26"
+        >
+          <template #media><SpeechEngineIcon /></template>
+          <template #attention-text><p class="attention">
+            {{ $t('sources.rtvcUnsupportedCpuMessage') }}
+            <button class="button button--secondary" @click="openRtvcRequirements">
+              {{ $t('sources.openRtvcRequirements') }}
+            </button>
+          </p></template>
+        </add-source-info>
+
+        <add-source-info
           v-if="inspectedSource === 'text_transcription'"
           sourceType="text_transcription"
           key="22"

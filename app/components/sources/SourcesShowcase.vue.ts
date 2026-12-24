@@ -148,7 +148,10 @@ export default defineComponent({
         }
       }
 
-      return this.inspectedSource !== null && this.inspectedSource !== 'custom_cast_ndi_guide';
+      // 案内だけを出すもの
+      if (this.inspectedSource === 'custom_cast_ndi_guide' || this.inspectedSource === 'nair-rtvc-guide') return false;
+
+      return this.inspectedSource !== null;
     },
   },
 
@@ -168,6 +171,10 @@ export default defineComponent({
 
     downloadNdiRuntime(): void {
       remote.shell.openExternal('https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20Runtime.exe');
+    },
+
+    openRtvcRequirements(): void {
+      remote.shell.openExternal('https://blog.nicovideo.jp/niconews/219840.html');
     },
   },
 });

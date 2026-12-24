@@ -376,7 +376,7 @@ function initialize() {
   }
 
   ipcMain.on('get-latest-obs-log', (e) => {
-    // Raw backend logs can contain credentials. Never send them to renderer/Sentry.
+    // Raw backend logs can contain credentials. Only plugin load results go to renderer/Sentry.
     e.returnValue = bridgeCrash.getBackendLogForReport();
   });
 

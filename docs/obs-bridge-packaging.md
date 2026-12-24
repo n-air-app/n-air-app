@@ -815,6 +815,9 @@ renderer が所有する Windows Job Object により、renderer 終了時は ba
 backend との通信切断は既存の IPC 監視で検出します。再起動を選ぶと、切断済み libobs の保存・解放を
 待たずに終了するため、未保存の変更は失われる場合があります。旧 OSN crash-handler 分岐は対応経路ではありません。
 
+backend の stderr は `userData/Logs/obs-backend/` に起動ごとに保存します。認証情報を含みうるため renderer や Sentry には渡しません。
+例外はプラグインの読み込み結果の行だけで、ボイスチェンジャーを使えない理由の判定と調査に使います。
+
 backend の未処理 Windows 例外と libobs fatal は、`userData/CrashDumps/obs-backend/` に
 `MiniDumpNormal` の `.mdmp` をローカル保存します。保存先は main が準備し、
 `NAIR_OBS_BRIDGE_CRASH_DIR` で backend に渡します。準備・保存に失敗した場合はログに記録し、

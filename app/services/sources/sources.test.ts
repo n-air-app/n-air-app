@@ -7,10 +7,30 @@
 import { createSetupFunction } from 'util/test-setup';
 
 const mockSetTag = jest.fn();
+const mockCaptureMessage = jest.fn();
 jest.mock('@sentry/vue', () => ({
   setTag: mockSetTag,
   addBreadcrumb: jest.fn(),
-  withScope: jest.fn(),
+  withScope: (cb: (scope: any) => void) =>
+    cb({
+      setLevel: jest.fn(),
+      setTags: jest.fn(),
+      setTag: jest.fn(),
+      setExtra: jest.fn(),
+      setFingerprint: jest.fn(),
+      addAttachment: jest.fn(),
+    }),
+  captureMessage: (...args: any[]) => mockCaptureMessage(...args),
+}));
+
+const mockGetLatestObsLog = jest.fn();
+let mockPluginFiles: string[] = [];
+jest.mock('services/ipc-wrapper', () => ({
+  IPCWrapper: {
+    getLatestObsLog: () => mockGetLatestObsLog(),
+    getObsPluginFilesList: () => ({ path: '', files: mockPluginFiles }),
+    getCpuModel: () => 'test cpu',
+  },
 }));
 
 const mockMarkObsOp = jest.fn();
@@ -33,14 +53,6 @@ jest.mock('util/sentry-report', () => ({
 const mockCreate = jest.fn();
 const mockGetVideoDevices = jest.fn().mockReturnValue([]);
 const mockInputTypes = jest.fn().mockReturnValue([]);
-const mockLatestObsLog = jest.fn();
-jest.mock('services/ipc-wrapper', () => ({
-  IPCWrapper: {
-    getLatestObsLog: () => mockLatestObsLog(),
-    getObsPluginFilesList: () => ({ path: '', files: [] }),
-    getCpuModel: () => 'test CPU',
-  },
-}));
 jest.mock('obs/api', () => ({
   InputFactory: {
     create: (...args: any[]) => mockCreate(...args),
@@ -199,13 +211,12 @@ describe('createSource', () => {
 
 describe('getAvailableSourcesTypesList', () => {
   test.each([
-    undefined,
-    { filename: 'no log file found', data: null },
-    { filename: 'obs.log', data: '' },
-  ])('OBSログがない場合も追加可能なソースを返す: %p', (log) => {
+    { filename: 'obs-plugin-load.log', data: '' },
+    { filename: 'obs-plugin-load.log', data: "LoadLibrary failed for 'C:/obs-plugins/64bit/nair-rtvc-source.dll': (null) (5)" },
+  ])('ボイスチェンジャーが使えない場合も追加可能なソースを返す: %p', (log) => {
     setup();
     mockInputTypes.mockReturnValue(['image_source', 'ffmpeg_source', 'text_gdiplus']);
-    mockLatestObsLog.mockReturnValue(log);
+    mockGetLatestObsLog.mockReturnValue(log);
     const { SourcesService } = require('./sources');
     const types = SourcesService.instance().getAvailableSourcesTypesList();
     expect(types.map((type: { value: string }) => type.value)).toEqual(expect.arrayContaining([
@@ -513,5 +524,49 @@ describe('fixSourceSettings', () => {
     instance.fixSourceSettings();
 
     expect(webcam.updateSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe('getAvailableSourcesTypes: ボイスチェンジャー', () => {
+  function getTypes(obsTypes: string[], loadLibraryError?: string, pluginFiles = ['VVFX\\rtvc.vvfx']): string[] {
+    setup();
+    mockPluginFiles = pluginFiles;
+    jest.spyOn(console, 'info').mockImplementation(() => {});
+    mockInputTypes.mockReturnValue(obsTypes);
+    mockGetLatestObsLog.mockReturnValue({
+      filename: 'log.txt',
+      data: loadLibraryError
+        ? `[Info] LoadLibrary failed for 'C:/obs-plugins/64bit/nair-rtvc-source.dll': ${loadLibraryError}\n`
+        : '',
+    });
+    const { SourcesService } = require('./sources');
+    return SourcesService.instance().getAvailableSourcesTypes();
+  }
+
+  test('使えるときは、案内を出さず Sentry にも送らない', () => {
+    const types = getTypes(['nair-rtvc-source']);
+    expect(types).toContain('nair-rtvc-source');
+    expect(types).not.toContain('nair-rtvc-guide');
+    expect(mockCaptureMessage).not.toHaveBeenCalled();
+  });
+
+  test('CPU が対応していないときは、案内を出し Sentry には送らない', () => {
+    const types = getTypes([], 'A dynamic link library (DLL) initialization routine failed.');
+    expect(types).not.toContain('nair-rtvc-source');
+    expect(types).toContain('nair-rtvc-guide');
+    expect(mockCaptureMessage).not.toHaveBeenCalled();
+  });
+
+  test('rtvc.vvfx がないときは、案内を出さず Sentry に送る', () => {
+    const types = getTypes([], 'A dynamic link library (DLL) initialization routine failed.', []);
+    expect(types).not.toContain('nair-rtvc-guide');
+    expect(mockCaptureMessage).toHaveBeenCalledWith('nair-rtvc-source is not available');
+  });
+
+  test('それ以外の理由で使えないときは、案内を出さず Sentry に送る', () => {
+    const types = getTypes([], 'An Application Control policy has blocked this file.');
+    expect(types).not.toContain('nair-rtvc-source');
+    expect(types).not.toContain('nair-rtvc-guide');
+    expect(mockCaptureMessage).toHaveBeenCalledWith('nair-rtvc-source is not available');
   });
 });
