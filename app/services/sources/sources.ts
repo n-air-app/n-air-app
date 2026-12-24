@@ -38,7 +38,7 @@ import { DefaultManager } from './properties-managers/default-manager';
 import { NVoiceCharacterManager } from './properties-managers/nvoice-character-manager';
 import { ReplayManager } from './properties-managers/replay-manager';
 import { TextTranscriptionManager } from './properties-managers/text-transcription-manager';
-import { isRtvcDllInitFailed } from './rtvc-availability';
+import { getRtvcRelatedLines, isRtvcDllInitFailed } from './rtvc-availability';
 
 const AudioFlag = obs.ESourceOutputFlags.Audio;
 const VideoFlag = obs.ESourceOutputFlags.Video;
@@ -468,7 +468,7 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
       const re = /([^/']*\.dll)' not loaded/g;
       const notLoadedDlls = [...obsLog.data.matchAll(re)].map((m) => m[1]);
       const obsPluginFiles = IPCWrapper.getObsPluginFilesList();
-      const rtvcRelatedLines = [...obsLog.data.matchAll(/.*nair-rtvc-source.*/g)].map((m) => m[0]);
+      const rtvcRelatedLines = getRtvcRelatedLines(obsLog.data);
       const cpuModel = IPCWrapper.getCpuModel();
 
       /* DLL自体がロードできなかったとき:
@@ -570,6 +570,16 @@ export class SourcesService extends StatefulService<ISourcesState> implements IS
 
   getAvailableSourcesTypes() {
     return this.getAvailableSourcesTypesList().map((listItem) => listItem.value);
+  }
+
+  /** ボイスチェンジャーのプラグインを読み込めているか */
+  isRtvcAvailable(): boolean {
+    return obs.InputFactory.types().includes('nair-rtvc-source');
+  }
+
+  /** ボイスチェンジャーを使えない原因が、CPU が AVX2 に対応していないことか */
+  isRtvcCpuUnsupported(): boolean {
+    return isRtvcDllInitFailed(getRtvcRelatedLines(IPCWrapper.getLatestObsLog().data));
   }
 
   refreshSourceAttributes() {

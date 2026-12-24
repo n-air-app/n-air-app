@@ -22,6 +22,19 @@ interface ISchema {
   items: ISourceInfo[];
 }
 
+type TAudioInfo = Pick<
+  ISourceInfo,
+  'volume' | 'forceMono' | 'syncOffset' | 'audioMixers' | 'monitoringType' | 'mixerHidden'
+>;
+
+/**
+ * ボイスチェンジャーを使えない環境で読み込んだソースの、音声の設定 (キーはソースの id)。
+ * OBS は知らない種類のソースを、音声も映像もない代わりのソースとして作る。そのまま保存すると
+ * 音量が 0 になり、ほかの音声の設定も消えて、使える環境に戻しても音が出なくなるので、
+ * 読み込んだときの値を覚えておき、保存するときに書き戻す。
+ */
+const unavailableRtvcAudio = new Map<string, TAudioInfo>();
+
 interface IFilterInfo {
   name: string;
   type: string;
@@ -145,6 +158,9 @@ export class SourcesNode extends Node<ISchema, {}> {
             };
           }
 
+          const originalAudio = unavailableRtvcAudio.get(source.sourceId);
+          if (originalAudio) data = { ...data, ...originalAudio };
+
           resolve(data);
         });
       });
@@ -220,6 +236,7 @@ export class SourcesNode extends Node<ISchema, {}> {
   load(context: {}): Promise<void> {
     this.clearLoadErrors();
     this.sanitizeSources();
+    unavailableRtvcAudio.clear();
 
     // This ensures we have bound the source size callback
     // before creating any sources in OBS.
@@ -284,6 +301,14 @@ export class SourcesNode extends Node<ISchema, {}> {
         return; // Skip to next source
       }
 
+      const isUnavailableRtvc = sourceInfo.type === 'nair-rtvc-source' && !this.sourcesService.isRtvcAvailable();
+      if (isUnavailableRtvc) {
+        const { volume, forceMono, syncOffset, audioMixers, monitoringType, mixerHidden } = sourceInfo;
+        unavailableRtvcAudio.set(sourceInfo.id, {
+          volume, forceMono, syncOffset, audioMixers, monitoringType, mixerHidden,
+        });
+      }
+
       // If source creation succeeded, add it to the service and configure it
       if (obsInput) {
         try {
@@ -305,7 +330,8 @@ export class SourcesNode extends Node<ISchema, {}> {
 
           const useAudio = !isNoAudioPropertiesManagerType(sourceInfo.propertiesManager ?? 'default');
 
-          if (useAudio && obsInput.audioMixers) {
+          // 使えないボイスチェンジャーは音声を持たない。ユーザーには SceneCollectionsService が知らせる
+          if (useAudio && obsInput.audioMixers && !isUnavailableRtvc) {
             const audioSource = this.audioService.getSource(sourceInfo.id);
             if (!audioSource) {
               // maybe the source was removed after the last save

@@ -410,9 +410,30 @@ export class SceneCollectionsService extends Service implements ISceneCollection
       });
     }
 
+    this.warnUnavailableRtvc();
+
     // Record load status as a persistent session tag for correlating downstream crashes
     Sentry.setTag('sceneCollections.lastLoadStatus', loadErrors.length > 0 ? 'partial-errors' : 'ok');
     Sentry.setTag('sceneCollections.loadErrorCount', loadErrors.length.toString());
+  }
+
+  /**
+   * ボイスチェンジャーを使えない環境で、そのソースを含むシーンコレクションを読み込んだら知らせる。
+   * ソースは一覧に残り、プロパティも開けるので、知らせないと音声が乗っていないことに気づけない
+   */
+  private warnUnavailableRtvc() {
+    const sources = this.sourcesService.getSourcesByType('nair-rtvc-source');
+    if (sources.length === 0 || this.sourcesService.isRtvcAvailable()) return;
+
+    remote.dialog.showMessageBoxSync({
+      type: 'warning',
+      title: $t('scenes.rtvcUnavailableTitle'),
+      message: $t('scenes.rtvcUnavailableMessage', {
+        itemList: sources.map((source) => `- ${source.name}`).join('\n'),
+      }),
+      detail: this.sourcesService.isRtvcCpuUnsupported() ? $t('sources.rtvcUnsupportedCpuMessage') : undefined,
+      buttons: [$t('common.ok')],
+    });
   }
 
   /**

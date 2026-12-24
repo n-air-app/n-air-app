@@ -1,3 +1,8 @@
+/** OBS ログから nair-rtvc-source に関する行を取り出す */
+export function getRtvcRelatedLines(obsLog: string): string[] {
+  return [...obsLog.matchAll(/.*nair-rtvc-source.*/g)].map((m) => m[0]);
+}
+
 /**
  * ボイスチェンジャー (nair-rtvc-source.dll と、その中で読み込む rtvc.vvfx) は AVX2 に対応した CPU を必要とし、
  * 対応していない CPU では DLL の初期化に失敗する (ERROR_DLL_INIT_FAILED = 1114)。
