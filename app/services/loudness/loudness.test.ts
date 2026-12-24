@@ -4,13 +4,8 @@ import { createSetupFunction } from 'util/test-setup';
 import type { ILoudness, LoudnessService, LoudnessStatus } from './loudness';
 
 const mockCallEx = jest.fn();
-const mockClose = jest.fn();
-
-jest.mock('services/substream/NamedPipeClient', () => ({
-  NamedPipeClient: jest.fn().mockImplementation(() => ({
-    callEx: (...args: unknown[]) => mockCallEx(...args),
-    close: () => mockClose(),
-  })),
+jest.mock('obs/api', () => ({
+  NodeObs: { OBS_loudness_call: (...args: unknown[]) => mockCallEx(...args) },
 }));
 
 const mockCaptureException = jest.fn();
@@ -27,12 +22,8 @@ jest.mock('@sentry/vue', () => ({
   captureMessage: (...args: unknown[]) => mockCaptureMessage(...args),
 }));
 
-const mockCollectPluginDiagnostics = jest.fn();
-jest.mock('./loudness-diagnostics', () => ({
-  collectPluginDiagnostics: () => mockCollectPluginDiagnostics(),
-}));
-
 jest.mock('services/settings', () => ({}));
+jest.mock('services/i18n', () => ({ $t: (key: string) => key }));
 jest.mock('services/obs-ipc-health', () => ({}));
 
 type OutputState = { Mode?: string; TrackIndex?: number | string };
@@ -56,24 +47,9 @@ beforeEach(() => {
   jest.doMock('services/core/injector');
   clock = FakeTimers.install();
   mockCallEx.mockReset();
-  mockClose.mockReset();
   mockCaptureException.mockReset();
   mockCaptureMessage.mockReset();
   Object.values(mockScope).forEach((fn) => fn.mockReset());
-  mockCollectPluginDiagnostics.mockReset();
-  mockCollectPluginDiagnostics.mockReturnValue({
-    dll: { exists: true, size: 1234 },
-    vcRuntime: { 'VCRUNTIME140.dll': true, 'VCRUNTIME140_1.dll': true, 'MSVCP140.dll': true },
-    obsLog: {
-      filename: 'log.txt',
-      lines: [],
-      pluginLoaded: true,
-      moduleNotLoaded: false,
-      loadError: null,
-      pipeCreateFailed: false,
-      clientConnected: 0,
-    },
-  });
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(console, 'info').mockImplementation(() => {});
 });
@@ -90,25 +66,28 @@ function getService(output: OutputState = { Mode: 'Simple' }): LoudnessService {
   return LoudnessService.instance() as LoudnessService;
 }
 
-// プラグインの振る舞いを模した callEx。fn ごとに応答を返す
+// ブリッジ RPC の応答を模す
 function fakePlugin(get: () => Partial<ILoudness> & { error?: string } = () => ({})) {
   let nextId = 1;
-  mockCallEx.mockImplementation(async (fn: string) => {
+  mockCallEx.mockImplementation((fn: string) => {
     switch (fn) {
       case 'destroyAll':
       case 'destroy':
-        return { result: 'OK' };
+        return null;
       case 'create':
         return { meterId: nextId++ };
-      case 'get':
-        return get();
+      case 'get': {
+        const snapshot = get();
+        if (snapshot.error) throw Object.assign(new Error(snapshot.error), { code: 'invalid_reference' });
+        return snapshot;
+      }
       default:
-        return { error: `unknown function: ${fn}` };
+        throw new Error(`Unknown command: ${fn}`);
     }
   });
 }
 
-// [fn, arg] の組。3番目の引数 (タイムアウト) は除く
+// ブリッジ RPC の [操作, 引数]
 function callsOf(fn: string) {
   return mockCallEx.mock.calls.filter(([name]) => name === fn).map(([name, arg]) => [name, arg]);
 }
@@ -156,13 +135,13 @@ describe('enable / disable', () => {
     await flush();
 
     expect(callsOf('destroyAll')).toHaveLength(1);
-    expect(callsOf('create')).toEqual([['create', { type: 'track', track: 1 }]]);
+    expect(callsOf('create')).toEqual([['create', 1]]);
     expect(statuses.at(-1)).toBe('running');
 
     await clock.tickAsync(200);
     await flush();
 
-    expect(callsOf('get')).toEqual([['get', { meterId: 1 }]]);
+    expect(callsOf('get')).toEqual([['get', 1]]);
     expect(values.at(-1)).toEqual({ momentary: -20, shortTerm: -18.5, integrated: -19, range: 3 });
 
     await clock.tickAsync(200);
@@ -204,8 +183,7 @@ describe('enable / disable', () => {
 
     service.disable();
     await flush();
-    expect(callsOf('destroy')).toEqual([['destroy', { meterId: 1 }]]);
-    expect(mockClose).toHaveBeenCalled();
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
 
     const getCount = callsOf('get').length;
     await clock.tickAsync(1000);
@@ -221,7 +199,7 @@ describe('enable / disable', () => {
 
     service.setShowPanel(false);
     await flush();
-    expect(callsOf('destroy')).toEqual([['destroy', { meterId: 1 }]]);
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
   });
 
   test('disable の直後に enable したら止めずに続け、止まった後の enable では再開する', async () => {
@@ -243,7 +221,7 @@ describe('enable / disable', () => {
     expect(callsOf('create')).toHaveLength(2);
     await clock.tickAsync(200);
     await flush();
-    expect(callsOf('get').at(-1)).toEqual(['get', { meterId: 2 }]);
+    expect(callsOf('get').at(-1)).toEqual(['get', 2]);
   });
 
   test('配信トラックが変わったらメーターを作り直す', async () => {
@@ -252,7 +230,7 @@ describe('enable / disable', () => {
 
     service.enable();
     await flush();
-    expect(callsOf('create')).toEqual([['create', { type: 'track', track: 0 }]]);
+    expect(callsOf('create')).toEqual([['create', 0]]);
 
     // createSetupFunction は injectee をコピーするので、サービスが参照している方を書き換える
     const output = (service as any).settingsService.state.Output as OutputState;
@@ -261,9 +239,9 @@ describe('enable / disable', () => {
     await clock.tickAsync(200);
     await flush();
 
-    expect(callsOf('destroy')).toEqual([['destroy', { meterId: 1 }]]);
-    expect(callsOf('create').at(-1)).toEqual(['create', { type: 'track', track: 2 }]);
-    expect(callsOf('get').at(-1)).toEqual(['get', { meterId: 2 }]);
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
+    expect(callsOf('create').at(-1)).toEqual(['create', 2]);
+    expect(callsOf('get').at(-1)).toEqual(['get', 2]);
   });
 });
 
@@ -306,9 +284,9 @@ describe('offTarget', () => {
   });
 });
 
-describe('プラグインが使えないとき', () => {
-  function enoent() {
-    return Object.assign(new Error('connect ENOENT \\\\.\\pipe\\NAirLoudness'), { code: 'ENOENT' });
+describe('バックエンドの計測が使えないとき', () => {
+  function notInitialized(): never {
+    throw Object.assign(new Error('OBS is not initialized'), { code: 'not_initialized' });
   }
 
   // 時間を進めて、接続し直し (start) を待つ
@@ -317,17 +295,9 @@ describe('プラグインが使えないとき', () => {
     await flush();
   }
 
-  test('タイムアウトを長めにして呼ぶ', async () => {
-    fakePlugin();
-    const service = getService();
-    service.enable();
-    await flush();
-    expect(mockCallEx.mock.calls[0]).toEqual(['destroyAll', {}, 5000]);
-  });
-
   test('1回失敗しても使えないとは表示せず、接続し直して計測を始める', async () => {
     fakePlugin(() => ({ momentary: -20, shortTerm: -18 }));
-    mockCallEx.mockRejectedValueOnce(enoent());
+    mockCallEx.mockImplementationOnce(notInitialized);
     const service = getService();
     const statuses: LoudnessStatus[] = [];
     service.status.subscribe((s) => statuses.push(s));
@@ -335,7 +305,6 @@ describe('プラグインが使えないとき', () => {
     service.enable();
     await flush();
     expect(statuses).not.toContain('unavailable');
-    expect(mockClose).toHaveBeenCalled();
     expect(callsOf('create')).toHaveLength(0);
 
     await advance(1000);
@@ -350,7 +319,7 @@ describe('プラグインが使えないとき', () => {
   });
 
   test('3回続けて失敗したら unavailable にして、調査用の情報を付けて Sentry に1回だけ送る', async () => {
-    mockCallEx.mockRejectedValue(enoent());
+    mockCallEx.mockImplementation(notInitialized);
     const service = getService();
     const statuses: LoudnessStatus[] = [];
     service.status.subscribe((s) => statuses.push(s));
@@ -367,14 +336,13 @@ describe('プラグインが使えないとき', () => {
     expect(mockCaptureException).toHaveBeenCalledTimes(1);
 
     const error = mockCaptureException.mock.calls[0][0] as Error;
-    expect(error.message).toBe('nair-loudness destroyAll: connect ENOENT \\\\.\\pipe\\NAirLoudness');
-    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'ENOENT']);
+    expect(error.message).toBe('OBS loudness destroyAll: OBS is not initialized');
+    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'not_initialized']);
     expect(mockScope.setTags).toHaveBeenCalledWith(
       expect.objectContaining({
-        'loudness.kind': 'ENOENT',
+        'loudness.kind': 'not_initialized',
         'loudness.fn': 'destroyAll',
-        'loudness.dllExists': 'true',
-        'loudness.pluginLoaded': 'true',
+        'loudness.backend': 'official-bridge',
       }),
     );
     expect(mockScope.setExtras).toHaveBeenCalledWith(
@@ -391,8 +359,8 @@ describe('プラグインが使えないとき', () => {
     expect(statuses.at(-1)).toBe('unavailable');
   });
 
-  test('obs64 との接続が切れた後は、unavailable にするが Sentry には送らない', async () => {
-    mockCallEx.mockRejectedValue(enoent());
+  test('バックエンドとの接続が切れた後は、unavailable にするが Sentry には送らない', async () => {
+    mockCallEx.mockImplementation(notInitialized);
     const service = getService();
     const statuses: LoudnessStatus[] = [];
     service.status.subscribe((s) => statuses.push(s));
@@ -408,7 +376,7 @@ describe('プラグインが使えないとき', () => {
   });
 
   test('間隔を広げながら接続し直し、30秒より広げない', async () => {
-    mockCallEx.mockRejectedValue(enoent());
+    mockCallEx.mockImplementation(notInitialized);
     const service = getService();
     service.enable();
     await flush();
@@ -423,7 +391,7 @@ describe('プラグインが使えないとき', () => {
   });
 
   test('タイムアウトは timeout として分ける', async () => {
-    mockCallEx.mockRejectedValue(new Error('Request timed out'));
+    mockCallEx.mockImplementation(() => { throw new Error('Backend request timed out'); });
     const service = getService();
     service.enable();
     await flush();
@@ -437,8 +405,8 @@ describe('プラグインが使えないとき', () => {
     let failing = true;
     fakePlugin(() => ({ momentary: -20 }));
     const plugin = mockCallEx.getMockImplementation()!;
-    mockCallEx.mockImplementation(async (fn: string, arg: unknown) => {
-      if (failing) throw enoent();
+    mockCallEx.mockImplementation((fn: string, arg: unknown) => {
+      if (failing) notInitialized();
       return plugin(fn, arg);
     });
     const service = getService();
@@ -453,8 +421,9 @@ describe('プラグインが使えないとき', () => {
 
     failing = false;
     await advance(5000);
-    expect(statuses.at(-1)).toBe('running');
+    expect(statuses.at(-1)).toBe('unavailable');
     await advance(200);
+    expect(statuses.at(-1)).toBe('running');
     expect(mockCaptureMessage).toHaveBeenCalledWith('nair-loudness recovered after being unavailable');
     // 最初の失敗から、接続し直し (1s + 2s + 5s) と最初のポーリング (200ms) まで
     expect(mockScope.setExtras).toHaveBeenLastCalledWith({ failures: 3, sinceFirstFailureMs: 8200 });
@@ -482,7 +451,7 @@ describe('プラグインが使えないとき', () => {
     await flush();
     await advance(200);
     expect(callsOf('get')).toHaveLength(1);
-    expect(mockClose).toHaveBeenCalled();
+    expect(callsOf('destroy')).toEqual([['destroy', 1]]);
 
     // 失敗の後は次の接続し直しまでポーリングしない
     await advance(999);
@@ -492,7 +461,7 @@ describe('プラグインが使えないとき', () => {
     await advance(1);
     expect(callsOf('create')).toHaveLength(2);
     await advance(200);
-    expect(callsOf('get').at(-1)).toEqual(['get', { meterId: 2 }]);
+    expect(callsOf('get').at(-1)).toEqual(['get', 2]);
     expect(statuses).not.toContain('unavailable');
   });
 
@@ -511,12 +480,12 @@ describe('プラグインが使えないとき', () => {
     await advance(200);
 
     expect(statuses.at(-1)).toBe('unavailable');
-    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'error-response']);
-    expect((mockCaptureException.mock.calls[0][0] as Error).message).toBe('nair-loudness get: meter not found');
+    expect(mockScope.setFingerprint).toHaveBeenCalledWith(['nair-loudness-unavailable', 'invalid_reference']);
+    expect((mockCaptureException.mock.calls[0][0] as Error).message).toBe('OBS loudness get: meter not found');
   });
 
   test('接続し直しを待っている間に disable したら、接続し直さない', async () => {
-    mockCallEx.mockRejectedValue(enoent());
+    mockCallEx.mockImplementation(notInitialized);
     const service = getService();
     service.enable();
     await flush();

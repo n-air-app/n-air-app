@@ -1,0 +1,10 @@
+BasedOnStyle: LLVM
+IndentWidth: 2
+TabWidth: 2
+UseTab: Never
+ColumnLimit: 0
+LineEnding: LF
+PointerAlignment: Right
+SortIncludes: Never
+FixNamespaceComments: false
+ReflowComments: Never

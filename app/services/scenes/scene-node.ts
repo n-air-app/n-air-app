@@ -1,7 +1,7 @@
 /**
  * abstract class for representing scene's folders and items
  */
-import { IVideo } from 'obs-studio-node';
+import type { IVideo } from 'obs/compatibility-contract';
 import { SelectionService } from 'services/selection';
 import { TDisplayType } from 'services/settings-v2';
 import { assertIsDefined } from 'util/properties-type-guards';

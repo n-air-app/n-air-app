@@ -1,7 +1,7 @@
 import Dropdown from 'components/shared/Dropdown.vue';
-import * as fi from 'node-fontinfo';
-import { EFontStyle } from 'obs-studio-node';
+import { EFontStyle } from 'obs/compatibility-values';
 import { FontLibraryService } from 'services/font-library';
+import * as fi from 'util/font-info';
 import { defineComponent, PropType } from 'vue';
 
 import ObsFontSizeSelector from './ObsFontSizeSelector.vue';

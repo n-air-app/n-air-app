@@ -74,7 +74,7 @@ export function getBestSettingsForNiconico(
   const resolution = `${resolutionValue.w}x${resolutionValue.h}`;
 
   let encoderSettings: OptimizeSettings = {
-    encoder: EncoderFamily.x264,
+    encoder: EncoderFamily.simpleX264,
     simpleUseAdvanced: true,
     encoderPreset: 'ultrafast',
   };
@@ -84,12 +84,14 @@ export function getBestSettingsForNiconico(
         encoder: EncoderFamily.nvencH264Tex,
         simpleUseAdvanced: true,
         NVENCPreset2: 'p3',
+        NVENCBFrames: 0,
       };
     } else if (settings.hasSpecificValue(OptimizationKey.encoder, EncoderFamily.nvencNew)) {
       encoderSettings = {
         encoder: EncoderFamily.nvencNew,
         simpleUseAdvanced: true,
         NVENCPreset2: 'p3',
+        NVENCBFrames: 0,
       };
     } else if (
       settings.hasSpecificValue(OptimizationKey.encoder, EncoderFamily.nvenc)
@@ -99,8 +101,12 @@ export function getBestSettingsForNiconico(
         encoder: EncoderFamily.nvenc,
         simpleUseAdvanced: true,
         NVENCPreset2: 'p3',
+        NVENCBFrames: 0,
       };
-    } else if (settings.hasSpecificValue(OptimizationKey.encoder, EncoderFamily.amd)) {
+    } else if (
+      settings.hasSpecificValue(OptimizationKey.encoder, EncoderFamily.amd)
+      || settings.hasSpecificValue(OptimizationKey.encoder, EncoderFamily.advancedAmd)
+    ) {
       encoderSettings = {
         encoder: EncoderFamily.amd,
         simpleUseAdvanced: false,

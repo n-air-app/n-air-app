@@ -2,6 +2,7 @@
 .idea
 node_modules/
 build/
+/native/obs-bridge/CMakeUserPresets.json
 npm-debug.log
 lib/
 rtmp-services/
@@ -30,3 +31,4 @@ additional/.cache
 # nvoice build artifacts
 nvoice/near/bundle.js
 nvoice/near/bundle.js.map
+.local/

@@ -5,7 +5,10 @@ import { createSetupFunction } from 'util/test-setup';
 
 const mockShowMessageBox = jest.fn();
 const mockGetCurrentWindow = jest.fn().mockReturnValue({ id: 'current' });
+const mockNativeRelaunch = jest.fn();
+const mockExit = jest.fn();
 jest.mock('@electron/remote', () => ({
+  app: { relaunch: mockNativeRelaunch, exit: mockExit },
   dialog: { showMessageBox: mockShowMessageBox },
   getCurrentWindow: mockGetCurrentWindow,
 }));
@@ -94,7 +97,27 @@ describe('ObsIpcHealthService', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(mockRelaunch).toHaveBeenCalledTimes(1);
+    expect(mockNativeRelaunch).toHaveBeenCalledTimes(1);
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockRelaunch).not.toHaveBeenCalled();
+  });
+
+  test('bridgeの再起動は切断済みlibobsのshutdownを待たず終了する', async () => {
+    const previous = process.env.NAIR_OBS_BACKEND;
+    process.env.NAIR_OBS_BACKEND = 'bridge';
+    try {
+      mockShowMessageBox.mockResolvedValue({ response: 0 });
+      const { ObsIpcHealthService } = require('./obs-ipc-health');
+      ObsIpcHealthService.instance().notifyIpcLost('test');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mockNativeRelaunch).toHaveBeenCalledTimes(1);
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(mockRelaunch).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.NAIR_OBS_BACKEND;
+      else process.env.NAIR_OBS_BACKEND = previous;
+    }
   });
 
   test('ダイアログで「いいえ」を選ぶと relaunch は呼ばれない', async () => {

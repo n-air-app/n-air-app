@@ -21,18 +21,28 @@ const ObsListInput = defineComponent({
     };
   },
   computed: {
+    selectableOptions(): IObsListOption<TObsValue>[] {
+      return this.value.options.filter((option: IObsListOption<TObsValue>) => option.enabled !== false);
+    },
     currentValue(): IObsListOption<TObsValue> | string {
       const option = this.value.options.find((opt: IObsListOption<TObsValue>) => this.value.value === opt.value);
       if (option) return option;
       if (this.allowEmpty) return '';
-      return this.value.options[0];
+      if (this.value.value !== undefined) {
+        return { value: this.value.value, description: String(this.value.value) };
+      }
+      return '';
     },
   },
   methods: {
+    onEditableInput(event: Event) {
+      this.emitInput({ ...this.value, value: (event.target as HTMLInputElement).value });
+    },
     emitInput(eventData: IObsListInput<TObsValue>) {
       this.$emit('input', eventData);
     },
     onInputHandler(option: IObsListOption<string>) {
+      if (option?.enabled === false) return;
       this.emitInput({ ...this.value, value: option ? option.value : undefined });
     },
   },

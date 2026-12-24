@@ -1,4 +1,5 @@
 import electron from 'electron';
+import { decodeBridgeReferences, encodeBridgeReferences } from 'obs/reference-rpc';
 import { Observable, Subject } from 'rxjs';
 import { IJsonRpcEvent, IJsonRpcResponse, IMutation, JsonrpcService } from 'services/api/jsonrpc';
 import * as traverse from 'traverse';
@@ -74,7 +75,7 @@ export class InternalApiClient {
           // args may contain ServiceHelper objects
           // serialize them
           // also strip Vue reactive proxies to avoid IPC cloning errors
-          args = deepToRaw(args);
+          args = deepToRaw(encodeBridgeReferences(args));
           traverse(args).forEach((item: any) => {
             if (item && item._isHelper) {
               return {
@@ -108,7 +109,7 @@ export class InternalApiClient {
           const mutations = response.mutations;
 
           // commit all mutations caused by the api-request now
-          mutations?.forEach((mutation) => commitMutation(mutation));
+          mutations?.forEach((mutation) => commitMutation(decodeBridgeReferences(mutation)));
           // we'll still receive already committed mutations from async IPC event
           // mark them as ignored
           this.skippedMutationsCount += mutations?.length ?? 0;
@@ -139,7 +140,7 @@ export class InternalApiClient {
               return this.applyIpcProxy(helper);
             }
           });
-          return result;
+          return decodeBridgeReferences(result);
         };
 
         if (typeof target[property] === 'function') return handler;
@@ -195,14 +196,14 @@ export class InternalApiClient {
             // resolve or reject the promise depending on the response from the main window
             const [resolve, reject] = promises[promisePayload.resourceId];
             const callback = promisePayload.isRejected ? reject : resolve;
-            callback(promisePayload.data);
+            callback(decodeBridgeReferences(promisePayload.data));
             delete promises[promisePayload.resourceId];
           }
         } else if (result.emitter === 'STREAM') {
           // handle RXJS events
           const resourceId = result.resourceId;
           if (!this.subscriptions[resourceId]) return;
-          this.subscriptions[resourceId].next(result.data);
+          this.subscriptions[resourceId].next(decodeBridgeReferences(result.data));
         }
       },
     );

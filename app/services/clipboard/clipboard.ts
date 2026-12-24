@@ -230,14 +230,7 @@ export class ClipboardService
       }
 
       // add filters
-      sourceInfo.filters.forEach((filter) => {
-        this.sourceFiltersService.add(
-          createdSource.sourceId,
-          filter.type,
-          filter.name,
-          filter.settings,
-        );
-      });
+      this.sourceFiltersService.pasteFilters(createdSource.sourceId, sourceInfo.filters, sourceIdMap);
     });
 
     const insertedNodesIds = this.pasteSceneNodes(
@@ -334,9 +327,7 @@ export class ClipboardService
   private pasteFiltersFromUnloadedClipboard() {
     const source = this.selectionService.getItems()[0];
     if (!source) return;
-    this.state.unloadedCollectionClipboard!.filters.forEach((filter) => {
-      this.sourceFiltersService.add(source.sourceId, filter.type, filter.name, filter.settings);
-    });
+    this.sourceFiltersService.pasteFilters(source.sourceId, this.state.unloadedCollectionClipboard!.filters);
   }
 
   private beforeCollectionSwitchHandler() {
@@ -374,7 +365,7 @@ export class ClipboardService
 
     if (!this.hasFiltersInUnloadedClipboard() && this.hasFilters()) {
       this.SET_UNLOADED_CLIPBOARD_FILTERS(
-        this.sourceFiltersService.getFilters(this.state.filterIds[0]),
+        this.sourceFiltersService.getFilterSnapshots(this.state.filterIds[0]),
       );
     }
 
@@ -408,7 +399,7 @@ export class ClipboardService
           settings: source.getSettings(),
           propertiesManagerType: source.getPropertiesManagerType(),
           propertiesManagerSettings: source.getPropertiesManagerSettings(),
-          filters: this.sourceFiltersService.getFilters(source.sourceId),
+          filters: this.sourceFiltersService.getFilterSnapshots(source.sourceId),
         };
       }
 

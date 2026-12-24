@@ -43,7 +43,7 @@ if (!process.env.APPDATA) {
   process.exit(1);
 }
 const userData = channel === 'stable' ? 'n-air-app' : 'n-air-app-unstable';
-const dir = path.join(process.env.APPDATA, userData, 'node-obs', 'logs');
+const dir = path.join(process.env.APPDATA, userData, 'Logs', 'obs-backend');
 if (!fs.existsSync(dir)) {
   console.error(`OBS ログのディレクトリがありません: ${dir}`);
   console.error('--channel が実行中のアプリと合っているか、アプリを一度起動したかを確認してください。');

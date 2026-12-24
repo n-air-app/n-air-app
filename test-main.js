@@ -52,27 +52,17 @@ if (process.argv.includes('--fake-system-clipboard')) {
 
 // Inject fake dialog
 (() => {
-  let currentCb;
-  let currentButtons;
-
-  electron.dialog.showMessageBox = function showMessageBox(win, opts) {
-    return new Promise((resolve) => {
-      currentCb = resolve;
-
-      // Support alternate function signature where win is omitted
-      if (win.buttons) {
-        currentButtons = win.buttons;
-      } else {
-        currentButtons = opts.buttons;
-      }
-    });
+  const showMessageBoxSync = electron.dialog.showMessageBoxSync.bind(electron.dialog);
+  electron.dialog.showMessageBoxSync = function (...args) {
+    const opts = args.length > 1 ? args[1] : args[0];
+    require('fs').appendFileSync(
+      path.join(process.env.NAIR_CACHE_DIR, 'message-boxes.jsonl'),
+      `${JSON.stringify({ type: opts.type, title: opts.title, message: opts.message })}\n`,
+    );
+    return showMessageBoxSync(...args);
   };
 
-  electron.ipcMain.on('__WEBDRIVER_FAKE_MESSAGE_BOX', (e, buttonLabel) => {
-    currentButtons.forEach((button, index) => {
-      if (button === buttonLabel) currentCb({ response: index });
-    });
-  });
+  require('./test/helpers/fake-message-box').installFakeMessageBox(electron);
 })();
 
 (() => {

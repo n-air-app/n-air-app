@@ -13,6 +13,6 @@
     "types": ["node"],
     "typeRoots": ["./node_modules/@types"]
   },
-  "include": ["**/*.js", "**/*.d.ts", "../electron-builder/*.js"],
+  "include": ["**/*.js", "**/*.d.ts", "../native/obs-bridge/scripts/*.js", "../electron-builder/*.js"],
   "exclude": ["node_modules"]
 }
