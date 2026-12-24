@@ -38,13 +38,14 @@ const RTVC = {
   type: 'nair-rtvc-source',
   settings: { device: 'default' },
   volume: 0.8,
-  muted: false,
+  muted: true,
   forceMono: true,
   syncOffset: { sec: 0, nsec: 100 },
   audioMixers: 3,
   monitoringType: 1,
   mixerHidden: true,
   filters: { items: [] as unknown[] },
+  hotkeys: { load: async () => {}, data: { items: [{ actionName: 'TOGGLE_MUTE' }] } },
 };
 
 // 読み込んでから保存し、保存されるデータを返す
@@ -100,6 +101,8 @@ describe('ボイスチェンジャーのソースの音声の設定', () => {
   test('使えない環境で読み込んで保存しても、元の値が残る', async () => {
     expect(await loadAndSave(false)).toMatchObject({
       volume: 0.8,
+      muted: true,
+      hotkeys: { data: { items: [{ actionName: 'TOGGLE_MUTE' }] } },
       forceMono: true,
       syncOffset: { sec: 0, nsec: 100 },
       audioMixers: 3,

@@ -24,13 +24,13 @@ interface ISchema {
 
 type TAudioInfo = Pick<
   ISourceInfo,
-  'volume' | 'forceMono' | 'syncOffset' | 'audioMixers' | 'monitoringType' | 'mixerHidden'
+  'volume' | 'muted' | 'forceMono' | 'syncOffset' | 'audioMixers' | 'monitoringType' | 'mixerHidden' | 'hotkeys'
 >;
 
 /**
  * ボイスチェンジャーを使えない環境で読み込んだソースの、音声の設定 (キーはソースの id)。
  * OBS は知らない種類のソースを、音声も映像もない代わりのソースとして作る。そのまま保存すると
- * 音量が 0 になり、ほかの音声の設定も消えて、使える環境に戻しても音が出なくなるので、
+ * 音量が 0 になり、ほかの音声の設定やミュートのホットキーも消えて、使える環境に戻しても音が出なくなるので、
  * 読み込んだときの値を覚えておき、保存するときに書き戻す。
  */
 const unavailableRtvcAudio = new Map<string, TAudioInfo>();
@@ -303,9 +303,9 @@ export class SourcesNode extends Node<ISchema, {}> {
 
       const isUnavailableRtvc = sourceInfo.type === 'nair-rtvc-source' && !this.sourcesService.isRtvcAvailable();
       if (isUnavailableRtvc) {
-        const { volume, forceMono, syncOffset, audioMixers, monitoringType, mixerHidden } = sourceInfo;
+        const { volume, muted, forceMono, syncOffset, audioMixers, monitoringType, mixerHidden, hotkeys } = sourceInfo;
         unavailableRtvcAudio.set(sourceInfo.id, {
-          volume, forceMono, syncOffset, audioMixers, monitoringType, mixerHidden,
+          volume, muted, forceMono, syncOffset, audioMixers, monitoringType, mixerHidden, hotkeys,
         });
       }
 
