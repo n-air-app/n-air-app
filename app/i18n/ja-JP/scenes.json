@@ -18,6 +18,8 @@
   "createNewCollection": "新しいコレクションを作成",
   "partialLoadWarningTitle": "一部の要素の読み込みに失敗",
   "partialLoadWarningMessage": "シーンコレクション '{collectionName}' の読み込み中に、以下の要素の読み込みに失敗しました:\n\n{itemList}",
+  "rtvcUnavailableTitle": "ボイスチェンジャーを利用できません",
+  "rtvcUnavailableMessage": "ボイスチェンジャーを利用できないため、次のソースの音声は配信や録画に入りません。\n\n{itemList}\n\nこのソースを削除すると、この案内は表示されなくなります。",
   "unknownComponentSkipped": "未知のデータ ({nodeType}) をスキップしました",
   "schemaVersionTooNew": "{nodeType} は新しい形式 (v{found}) です。一部の設定は反映されません (対応 v{supported})",
   "formatVersionTooNew": "このシーンコレクションは新しいバージョンのN Air (形式バージョン {found}) で保存されています。このバージョンが対応するのは v{supported} までのため、一部の設定が正しく反映されない場合があります",

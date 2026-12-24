@@ -854,6 +854,7 @@ describe('SceneCollectionsService - load() forward-compat warning dialog (実機
       injectee: {
         HotkeysService: { bindHotkeys: jest.fn() },
         ScenesService: { scenes: [{ id: 'scene-1' }] }, // 空でなければ「シーンが0件」エラーにならない
+        SourcesService: { getSourcesByType: (): unknown[] => [] },
         SceneCollectionsStateService: {
           activeCollection: null,
           collections: [{ id: 'collection-1', name: 'Collection 1' }],
@@ -886,5 +887,39 @@ describe('SceneCollectionsService - load() forward-compat warning dialog (実機
     expect(warningCalls).toHaveLength(1);
     const errorCalls = dialogCalls.filter(([opts]) => opts.type === 'error');
     expect(errorCalls).toHaveLength(0);
+  });
+});
+
+describe('SceneCollectionsService - ボイスチェンジャーを使えない環境の案内', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  function warn(sourcesService: Record<string, unknown>): any[] {
+    const mockDialog = require('@electron/remote').dialog;
+    mockDialog.showMessageBoxSync.mockClear();
+    createSetupFunction({ injectee: { SourcesService: sourcesService } })();
+    const { SceneCollectionsService } = require('./scene-collections');
+    SceneCollectionsService.instance().warnUnavailableRtvc();
+    return mockDialog.showMessageBoxSync.mock.calls.map(([opts]: any[]) => opts);
+  }
+
+  const withRtvc = { getSourcesByType: () => [{ name: 'マイク変換' }] };
+
+  test('CPU が対応していなければ、その説明を付けて知らせる', () => {
+    const dialogs = warn({ ...withRtvc, isRtvcAvailable: () => false, isRtvcCpuUnsupported: () => true });
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0]).toMatchObject({ type: 'warning', detail: expect.any(String) });
+  });
+
+  test('ほかの理由で使えなければ、CPU の説明を付けずに知らせる', () => {
+    const dialogs = warn({ ...withRtvc, isRtvcAvailable: () => false, isRtvcCpuUnsupported: () => false });
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0].detail).toBeUndefined();
+  });
+
+  test('使える環境や、ソースがないときは知らせない', () => {
+    expect(warn({ ...withRtvc, isRtvcAvailable: () => true })).toHaveLength(0);
+    expect(warn({ getSourcesByType: (): unknown[] => [], isRtvcAvailable: () => false })).toHaveLength(0);
   });
 });

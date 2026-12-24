@@ -116,6 +116,7 @@ export type TSourceType =
   | 'custom_cast_ndi_source'
   | 'custom_cast_ndi_guide'
   | 'nair-rtvc-source'
+  | 'nair-rtvc-guide'
   | 'spout_capture';
 
 // 仮想ソースを含むSourceType 選択時には別だが登録時にいずれかの通常SourceTypeに変換される
