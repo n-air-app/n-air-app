@@ -2,7 +2,7 @@ import * as Sentry from '@sentry/vue';
 
 import { Speech } from '../nicolive-comment-synthesizer';
 
-import { VoicevoxSynthesizer } from './VoicevoxSynthesizer';
+import { findVoicevoxItemOrDefault, VoicevoxSynthesizer } from './VoicevoxSynthesizer';
 
 jest.mock('@sentry/vue', () => ({
   withScope: jest.fn((fn: (scope: any) => void) =>
@@ -30,6 +30,55 @@ describe('VoicevoxSynthesizer', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('output', () => {
+    const setupFetch = () => {
+      const fetchMock = jest.fn().mockResolvedValue({ json: async () => ({}), blob: async () => ({}) });
+      jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
+      return fetchMock;
+    };
+    const requestedSpeakers = (fetchMock: jest.Mock) =>
+      fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get('speaker'));
+
+    it('選択されている話者で合成する', async () => {
+      const fetchMock = setupFetch();
+      const synth = new VoicevoxSynthesizer();
+      jest.spyOn(synth, 'playAudioAndWait').mockResolvedValue();
+
+      await synth.output({ ...makeSpeech(), voicevox: { id: '43', name: '' } });
+
+      expect(requestedSpeakers(fetchMock)).toEqual(['43', '43']);
+    });
+
+    it('話者が未選択(空文字)なら既定の話者で合成する', async () => {
+      const fetchMock = setupFetch();
+      const synth = new VoicevoxSynthesizer();
+      jest.spyOn(synth, 'playAudioAndWait').mockResolvedValue();
+
+      await synth.output({ ...makeSpeech(), voicevox: { id: '', name: '' } });
+
+      expect(requestedSpeakers(fetchMock)).toEqual(['1', '1']);
+    });
+  });
+
+  describe('findVoicevoxItemOrDefault', () => {
+    // API が返す id は数値
+    const items = [{ id: 2 }, { id: 1 }, { id: 43 }] as unknown as { id: string }[];
+
+    it('保存されている話者を返す', () => {
+      expect(findVoicevoxItemOrDefault(items, '43')).toBe(items[2]);
+      expect(findVoicevoxItemOrDefault(items, 43 as unknown as string)).toBe(items[2]);
+    });
+
+    it('未選択、または一覧にない話者なら既定の話者を返す', () => {
+      expect(findVoicevoxItemOrDefault(items, '')).toBe(items[1]);
+      expect(findVoicevoxItemOrDefault(items, '999')).toBe(items[1]);
+    });
+
+    it('既定の話者も一覧になければ先頭を返す', () => {
+      expect(findVoicevoxItemOrDefault([items[0], items[2]], '')).toBe(items[0]);
+    });
   });
 
   describe('speakText', () => {
