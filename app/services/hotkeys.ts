@@ -593,6 +593,16 @@ export class Hotkey implements IHotkey {
     return { ...this.hotkeyModel };
   }
 
+  /**
+   * 対象のシーンアイテムが削除済みか。
+   * キーの登録は、シーンコレクションの読み込み時と設定画面を閉じたときにしか更新されないので、
+   * 削除した後もハンドラーは呼ばれる。ここで例外になると、同じキーに割り当てた残りの操作も実行されない。
+   * シーンとソースの操作は、対象がなければ何もしないので確認しない。
+   */
+  private isTargetMissing(): boolean {
+    return this.type === 'SCENE_ITEM' && !getScenesService().getSceneItem(this.sceneItemId!);
+  }
+
   private getAction(entityId: string): IHotkeyAction {
     const action = {
       ...HOTKEY_ACTIONS[this.type].find((action) => {
@@ -610,6 +620,7 @@ export class Hotkey implements IHotkey {
     // or not to execute each action.
     if (up) {
       action.upHandler = () => {
+        if (this.isTargetMissing()) return;
         if (!action.isActive!(entityId)) {
           setTimeout(() => up(entityId), 0);
         }
@@ -618,6 +629,7 @@ export class Hotkey implements IHotkey {
 
     if (down) {
       action.downHandler = () => {
+        if (this.isTargetMissing()) return;
         if (!action.isActive!(entityId)) {
           setTimeout(() => down(entityId), 0);
         }
