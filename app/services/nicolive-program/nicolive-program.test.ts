@@ -1,3 +1,4 @@
+import * as FakeTimers from '@sinonjs/fake-timers';
 import { jest_fn } from 'util/jest_fn';
 import { createSetupFunction } from 'util/test-setup';
 
@@ -845,6 +846,43 @@ NicoliveFailure {
 describe('refreshProgramStatusTimer', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  test('終了予定時刻より前の再取得では404でも放送中のままにする', async () => {
+    setup({ state: { NicoliveProgramService: { status: 'onAir', startTime: 100, endTime: 150 } } });
+    const { instance } = setupInstance();
+    jest.spyOn(instance, 'correctedNowMs').mockReturnValue(149_000);
+    instance.client.fetchProgram = jest.fn().mockResolvedValue({
+      ok: false, value: { meta: { status: 404 } }, diag: { httpStatus: 404 },
+    });
+
+    await expect(instance.refreshProgram()).rejects.toMatchObject({ reason: '404' });
+    expect(instance.state.status).toBe('onAir');
+  });
+
+  test.each([
+    { name: '終了予定時刻に404なら番組を終了扱いにする', httpStatus: 404, update: {}, expected: 'end' },
+    { name: '一時的なサーバーエラーでは終了扱いにしない', httpStatus: 503, update: {}, expected: 'onAir' },
+    { name: '応答前に延長した番組は終了扱いにしない', httpStatus: 404, update: { endTime: 180 }, expected: 'onAir' },
+    { name: '応答前に切り替えた別番組は終了扱いにしない', httpStatus: 404, update: { programID: 'lv2' }, expected: 'onAir' },
+  ])('$name', async ({ httpStatus, update, expected }) => {
+    const clock = FakeTimers.install({ now: 149_000 });
+    try {
+      setup({ state: { NicoliveProgramService: { status: 'onAir', startTime: 100, endTime: 150 } } });
+      const { instance, NicoliveProgramService } = setupInstance();
+      instance.client.fetchProgram = jest.fn().mockImplementation(async () => {
+        instance.state = { ...instance.state, ...update };
+        return { ok: false, value: { meta: { status: httpStatus } }, diag: { httpStatus } };
+      });
+
+      instance.refreshProgramStatusTimer(NicoliveProgramService.initialState, instance.state);
+      await clock.tickAsync((1 + NicoliveProgramService.TIMER_PADDING_SECONDS) * 1000);
+
+      expect(instance.client.fetchProgram).toHaveBeenCalledWith('lv1');
+      expect(instance.state.status).toBe(expected);
+    } finally {
+      clock.uninstall();
+    }
   });
 
   const suites: {
