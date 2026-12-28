@@ -455,8 +455,20 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
       await this.fetchProgram();
       return;
     }
-    const programResponse = await this.client.fetchProgram(this.state.programID);
+    const { programID, status, endTime } = this.state;
+    const pastEndTime = status === 'onAir' && this.correctedNowMs() >= endTime * 1000;
+    const programResponse = await this.client.fetchProgram(programID);
     if (!isOk(programResponse)) {
+      // 終了後に番組情報が404になることがある。取得中に切り替え・延長された番組には反映しない。
+      if (
+        programResponse.diag?.httpStatus === 404
+        && pastEndTime
+        && this.state.status === 'onAir'
+        && this.state.programID === programID
+        && this.state.endTime === endTime
+      ) {
+        this.setState({ status: 'end' });
+      }
       throw NicoliveFailure.fromClientError('fetchProgram', programResponse);
     }
 
