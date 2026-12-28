@@ -1,12 +1,11 @@
-import { existsSync, promises as fs } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 
 import * as remote from '@electron/remote';
 import * as Sentry from '@sentry/vue';
+import { openInputAudioCapture } from 'obs/source-facade';
 import {
   BehaviorSubject,
-  distinctUntilChanged,
   filter,
   map,
   merge,
@@ -16,43 +15,34 @@ import {
   tap,
   timer,
 } from 'rxjs';
-import { AudioService } from 'services/audio';
+import type { AppService } from 'services/app';
 import { $t } from 'services/i18n';
 import { sendLogGif } from 'services/nicolive-program/nicolive-logger';
 import { NicoliveProgramService } from 'services/nicolive-program/nicolive-program';
+import type { Source, SourcesService } from 'services/sources';
 import { TranscriptionLog } from 'services/usage-statistics';
+import Utils from 'services/utils';
 import { SentryReport } from 'util/sentry-report';
 
 import { Inject, mutation, PersistentStatefulService } from '../core';
 
 import { CommentColor, CommentFont, CommentPosition, CommentSize } from './CommentModifier';
-import { CancelledError, downloadAndUnzip, DownloadError, ExtractError } from './downloadAndUnzip';
 import { filterNoiseText } from './filterNoiseText';
+import { SpeechClient } from './SpeechClient';
+import { DEFAULT_SPEECH_MODEL, ModelStatus, SpeechModels } from './SpeechModels';
 import { TranscriptionSourceService } from './transcription-source';
 import { TranscriptionSourceUsageService } from './transcription-source-usage';
-import {
-  CreateVoskCliClient,
-  getVoskCliPath,
-  isErrorTranscriptionMessage,
-  isFormatTranscriptionMessage,
-  isInfoTranscriptionMessage,
-  isPartialTranscriptionMessage,
-  isProcessExitedMessage,
-  isTextTranscriptionMessage,
-  ITranscriber,
-  VoskClient,
-} from './VoskClient';
-import { VOSK_MODEL_NAMES, VoskModelsManager, VoskModelStatus } from './VoskModelsManager';
 
-export { CancelledError, VOSK_MODEL_NAMES, VoskModelStatus };
+export { DEFAULT_SPEECH_MODEL, ModelStatus };
 
-// original site: https://alphacephei.com/vosk/models -> `https://alphacephei.com/vosk/models/${name}.zip`;
-const getVoskModelURL = (name: string): string =>
-  `https://n-air-app.nicovideo.jp/download/assets/vosk-models/${name}.zip`;
+export const DEFAULT_TRANSCRIPTION_AUDIO_SOURCE = 'speech-default';
 
 export interface ITranscriptionServiceState {
   enabled?: boolean;
-  voskModelName: string;
+  speechModelName: string;
+  preferGpu: boolean;
+  audioSourceId: string | null;
+  /** Read only for migration from the old Windows endpoint setting. */
   audioDeviceId: string | null;
   commentEnabled: boolean;
   commentPosition: CommentPosition;
@@ -72,7 +62,12 @@ export type TimestampedText = {
   timestamp: number;
 };
 
-export function voskModelStatusToString(status: VoskModelStatus): string {
+export interface TranscriptionAudioSource {
+  id: string;
+  name: string;
+}
+
+export function modelStatusToString(status: ModelStatus): string {
   switch (status.state) {
     case 'downloading':
       return `${status.progress ?? 0}%`;
@@ -93,24 +88,26 @@ export function defaultTextFilePath() {
 export type ActiveStatus =
   | 'active'
   | 'disabled'
-  | 'voskLaunchError'
-  | 'voskError'
+  | 'engineLaunchError'
+  | 'engineError'
+  | 'microphoneCaptureError'
   | 'noAudioDevice'
   | 'noModelDownloaded'
-  | 'noVoskModel'
+  | 'noSpeechModel'
   | 'modelLoadError'
   | 'muted';
-
-export type VoskError = 'launchError' | 'error';
 
 export class TranscriptionService extends PersistentStatefulService<ITranscriptionServiceState> {
   @Inject() transcriptionSourceUsageService: TranscriptionSourceUsageService;
   @Inject() transcriptionSourceService: TranscriptionSourceService;
-  @Inject() audioService: AudioService;
+  @Inject() appService: AppService;
+  @Inject() sourcesService: SourcesService;
   @Inject() nicoliveProgramService: NicoliveProgramService;
 
   static defaultState: ITranscriptionServiceState = {
-    voskModelName: VOSK_MODEL_NAMES[0],
+    speechModelName: DEFAULT_SPEECH_MODEL,
+    preferGpu: false,
+    audioSourceId: DEFAULT_TRANSCRIPTION_AUDIO_SOURCE,
     audioDeviceId: null,
     commentEnabled: false,
     commentPosition: 'shita',
@@ -124,14 +121,13 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     textFileLineTimeToLive: 5 * 1000, // 5 seconds
   };
 
-  private voskCliPath: string;
+  private speechCliPath: string;
   private modelBasePath: string;
-  private modelsManager: VoskModelsManager;
-  private client: ITranscriber | null = null;
+  private modelsManager: SpeechModels;
+  private activeSourceId?: string;
+  private shuttingDown = false;
+  private sourceSubscriptions = new Subscription();
   private downloadControllers: Map<string, AbortController> = new Map();
-  private state$ = new BehaviorSubject<ITranscriptionServiceState>(
-    TranscriptionService.defaultState,
-  );
   private rawTextSubject$ = new Subject<string>();
   private textSubject$ = new Subject<TimestampedText>();
   private partialSubject$ = new Subject<string>();
@@ -141,25 +137,19 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     texts: [],
     partial: '',
   });
-  private modelsStatusSubject$ = new BehaviorSubject<Dictionary<VoskModelStatus>>({});
+  private modelsStatusSubject$ = new BehaviorSubject<Dictionary<ModelStatus>>({});
   private activeStatusSubject$ = new BehaviorSubject<ActiveStatus>('disabled');
-  private voskError$ = new BehaviorSubject<VoskError | null>(null);
+  private engineError$ = new BehaviorSubject<'launchError' | 'error' | 'microphone' | null>(null);
   private updateActiveness$ = new Subject<void>();
-  private audioDeviceMuted$ = new BehaviorSubject<boolean>(false);
+  private audioSourceList$ = new BehaviorSubject<TranscriptionAudioSource[]>([]);
+  audioSources$ = this.audioSourceList$.asObservable();
 
-  getModelPath(modelName: string): string {
-    return join(this.modelBasePath, modelName);
+  getSpeechModels() {
+    return this.modelsManager?.models ?? [];
   }
 
-  getVoskModels(): {
-    name: string;
-    description: string;
-    status: VoskModelStatus;
-  }[] {
-    if (!this.modelsManager) {
-      return [];
-    }
-    return this.modelsManager.getVoskModels();
+  getSpeechVersion(): string | null {
+    return this.modelsManager?.version ?? null;
   }
 
   text$ = this.textSubject$.asObservable();
@@ -174,30 +164,23 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     return this.activeStatusSubject$.value;
   }
 
-  isVoskModelReady(): boolean {
-    const state = this.state;
-    return !!(
-      state.voskModelName
-      && this.modelsManager.getVoskModelStatus(state.voskModelName).state === 'downloaded'
-    );
-  }
-
   hasAnyDownloadedModel(): boolean {
-    return this.getVoskModels().some((model) => model.status.state === 'downloaded');
+    return this.getSpeechModels().some((model) => !model.blocked && model.status.state === 'downloaded');
   }
 
   init() {
+    if (!Utils.isMainWindow()) return;
     super.init();
 
-    this.voskCliPath = getVoskCliPath();
-
-    this.modelBasePath = join(remote.app.getPath('userData'), 'vosk-model');
-    this.modelsManager = new VoskModelsManager(this.modelBasePath);
-    for (const model of VOSK_MODEL_NAMES) {
-      this.setModelStatus(model, this.modelsManager.getVoskModelStatus(model));
-    }
-
-    this.state$.next(this.state);
+    this.speechCliPath = join(remote.app.isPackaged ? process.resourcesPath : join(remote.app.getAppPath(), '.local'), 'speech', 'speech.exe');
+    this.modelBasePath = join(remote.app.getPath('userData'), 'speech-models');
+    this.modelsManager = new SpeechModels(this.speechCliPath, this.modelBasePath);
+    void this.modelsManager.load().then(() => {
+      const models = this.getSpeechModels();
+      this.modelsStatusSubject$.next(Object.fromEntries(models.map((model) => [model.name, model.status])));
+      this.engineError$.next(models.length ? null : 'launchError');
+      this.updateActiveness$.next();
+    }).catch(() => this.engineError$.next('launchError'));
 
     // partial または text が飛んできた時刻を記憶し、text が飛んできたタイミングで { text, timestamp } を textSubject$ に流す
     // partial が連続している場合は、最初の partial の時刻を記憶する
@@ -215,9 +198,10 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
             const now = Date.now();
             if (action.type === 'text') {
               const timestamp = (acc.partialTimestamp ?? now) + this.state.commentVposOffset;
-              return { ...acc, partialTimestamp: null, text: { text: action.payload, timestamp } };
+              return { partialTimestamp: null, text: action.payload ? { text: action.payload, timestamp } : null };
             } else {
               // partial
+              if (!action.payload) return { partialTimestamp: null, text: null };
               if (acc.partialTimestamp) {
                 return { ...acc, text: null };
               } else {
@@ -238,30 +222,31 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     // enable 状態を監視して、状態が変わったら activate する
     merge(
       this.updateActiveness$,
-      this.voskError$,
-      this.audioDeviceMuted$,
+      this.engineError$,
     ).pipe(
       map((): ActiveStatus => {
-        if (!this.state.enabled) return 'disabled';
+        if (this.shuttingDown || !this.state.enabled) return 'disabled';
 
-        const voskError = this.voskError$.value;
-        if (voskError === 'launchError') return 'voskLaunchError';
-        if (voskError === 'error') return 'voskError';
+        const source = this.selectedAudioSource;
+        if (!source && !this.usesDefaultMicrophone) return 'noAudioDevice';
 
-        if (this.audioDevices$.value.length === 0) return 'noAudioDevice';
+        const engineError = this.engineError$.value;
+        if (engineError === 'launchError') return 'engineLaunchError';
+        if (engineError === 'error') return 'engineError';
 
-        // 選択中のモデルの状態を先にチェック
-        if (!this.state.voskModelName) return 'noVoskModel';
+        if (engineError === 'microphone') return 'microphoneCaptureError';
 
-        const modelStatus = this.modelsManager.getVoskModelStatus(this.state.voskModelName);
+        const model = this.getSpeechModels().find((item) => item.name === this.state.speechModelName);
+        if (model?.blocked) return 'noSpeechModel';
+        const modelStatus = this.modelsManager.status(this.state.speechModelName);
         if (modelStatus.state === 'load_error') return 'modelLoadError';
         if (modelStatus.state !== 'downloaded') {
           // 選択中のモデルがダウンロードされていない場合のみ、他のモデルの存在をチェック
           if (!this.hasAnyDownloadedModel()) return 'noModelDownloaded';
-          return 'noVoskModel';
+          return 'noSpeechModel';
         }
 
-        if (this.audioDeviceMuted$.value) return 'muted';
+        if (source?.muted) return 'muted';
 
         return 'active';
       }),
@@ -274,7 +259,10 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     this.activeStatusSubject$
       .pipe(
         map((status) => {
-          const actual = !!this.client;
+          if (status === 'active' && this.subscription && this.activeSourceId !== this.state.audioSourceId) {
+            this.deactivate();
+          }
+          const actual = !!this.subscription;
           const next = status === 'active';
           return actual !== next ? next : null;
         }),
@@ -294,57 +282,27 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
         }
       });
 
-    // audioDeviceId 状態を監視して、状態が変わったらクライアントの audioDeviceId を更新する
-    this.state$
-      .pipe(
-        map((state) => state.audioDeviceId),
-        distinctUntilChanged(),
-      )
-      .subscribe((audioDeviceId) => {
-        if (this.client) {
-          this.client.audioDeviceId = this.resolveClientAudioDeviceId(audioDeviceId);
-        }
-      });
-
     this.initTextFileWriter();
 
-    this.createAudioDeviceMutedStream();
-
-    this.updateAudioDevices();
-  }
-
-  private createAudioDeviceMutedStream() {
-    merge(
-      this.state$.pipe(
-        map((state) => state.audioDeviceId),
-        distinctUntilChanged(),
-      ),
-      this.audioService.audioSourceUpdated,
-    )
-      .pipe(
-        map(() => {
-          const audioDeviceId = this.state.audioDeviceId;
-          if (!audioDeviceId) {
-            return false;
-          }
-
-          // まず device_id 完全一致で探し、見つからなければ device_id='default'/未設定(OBSデフォルト) にフォールバック
-          // 2段階にすることで、完全一致ソースが device_id 未設定ソースより後ろにある場合も正しく検索できる
-          const audioSource =
-            this.audioService.getSourceByDeviceId(audioDeviceId, false, 'wasapi_input_capture')
-            ?? this.audioService.getSourceByDeviceId(audioDeviceId, true, 'wasapi_input_capture');
-          return audioSource ? audioSource.muted : false;
-        }),
-        distinctUntilChanged(),
-      )
-      .subscribe(this.audioDeviceMuted$);
+    // Do not migrate or start on a partially loaded scene collection.
+    this.sourceSubscriptions.add(this.store.watch(
+      () => this.appService.state.loading,
+      () => this.refreshAudioSources(),
+    ));
+    this.sourceSubscriptions.add(merge(
+      this.sourcesService.sourceAdded,
+      this.sourcesService.sourceUpdated,
+      this.sourcesService.sourceRemoved,
+    ).pipe(filter((source) => isMicrophoneSource(source)))
+      .subscribe(() => this.refreshAudioSources()));
+    this.refreshAudioSources();
   }
 
   getActionLog(): TranscriptionLog {
     const state = this.state;
     return {
       enabled: true,
-      voskModelName: state.voskModelName,
+      speechModelName: state.speechModelName,
       commentEnabled: state.commentEnabled,
       commentColor: state.commentColor,
       commentSize: state.commentSize,
@@ -494,96 +452,72 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   }
 
   shutdown() {
+    this.shuttingDown = true;
+    this.sourceSubscriptions.unsubscribe();
+    for (const controller of this.downloadControllers.values()) controller.abort();
     this.deactivate();
+    this.updateActiveness$.next();
   }
 
   private subscription: Subscription | null = null;
   private timerSubscriptions: Subscription[] = [];
 
-  activate() {
-    if (this.client) {
-      return;
-    }
-    if (this.modelsManager.getVoskModelStatus(this.state.voskModelName).state !== 'downloaded') {
-      throw new Error(
-        `Vosk model '${this.state.voskModelName}' is not downloaded. Please download it first.`,
-      );
-    }
-    console.log('Activating TranscriptionService with model:', this.state.voskModelName);
-    try {
-      this.client = CreateVoskCliClient({
-        voskCliPath: this.voskCliPath,
-        modelPath: this.getModelPath(this.state.voskModelName!),
-        audioDeviceId: this.resolveClientAudioDeviceId(this.state.audioDeviceId),
-      });
-    } catch (err) {
-      SentryReport.error('TranscriptionService', 'createClient', err, {
-        tags: { voskModelName: this.state.voskModelName },
-        extra: { voskCliPath: this.voskCliPath, modelPath: this.getModelPath(this.state.voskModelName!) },
-      });
-      console.error('Failed to create Vosk CLI client:', err);
-      this.client = null;
-      this.voskError$.next('launchError');
-      return;
-    }
+  private get usesDefaultMicrophone(): boolean {
+    const { audioSourceId, audioDeviceId } = this.state;
+    return audioSourceId === DEFAULT_TRANSCRIPTION_AUDIO_SOURCE && (!audioDeviceId || audioDeviceId === 'default');
+  }
 
-    this.subscription = this.client!.startTranscription().subscribe({
+  private get selectedAudioSource(): Source | undefined {
+    const { audioSourceId } = this.state;
+    if (this.shuttingDown || !audioSourceId || audioSourceId === DEFAULT_TRANSCRIPTION_AUDIO_SOURCE || this.appService.state.loading) return;
+    const source = this.sourcesService.getSource(audioSourceId);
+    if (source?.audio && isMicrophoneSource(source)) return source;
+  }
+
+  private activate() {
+    if (!Utils.isMainWindow() || this.subscription || this.activeStatus() !== 'active') return;
+    const source = this.selectedAudioSource;
+    if ((!source && !this.usesDefaultMicrophone) || source?.muted) return;
+    this.activeSourceId = source?.sourceId ?? DEFAULT_TRANSCRIPTION_AUDIO_SOURCE;
+    const device = this.state.preferGpu ? 'auto' : 'cpu';
+    const client = new SpeechClient(this.speechCliPath, this.state.speechModelName, this.modelBasePath, source ? () => {
+      // spawn is asynchronous; revalidate the selection before opening anything.
+      const selected = this.selectedAudioSource;
+      if (selected?.sourceId !== source.sourceId || selected.muted) throw new Error('OBS microphone selection is no longer available');
+      return openInputAudioCapture(selected.getObsInput());
+    } : undefined, device);
+    const subscription = new Subscription();
+    this.subscription = subscription;
+    subscription.add(client.startTranscription().subscribe({
       next: (message) => {
-        if (isTextTranscriptionMessage(message)) {
+        if ('text' in message) {
           const text = filterNoiseText(message.text);
-          if (text) {
-            this.rawTextSubject$.next(text);
-          }
-        } else if (isPartialTranscriptionMessage(message)) {
-          const partial = filterNoiseText(message.partial);
-          if (partial) {
-            this.partialSubject$.next(partial);
-          }
-        } else if (isErrorTranscriptionMessage(message)) {
-          console.error('Transcription error:', message.error);
-          if (message.error.startsWith('Failed to load model:')) {
-            this.deactivate();
-            this.setModelStatus(this.state.voskModelName, {
-              state: 'load_error',
-              error_message: message.error,
-            });
-          }
-        } else if (isProcessExitedMessage(message)) {
-          console.log('Vosk CLI process exited:', message.processExited);
-          if (message.processExited.toLowerCase().includes('launch error')) {
-            this.deactivate();
-            this.voskError$.next('launchError');
-          } else {
-            this.deactivate();
-            this.voskError$.next('error');
-          }
-        } else if (isInfoTranscriptionMessage(message) || isFormatTranscriptionMessage(message)) {
-          // can safely be ignored
+          this.rawTextSubject$.next(text);
+          if (!text) this.partialSubject$.next('');
+        } else if ('partial' in message) {
+          this.partialSubject$.next(filterNoiseText(message.partial));
+        } else if ('microphoneError' in message) {
+          this.engineError$.next('microphone');
         } else {
-          console.warn('Unknown transcription message:', message);
+          this.engineError$.next(message.processExited.startsWith('Launch error:') ? 'launchError' : 'error');
         }
       },
       error: (err) => {
         SentryReport.error('TranscriptionService', 'startTranscription', err, {
-          tags: { voskModelName: this.state.voskModelName },
+          tags: { speechModelName: this.state.speechModelName },
         });
-        console.error('Transcription error:', err);
+        this.engineError$.next('error');
       },
-      complete: () => {
-        console.log('Transcription completed');
-      },
-    });
+    }));
   }
 
-  deactivate() {
-    if (this.client) {
-      this.client.stopTranscription();
-      this.client = null;
-    }
+  private deactivate() {
+    this.activeSourceId = undefined;
     if (this.subscription) {
       this.subscription.unsubscribe();
       this.subscription = null;
     }
+    this.partialSubject$.next('');
     // タイマーのクリーンアップ
     this.clearAllTimers();
   }
@@ -597,100 +531,54 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
       message: `TranscriptionService ${enabled ? 'enabled' : 'disabled'}`,
     });
     if (enabled) {
-      this.voskError$.next(null);
-      this.updateAudioDevices();
+      this.engineError$.next(this.getSpeechModels().length ? null : 'launchError');
     }
     this.setState({ enabled });
   }
 
-  private audioDevices$ = new BehaviorSubject<{ id: string; name: string }[]>([]);
+  private refreshAudioSources() {
+    if (this.shuttingDown) return;
+    const loading = this.appService.state.loading;
+    const sources = loading ? [] : this.sourcesService.getSources().filter(isMicrophoneSource);
+    const list = sources.filter(({ audio }) => audio).map(({ sourceId, name }) => ({ id: sourceId, name }));
+    const previous = this.audioSourceList$.value;
+    if (list.length !== previous.length || list.some(({ id, name }, i) => id !== previous[i].id || name !== previous[i].name)) {
+      this.audioSourceList$.next(list);
+    }
 
-  updateAudioDevices() {
-    try {
-      const audioDevices = VoskClient.listAudioDevices(this.voskCliPath);
-      console.log('Vosk-cli: Available audio devices:', audioDevices.devices); // DEBUG
-      this.audioDevices$.next(
-        audioDevices.devices.map((device) => ({
-          id: device.id,
-          name: device.name,
-        })),
-      );
+    const legacyId = this.state.audioDeviceId;
+    if (!loading && legacyId != null) {
+      let audioSourceId = this.state.audioSourceId;
+      if (audioSourceId == null || audioSourceId === DEFAULT_TRANSCRIPTION_AUDIO_SOURCE) {
+        audioSourceId = DEFAULT_TRANSCRIPTION_AUDIO_SOURCE;
+        if (legacyId && legacyId !== 'default') {
+          audioSourceId = null; // Never substitute a different microphone for an explicit device.
+          try {
+            const matches = sources.filter((source) => source.type === 'wasapi_input_capture'
+              && source.getSettings().device_id === legacyId);
+            if (matches.length === 1 && matches[0].audio) audioSourceId = matches[0].sourceId;
+          } catch {
+            // If any endpoint could not be checked, uniqueness is not established.
+          }
+        }
+      }
+      // Consume even an unresolved legacy value; future source changes must not auto-select it.
+      this.setState({ audioSourceId, audioDeviceId: null });
+    } else {
       this.updateActiveness$.next();
-    } catch (err) {
-      console.error('Failed to create Vosk CLI client:', err);
-      this.client = null;
-      return;
-    }
-    if (this.client) {
-      // デバイスリストを更新したので、クライアントの audioDeviceId も更新する(見つかるようになったかもしれない)
-      this.client.audioDeviceId = this.resolveClientAudioDeviceId(this.state.audioDeviceId);
-    }
-    // audioDeviceId が未設定なら存在する値で更新する
-    if (!this.state.audioDeviceId && this.audioDevices$.value.length > 0) {
-      const defaultDeviceId = this.selectDefaultAudioDeviceId();
-      if (defaultDeviceId) this.setAudioDeviceId(defaultDeviceId);
     }
   }
 
-  // マイク(input)を優先してデフォルト音声デバイスIDを選択する。
-  // input が見つからない場合は先頭デバイスにフォールバック。
-  private selectDefaultAudioDeviceId(): string | null {
-    const voskDevices = this.audioDevices$.value;
-    if (voskDevices.length === 0) {
-      return null;
-    }
-    try {
-      const obsInputDeviceIds = new Set(
-        this.audioService.getDevices()
-          .filter((d) => d.type === 'input')
-          .map((d) => d.id),
-      );
-      const inputDevice = voskDevices.find((d) => obsInputDeviceIds.has(d.id));
-      return (inputDevice ?? voskDevices[0]).id;
-    } catch (err) {
-      console.error('Failed to get OBS audio devices for default selection, using first device:', err);
-      return voskDevices[0].id;
-    }
+  getAudioSourceList(): TranscriptionAudioSource[] {
+    return this.audioSourceList$.value;
   }
 
-  /**
-   * vosk-cli の `-D` に渡すデバイスIDを決める。
-   * 一覧に無い/未選択なら null を返し、VoskClient はデバイス指定フラグを付けない
-   * (vosk-cli はシステム既定の入力デバイスを使う)。
-   */
-  private resolveClientAudioDeviceId(audioDeviceId: string | null): string | null {
-    if (!audioDeviceId) {
-      return null;
-    }
-    if (this.audioDevices$.value.some((device) => device.id === audioDeviceId)) {
-      return audioDeviceId;
-    }
-    console.warn(
-      `Audio device ${audioDeviceId} is not in the current device list. Falling back to the system default device.`,
-    );
-    Sentry.addBreadcrumb({
-      category: 'transcription',
-      message: `Audio device ${audioDeviceId} not found in device list; falling back to system default`,
-    });
-    return null;
-  }
-
-  getAudioDeviceList(): { id: string; name: string }[] {
-    return this.audioDevices$.value;
-  }
-
-  setAudioDeviceId(audioDeviceId: string | null) {
-    const devices = this.audioDevices$.value;
-    const found = audioDeviceId !== null && devices.some((device) => device.id === audioDeviceId);
-    // 見つからない場合は一覧の先頭にフォールバックする (デバイスが無ければ null)
-    const fallbackDeviceId = devices.length > 0 ? devices[0].id : null;
-    const actualDeviceId = found ? audioDeviceId : fallbackDeviceId;
-    if (audioDeviceId !== actualDeviceId) {
-      console.warn(
-        `Audio device with id ${audioDeviceId} not found. Using ${actualDeviceId} instead.`,
-      );
-    }
-    this.setState({ audioDeviceId: actualDeviceId });
+  setAudioSourceId(audioSourceId: string) {
+    if (audioSourceId !== DEFAULT_TRANSCRIPTION_AUDIO_SOURCE && !this.audioSourceList$.value.some(({ id }) => id === audioSourceId)) return;
+    if (audioSourceId === this.state.audioSourceId && this.state.audioDeviceId == null) return;
+    const retry = this.engineError$.value != null && this.getSpeechModels().length > 0;
+    this.setState({ audioSourceId, audioDeviceId: null });
+    if (retry) this.engineError$.next(null);
   }
 
   setTextFileEnabled(textFileEnabled: boolean) {
@@ -717,190 +605,46 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
     this.setState({ textFileLineTimeToLive });
   }
 
-  async startDownloadVoskModel(modelName: string) {
-    console.log('startDownloadVoskModel', modelName);
-    Sentry.addBreadcrumb({
-      category: 'transcription',
-      message: `Start downloading Vosk model: ${modelName}`,
-    });
-
-    // Prevent downloading the same model multiple times
-    if (this.downloadControllers.has(modelName)) {
-      throw new Error(`Model ${modelName} is already being downloaded`);
-    }
-
-    // Create abort controller for this download
+  async startDownloadModel(modelName: string) {
+    if (this.downloadControllers.size || !this.getSpeechModels().some((model) => model.name === modelName && !model.blocked)) return;
     const controller = new AbortController();
     this.downloadControllers.set(modelName, controller);
-
-    const tmpDir = tmpdir();
-    const tmpZipPath = join(tmpDir, `${modelName}.zip`);
-
+    this.setModelStatus(modelName, { state: 'downloading' });
     try {
-      this.setModelStatus(modelName, { state: 'downloading' });
-
-      const onProgress = ({ downloaded, total }: { downloaded: number; total: number }) => {
-        if (total > 0) {
-          if (total === downloaded) {
-            this.setModelStatus(modelName, { state: 'installing' });
-            return;
-          }
-          const percentage = ((downloaded / total) * 100).toFixed(2);
-          this.setModelStatus(modelName, {
-            state: 'downloading',
-            progress: parseFloat(percentage),
-          });
-          console.log(`Downloading ${modelName}... ${percentage}% of ${total} bytes`);
-        } else {
-          console.log(`Downloading ${modelName}... ${downloaded} bytes`);
-        }
-      };
-
-      const downloadUrl = getVoskModelURL(modelName);
-
-      await downloadAndUnzip(downloadUrl, tmpZipPath, this.modelBasePath, onProgress, controller.signal);
-
+      await this.modelsManager.pull(modelName, controller.signal, (progress) => {
+        this.setModelStatus(modelName, { state: 'downloading', progress });
+      });
       this.setModelStatus(modelName, { state: 'downloaded' });
-      Sentry.captureEvent({
-        message: 'Vosk model downloaded',
-        level: 'info',
-        tags: {
-          service: 'transcription',
-          model: modelName,
-        },
-      });
-    } catch (err) {
-      // Check for cancellation first
-      if (err instanceof CancelledError) {
-        console.log('Download cancelled:', modelName);
-        this.setModelStatus(modelName, { state: 'cancelled' });
-        // Reset to not_downloaded after 3 seconds
-        setTimeout(() => {
-          if (this.modelsManager.getVoskModelStatus(modelName).state === 'cancelled') {
-            this.setModelStatus(modelName, { state: 'not_downloaded' });
-          }
-        }, 3000);
-        return;
-      }
-
-      let error_message: string;
-      let error_type: string;
-      if (err instanceof DownloadError) {
-        if (err.detail.reason === 'fetch') {
-          error_message = $t('settings.transcription.download_error.network');
-          error_type = 'network';
-        } else {
-          error_message = $t(
-            `settings.transcription.download_error.http.${err.detail.response.status}`,
-            {
-              fallback: $t('settings.transcription.download_error.http.x00', {
-                status: err.detail.response.status,
-              }),
-            },
-          );
-          error_type = `http.${err.detail.response.status}`;
-        }
-      } else if (err instanceof ExtractError) {
-        error_message = $t('settings.transcription.download_error.extraction');
-        error_type = 'extraction';
-      } else {
-        error_message = err instanceof Error ? err.message : String(err);
-        error_type = 'error';
-      }
-      console.warn('Error during Vosk model download/extraction:', error_message);
-      this.setModelStatus(modelName, {
-        state: 'download_error',
-        error_message,
-      });
-      Sentry.captureEvent({
-        message: 'Vosk model download/extraction error',
-        level: 'error',
-        tags: {
-          service: 'transcription',
-          model: modelName,
-          error_type,
-        },
-        extra: {
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
+    } catch (error) {
+      this.setModelStatus(modelName, controller.signal.aborted
+        ? { state: 'cancelled' }
+        : { state: 'download_error', error_message: String(error) });
     } finally {
-      // Clear download tracking for this model
       this.downloadControllers.delete(modelName);
-
-      // Delete the temporary zip file
-      if (existsSync(tmpZipPath)) {
-        try {
-          await fs.unlink(tmpZipPath);
-          console.log('Temporary zip file deleted:', tmpZipPath);
-        } catch (err) {
-          console.error('Failed to delete temporary zip file:', err);
-        }
-      }
     }
   }
 
-  /**
-   * Deletes a Vosk model.
-   * @param modelName The name of the model to delete.
-   * @returns True if the model was deleted, false otherwise.
-   */
-  async deleteVoskModel(modelName: string): Promise<boolean> {
-    console.log('deleteVoskModel', modelName);
-    Sentry.addBreadcrumb({
-      category: 'transcription',
-      message: `Delete Vosk model: ${modelName}`,
-    });
-
-    const currentStatus = this.modelsManager.getVoskModelStatus(modelName);
-    switch (currentStatus.state) {
-      case 'downloading':
-        throw new Error(`Vosk model ${modelName} is currently downloading.`);
-      case 'not_downloaded':
-      case 'download_error':
-        return false;
-    }
-
+  async deleteModel(modelName: string): Promise<boolean> {
+    const previous = this.modelsManager.status(modelName);
+    if (previous.state !== 'downloaded' && previous.state !== 'load_error') return false;
     this.setModelStatus(modelName, { state: 'not_downloaded' });
-    if (this.state.voskModelName === modelName) {
-      this.deactivate();
-    }
-
-    // modelPath のディレクトリを削除
-    const modelPath = this.getModelPath(modelName);
     try {
-      await fs.rm(modelPath, { recursive: true });
-      console.log('Deleted model directory:', modelPath);
-    } catch (err) {
-      console.error('Failed to delete model directory:', err);
-    }
-    return true;
-  }
-
-  /**
-   * Cancels the download of a specific model.
-   * @param modelName The name of the model to cancel
-   * @returns true if the download was cancelled, false if no download was in progress for this model
-   */
-  cancelDownloadVoskModel(modelName: string): boolean {
-    const controller = this.downloadControllers.get(modelName);
-    if (!controller) {
+      await this.modelsManager.remove(modelName);
+      return true;
+    } catch {
+      this.setModelStatus(modelName, previous);
       return false;
     }
-
-    Sentry.addBreadcrumb({
-      category: 'transcription',
-      message: `Cancel downloading Vosk model: ${modelName}`,
-    });
-
-    console.log('Cancelling download:', modelName);
-    controller.abort();
-
-    return true;
   }
 
-  private setModelStatus(modelName: string, status: VoskModelStatus) {
-    this.modelsManager.setVoskModelStatus(modelName, status);
+  cancelDownloadModel(modelName: string): boolean {
+    const controller = this.downloadControllers.get(modelName);
+    controller?.abort();
+    return !!controller;
+  }
+
+  private setModelStatus(modelName: string, status: ModelStatus) {
+    this.modelsManager.setStatus(modelName, status);
     this.modelsStatusSubject$.next({
       ...this.modelsStatusSubject$.getValue(),
       [modelName]: status,
@@ -909,27 +653,18 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   }
 
   setModelName(modelName: string | null) {
-    Sentry.addBreadcrumb({
-      category: 'transcription',
-      message: `Set Vosk model: ${modelName}`,
-    });
-
-    if (this.state.voskModelName === modelName) {
-      return; // No change needed
-    }
+    const name = modelName || DEFAULT_SPEECH_MODEL;
+    if (this.state.speechModelName === name || !this.getSpeechModels().some((model) => model.name === name)) return;
     this.deactivate();
-    if (modelName === null) {
-      modelName = this.modelsManager.getVoskModels()[0]?.name || null; // Default to the first model if none is set
-    } else if (!this.modelsManager.getVoskModels().some((model) => model.name === modelName)) {
-      throw new Error(`Vosk model ${modelName} not found.`);
-    }
+    this.setState({ speechModelName: name });
+    this.engineError$.next(null);
+  }
 
-    if (modelName !== null) {
-      this.setState({ voskModelName: modelName });
-      this.setModelStatus(modelName, this.modelsManager.getVoskModelStatus(modelName));
-    } else {
-      this.setState({ voskModelName: undefined });
-    }
+  setPreferGpu(preferGpu: boolean) {
+    if (this.state.preferGpu === preferGpu) return;
+    this.deactivate();
+    this.setState({ preferGpu });
+    this.engineError$.next(null);
   }
 
   setCommentEnabled(commentEnabled: boolean) {
@@ -967,7 +702,6 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   private setState(newState: Partial<ITranscriptionServiceState>) {
     newState = Object.assign({}, this.state, newState);
     this.SET_SETTINGS(newState);
-    this.state$.next(this.state);
     this.updateActiveness$.next();
   }
 
@@ -975,4 +709,8 @@ export class TranscriptionService extends PersistentStatefulService<ITranscripti
   private SET_SETTINGS(settingsPatch: Partial<ITranscriptionServiceState>) {
     this.state = Object.assign({}, this.state, settingsPatch);
   }
+}
+
+function isMicrophoneSource(source: { type: string }): boolean {
+  return source.type === 'wasapi_input_capture' || source.type === 'nair-rtvc-source';
 }

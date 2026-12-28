@@ -11,13 +11,13 @@
   >
     <template #singleLabel="p">
       <div class="voption">
-        <img :src="p.option.icon" alt="" />
+        <img v-if="p.option.icon" :src="p.option.icon" alt="" />
         <span>{{ p.option.name }}</span>
       </div>
     </template>
     <template #option="p">
       <div class="voption">
-        <img :src="p.option.icon" alt="" />
+        <img v-if="p.option.icon" :src="p.option.icon" alt="" />
         <span>{{ p.option.name }}</span>
       </div>
     </template>

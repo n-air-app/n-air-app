@@ -97,6 +97,7 @@ if(OBS_USE_OFFICIAL_RUNTIME)
     src/backend.cpp
     src/backend-protocol.cpp
     src/audio-faders.cpp
+    src/source-audio.cpp
     src/video-settings.cpp
     src/source-properties.cpp
     src/settings.cpp
@@ -109,7 +110,7 @@ if(OBS_USE_OFFICIAL_RUNTIME)
     src/source-events.cpp)
   set_target_properties(obs_backend PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}>")
   target_sources(obs_backend PRIVATE src/crash-handler.cpp)
-  target_link_libraries(obs_backend PRIVATE dbghelp)
+  target_link_libraries(obs_backend PRIVATE crypt32 dbghelp)
   target_compile_features(obs_backend PRIVATE cxx_std_17)
   target_compile_definitions(obs_backend PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_compile_options(obs_backend PRIVATE /W4 /EHsc /utf-8)
@@ -226,6 +227,7 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
     add_test(NAME source-events-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/source-events.test.cjs")
     add_test(NAME video-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/video-facade.test.cjs")
     add_test(NAME audio-facade-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/audio-facade.test.cjs")
+    add_test(NAME source-audio-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/source-audio.test.cjs")
     add_test(NAME settings-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings.test.cjs")
     add_test(NAME substream-libobs COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_CURRENT_SOURCE_DIR}/tests/substream.test.cjs")
     set_tests_properties(substream-libobs PROPERTIES ENVIRONMENT
@@ -242,7 +244,7 @@ if(BUILD_TESTING AND NODE_EXECUTABLE)
     set_tests_properties(outputs-libobs outputs-transition-libobs outputs-dll-pixels-libobs PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 180)
     set_tests_properties(outputs-libobs PROPERTIES TIMEOUT 240)
-    set_tests_properties(source-libobs source-facade-libobs source-events-libobs video-facade-libobs audio-facade-libobs settings-libobs PROPERTIES ENVIRONMENT
+    set_tests_properties(source-libobs source-facade-libobs source-events-libobs video-facade-libobs audio-facade-libobs source-audio-libobs settings-libobs PROPERTIES ENVIRONMENT
       "OBS_BRIDGE_ADDON=$<TARGET_FILE:obs_bridge>;OBS_BRIDGE_BACKEND=$<TARGET_FILE:obs_backend>;OBS_BRIDGE_RUNTIME=${OBS_RUNTIME_DIR}" TIMEOUT 60)
     # Settings exercise many fresh backends plus Windows process observation.
     set_tests_properties(settings-libobs PROPERTIES TIMEOUT 180)

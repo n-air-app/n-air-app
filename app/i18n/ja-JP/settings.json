@@ -1,4 +1,37 @@
 {
+  "irodori": {
+    "description": "声や話し方を指定できる日本語の音声合成エンジン",
+    "setupHint": "Irodori-TTS を使うには、「音声エンジン」で読み上げモデルをダウンロードしてください。",
+    "model": "読み上げモデル",
+    "pdd2": "PDD2（低遅延） Q4_K · 約1.22 GB",
+    "pdd4": "PDD4（音質優先） Q4_K · 約1.22 GB",
+    "checking": "ダウンロード状態を確認中",
+    "remove": "削除",
+    "removing": "モデルを削除中",
+    "removeConfirm": "{model} を削除しますか？",
+    "removeError": "モデルを削除できませんでした。",
+    "cancel": "キャンセル",
+    "download": "ダウンロード",
+    "downloading": "ダウンロード中",
+    "ready": "ダウンロード済み",
+    "downloadError": "読み上げモデルを取得できませんでした。通信環境や空き容量を確認してください。",
+    "retry": "再試行",
+    "voice": "声",
+    "near": "琴詠ニア",
+    "custom": "ファイルを選ぶ…",
+    "none": "声ファイルなし",
+    "caption": "声の特徴（任意）",
+    "captionExample": "例：落ち着いた低めの声",
+    "instructions": "話し方（任意）",
+    "instructionsExample": "例：明るく、文の間を少し空けて",
+    "seed": "シード",
+    "preferGpu": "音声の生成にGPUを優先して使う",
+    "preferGpuHelp": "配信や録画が重くなる場合は、オフにするとCPUで生成します。",
+    "streamPlayback": "音声の生成途中から読み上げる",
+    "streamPlaybackHelp": "読み上げを早く始めます。途中で途切れる場合は、オフにすると音声ができてから読み上げます。",
+    "speechError": "Irodori-TTS で読み上げできませんでした。声ファイル（.voice.gguf）や設定を確認してください。",
+    "preview": "試聴"
+  },
   "General": {
     "name": "一般",
     "General": {
@@ -792,11 +825,16 @@
     "warningBothActive": "コメント投稿と自動文字起こしソースを両方有効にすると、文字起こし結果が二重に表示されます。",
     "warningNoOutput": "認識結果を使用するには、自動文字起こしソースを追加するか、ニコニコ生放送の場合はコメント投稿を有効にしてください。",
     "warningNoOutput2": "認識結果を使用するには、自動文字起こしソースを追加してください",
-    "voskModel": "音声認識モデル",
-    "voskModels": {
-      "vosk-model-ja-0.22": "VOSK 日本語(1GB) 0.22",
-      "vosk-model-small-ja-0.22": "VOSK 日本語(軽量, 48MB) 0.22"
-    },
+    "speechModel": "音声認識モデル",
+    "preferGpu": "音声認識にGPUを優先して使う",
+    "preferGpuHelp": "配信や録画が重くなる場合は、オフにするとCPUで音声を認識します。",
+    "modelUnavailable": "非商用ライセンスのため利用不可",
+    "modelFilter": "モデルの表示範囲",
+    "recommendedModels": "おすすめ",
+    "allModels": "すべて",
+    "selectedModelLabel": "{model}（選択中）",
+    "selectMicrophoneSource": "文字起こしに使うマイクを選択",
+    "defaultMicrophone": "既定のマイク（speech.cpp）",
     "modelStatus": {
       "not_downloaded": "未ダウンロード",
       "downloading": "ダウンロード中",
@@ -806,12 +844,12 @@
       "load_error": "読み込みエラー",
       "cancelled": "キャンセルされました"
     },
-    "downloadVoskModel": "モデルをダウンロードする",
-    "cancelVoskModel": "ダウンロードをキャンセルする",
-    "deleteVoskModel": "ダウンロードしたモデルを削除する",
+    "downloadModel": "モデルをダウンロードする",
+    "cancelModel": "ダウンロードをキャンセルする",
+    "deleteModel": "ダウンロードしたモデルを削除する",
     "audioSettings": "音声",
-    "audioSource": "音声ソース",
-    "noAudioSourceFound": "音声ソースが見つかりません",
+    "audioSource": "文字起こしの入力",
+    "noAudioSourceFound": "選択したマイクソースが見つかりません",
     "preview": "プレビュー",
     "displaySettings": "表示",
     "textFile": {
@@ -890,7 +928,7 @@
     },
     "downloadModelConfirm": {
       "message": "音声認識モデルをダウンロードしますか？",
-      "detail": "自動文字起こしを利用するには音声認識モデルが必要です。小サイズモデル（48MB）をダウンロードします。"
+      "detail": "自動文字起こしを利用するには音声認識モデルが必要です。ReazonSpeech v2（約360 MB）をダウンロードします。"
     },
     "addOutputDestinationConfirm": {
       "message": "自動文字起こしソースを現在のシーンに追加しますか？",
@@ -899,11 +937,12 @@
     },
     "disabledReason": {
       "disabled": "自動文字起こし機能が無効です。",
-      "noVoskModel": "ダウンロードしたモデルを選択してください。",
+      "noSpeechModel": "利用可能なダウンロード済みモデルを選択してください。",
       "noModelDownloaded": "モデルをダウンロードしてください。",
-      "noAudioDevice": "音声ソースデバイスが見つからないため、利用できません。",
-      "voskLaunchError": "エンジンが起動できません。",
-      "voskError": "エンジンエラーが発生しました。",
+      "noAudioDevice": "文字起こしに使うマイクを選択してください。",
+      "engineLaunchError": "エンジンが起動できません。",
+      "engineError": "エンジンエラーが発生しました。",
+      "microphoneCaptureError": "選んだマイクの音声を取得できません。マイクの設定を確認し、文字起こしをオンにし直してください。",
       "modelLoadError": "モデルが読み込めません。",
       "muted": "音声ソースがミュートされています。"
     },

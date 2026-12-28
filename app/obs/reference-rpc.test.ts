@@ -4,7 +4,7 @@ import { Fader } from './audio-facade';
 import { BridgeSession, BridgeTransport } from './bridge-session';
 import { createCompatibilityFacade } from './compatibility-facade';
 import { ChildBridgeReferenceRpc, decodeBridgeReferences, encodeBridgeReferences, installBridgeReferenceCodec, MainBridgeReferenceRpc } from './reference-rpc';
-import { FilterSource, InputSource } from './source-facade';
+import { FilterSource, InputSource, openInputAudioCapture } from './source-facade';
 import { SourceProperties } from './source-properties';
 
 function setup() {
@@ -54,6 +54,18 @@ test('service-returned inputs survive structured clone and synchronously execute
   expect(decoded.array[0].session).toBeUndefined();
   expect(decoded.array[0].handle).toBeUndefined();
   expect(decoded.array[0].uid).toBeUndefined();
+});
+
+test('child input references do not expose capture or qualify as local OBS inputs', () => {
+  const { owner, child, session, calls } = setup();
+  const source = new InputSource(session, session.createHandle('input', '12'));
+  const reference = owner.encode(source);
+  const proxy = child.decode(reference);
+  expect(() => openInputAudioCapture(proxy)).toThrow('requires a local OBS input');
+  expect(owner.execute({ operation: 'call', epoch: reference.epoch, id: reference.id, member: 'openInputAudioCapture' })).toEqual(
+    expect.objectContaining({ ok: false, error: expect.objectContaining({ code: 'invalid_request' }) }),
+  );
+  expect(calls).toHaveLength(0);
 });
 
 test('deep Vue watchers skip child RPC references after the owner disconnects', () => {

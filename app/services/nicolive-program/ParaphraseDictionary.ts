@@ -1,4 +1,4 @@
-type EngineId = 'webSpeech' | 'nVoice' | 'voicevox';
+import type { SynthesizerId as EngineId } from './state';
 
 export type replace_common_field = {
   note?: string;

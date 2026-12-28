@@ -1,4 +1,37 @@
 {
+  "irodori": {
+    "description": "Japanese text-to-speech with customizable voices and speaking styles",
+    "setupHint": "Download the Irodori-TTS model under Speech engines to use it.",
+    "model": "Speech model",
+    "pdd2": "PDD2 (low latency) Q4_K · about 1.22 GB",
+    "pdd4": "PDD4 (higher quality) Q4_K · about 1.22 GB",
+    "checking": "Checking download status",
+    "remove": "Delete",
+    "removing": "Deleting model",
+    "removeConfirm": "Delete {model}?",
+    "removeError": "Could not delete the model.",
+    "cancel": "Cancel",
+    "download": "Download",
+    "downloading": "Downloading",
+    "ready": "Downloaded",
+    "downloadError": "Could not get the speech model. Check your connection and free disk space.",
+    "retry": "Retry",
+    "voice": "Voice",
+    "near": "Kotoyomi Near",
+    "custom": "Choose a file…",
+    "none": "No voice file",
+    "caption": "Voice description (optional)",
+    "captionExample": "For example: a calm, low voice",
+    "instructions": "Speaking style (optional)",
+    "instructionsExample": "For example: cheerful, with brief pauses between sentences",
+    "seed": "Seed",
+    "preferGpu": "Prefer the GPU for speech generation",
+    "preferGpuHelp": "If streaming or recording slows down, turn this off to generate speech on the CPU.",
+    "streamPlayback": "Start reading aloud while generating speech",
+    "streamPlaybackHelp": "Starts playback sooner. If speech cuts out, turn this off to wait until generation is complete.",
+    "speechError": "Irodori-TTS could not read the text aloud. Check the voice file (.voice.gguf) and settings.",
+    "preview": "Preview"
+  },
   "General": {
     "name": null,
     "General": {
@@ -792,11 +825,16 @@
     "warningBothActive": "Enabling both comment posting and transcription source will cause transcription results to appear duplicated.",
     "warningNoOutput": "To use transcription results, please add a transcription source, or enable comment posting for niconico live streaming.",
     "warningNoOutput2": "To use transcription results, please add a transcription source.",
-    "voskModel": "Voice recognition model",
-    "voskModels": {
-      "vosk-model-ja-0.22": "VOSK Japanese (1GB) 0.22",
-      "vosk-model-small-ja-0.22": "VOSK Japanese small (48MB) 0.22"
-    },
+    "speechModel": "Voice recognition model",
+    "preferGpu": "Prefer the GPU for speech recognition",
+    "preferGpuHelp": "If streaming or recording slows down, turn this off to use the CPU for speech recognition.",
+    "modelUnavailable": "Unavailable under its non-commercial license",
+    "modelFilter": "Models to show",
+    "recommendedModels": "Recommended",
+    "allModels": "All",
+    "selectedModelLabel": "{model} (selected)",
+    "selectMicrophoneSource": "Select a microphone for transcription",
+    "defaultMicrophone": "Default microphone (speech.cpp)",
     "modelStatus": {
       "not_downloaded": "Not downloaded",
       "downloading": "Downloading...",
@@ -806,12 +844,12 @@
       "load_error": "Load error",
       "cancelled": "Cancelled"
     },
-    "downloadVoskModel": "Download model",
-    "cancelVoskModel": "Cancel download",
-    "deleteVoskModel": "Delete downloaded model",
+    "downloadModel": "Download model",
+    "cancelModel": "Cancel download",
+    "deleteModel": "Delete downloaded model",
     "audioSettings": "Audio Settings",
-    "audioSource": "Audio Source",
-    "noAudioSourceFound": "No audio source found",
+    "audioSource": "Transcription Input",
+    "noAudioSourceFound": "Selected microphone source is unavailable",
     "preview": "Preview",
     "displaySettings": "Display Settings",
     "textFile": {
@@ -890,7 +928,7 @@
     },
     "downloadModelConfirm": {
       "message": "Download voice recognition model?",
-      "detail": "A voice recognition model is required for automatic transcription. The small model (48MB) will be downloaded."
+      "detail": "A voice recognition model is required for automatic transcription. ReazonSpeech v2 (about 360 MB) will be downloaded."
     },
     "addOutputDestinationConfirm": {
       "message": "Add automatic transcription source to the current scene?",
@@ -899,11 +937,12 @@
     },
     "disabledReason": {
       "disabled": "Automatic transcription is disabled.",
-      "noVoskModel": "Please select a downloaded model.",
+      "noSpeechModel": "Please select an available downloaded model.",
       "noModelDownloaded": "Please download a model.",
-      "noAudioDevice": "Cannot be used because no audio source devices were found.",
-      "voskLaunchError": "Cannot start engine.",
-      "voskError": "Engine error occurred.",
+      "noAudioDevice": "Select an available microphone to start transcription.",
+      "engineLaunchError": "Cannot start engine.",
+      "engineError": "Engine error occurred.",
+      "microphoneCaptureError": "Couldn't capture audio from the selected microphone. Check its settings, then turn transcription off and back on.",
       "modelLoadError": "Cannot load model.",
       "muted": "Audio source is muted."
     },

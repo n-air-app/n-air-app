@@ -101,6 +101,12 @@ const mockedState: ICommentSynthesizerState = {
     operator: { id: '1', name: '' },
     system: { id: '1', name: '' },
   },
+  irodori: {
+    model: 'pdd2', voice: 'near', voicePath: '', voiceCaption: '', instructions: '', seed: 1,
+    preferGpu: false, streamPlayback: false,
+  },
+  irodoriModel: { status: 'missing', progress: 0, downloaded: [] },
+  irodoriError: false,
 };
 
 test('init preserves persisted speechSynthesizerSettings', () => {

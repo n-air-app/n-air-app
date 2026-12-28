@@ -12,6 +12,7 @@
 #include <obs.h>
 #include "audio-meters.hpp"
 #include "audio-faders.hpp"
+#include "source-audio.hpp"
 #include "backend-error.hpp"
 #include "backend-protocol.hpp"
 #include "source-properties.hpp"
@@ -74,6 +75,7 @@ class Backend {
   uint64_t nextVideoId = 0;
   std::map<std::string, bridge_obs::VideoInfo *> videos;
   bridge_audio::Faders faders;
+  bridge_audio::SourceAudio sourceAudio;
   std::unique_ptr<AudioMeters> meters;
   std::unique_ptr<Displays> displays;
   std::unique_ptr<EventQueue> events;
@@ -848,6 +850,7 @@ class Backend {
   void Stop() {
     if (!initialized)
       return;
+    sourceAudio.Stop();
 #if NAIR_OBS_QT_HOST
     obsUiTasks.reset();
 #endif
@@ -1135,6 +1138,26 @@ class Backend {
       throw Error("unsupported_property", "Source property is not implemented");
     return nullptr;
   }
+  Json SourceAudioOperation(const std::string &operation, const Json &args) {
+    const char *key = operation == "sourceAudio.start" ? "id" : "captureId";
+    if (args.size() != 1 || !args.at(0).is_object())
+      throw Error("invalid_argument", "Expected one capture parameter object");
+    const auto &value = args.at(0).at(key);
+    if (!value.is_number_integer() || value.get<double>() < 1 || value.get<double>() > 9007199254740991.0)
+      throw Error("invalid_argument", "Expected a positive safe integer ID");
+    const auto id = value.get<uint64_t>();
+    if (operation == "sourceAudio.stop") {
+      sourceAudio.Stop(id);
+      return nullptr;
+    }
+    if (!initialized)
+      throw Error("not_initialized", "OBS is not initialized");
+    if (operation == "sourceAudio.read")
+      return sourceAudio.Read(id);
+    auto source = Source(std::to_string(id));
+    return sourceAudio.Start(source.get());
+  }
+
   Json Dispatch(const std::string &operation, const Json &args) {
     if (operation == "backend.setWorkingDirectory") {
       if (initialized)
@@ -1154,6 +1177,8 @@ class Backend {
       Stop();
       return nullptr;
     }
+    if (operation == "sourceAudio.start" || operation == "sourceAudio.read" || operation == "sourceAudio.stop")
+      return SourceAudioOperation(operation, args);
     if (!initialized)
       throw Error("not_initialized", "OBS is not initialized");
     if (operation == "performance.statistics") {
@@ -1209,6 +1234,7 @@ class Backend {
       ReloadContextConfigs();
       if (operation == "backend.resetAudioContext") {
         auto audio = ConfigAudio();
+        sourceAudio.Stop();
         if (!loudness.ResetAudio(audio))
           throw Error("audio_init_failed", "Cannot reset audio context");
       } else {
@@ -1255,6 +1281,7 @@ class Backend {
       obs_audio_info2 info{};
       info.samples_per_sec = rate;
       info.speakers = static_cast<speaker_layout>(speakers);
+      sourceAudio.Stop();
       return loudness.ResetAudio(info);
     }
     if (operation.rfind("loudness.", 0) == 0)
@@ -1602,6 +1629,7 @@ class Backend {
     if (operation == "source.release" && obs_scene_from_source(source))
       return SceneOperation("scene.release", args);
     if (operation == "source.release" || operation == "source.remove") {
+      sourceAudio.StopFor(source);
       auto &entry = sources.at(Text(args.at(0)));
       if (operation == "source.remove" || obs_source_get_type(source) != OBS_SOURCE_TYPE_TRANSITION) {
         sourceCache->Unregister(source);
@@ -1633,6 +1661,7 @@ public:
         throw Error("invalid_argument", "Arguments must be an array");
       const auto operation = Text(request.at("operation"));
       const bool cleanup = operation == "backend.destroy" || operation == "output.stop" || operation == "substream.stop" ||
+                           operation == "sourceAudio.stop" ||
                            operation == "source.remove" || operation == "source.release" || operation == "scene.release" || operation == "video.destroy" ||
                            operation == "display.destroy" || operation == "fader.destroy" || operation == "volmeter.destroy";
       if (events && !cleanup) {

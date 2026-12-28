@@ -5,7 +5,6 @@
     "rootDir": "..",
     "module": "commonjs",
     "allowJs": true,
-    "noImplicitThis": false,
     "emitDecoratorMetadata": true,
     "baseUrl": "../app",
     "types": ["node"]

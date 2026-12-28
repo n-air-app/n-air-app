@@ -1,3 +1,4 @@
+import IrodoriSpeechSettings from 'components/settings/IrodoriSpeechSettings.vue';
 import Slider from 'components/shared/Slider.vue';
 import { NicoliveCommentSynthesizerService } from 'services/nicolive-program/nicolive-comment-synthesizer';
 import { SynthesizerId } from 'services/nicolive-program/state';
@@ -5,7 +6,7 @@ import { defineComponent } from 'vue';
 
 export default defineComponent({
   name: 'SpeechEngineSettings',
-  components: { Slider },
+  components: { IrodoriSpeechSettings, Slider },
   computed: {
     enabled: {
       get(): boolean {

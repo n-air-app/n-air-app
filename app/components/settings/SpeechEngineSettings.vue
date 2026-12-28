@@ -1,5 +1,6 @@
 <template>
   <div class="setting-section">
+    <irodori-speech-settings />
     <div class="section">
       <div class="speech-engine-heading">
         <img src="../../../media/images/listicon_nvoice.png" class="image" alt="" />
@@ -119,7 +120,7 @@
   padding: 0;
 }
 
-.speech-engine-heading {
+:deep(.speech-engine-heading) {
   display: flex;
   gap: var(--spacing-lg);
   align-items: center;
@@ -140,11 +141,11 @@
   gap: var(--spacing-2xs);
 }
 
-.speech-engine-body {
+:deep(.speech-engine-body) {
   padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-md);
 }
 
-.speech-engine-heading-label {
+:deep(.speech-engine-heading-label) {
   z-index: 1;
   margin: 0 0 4px;
   font-size: @font-size4;
@@ -152,7 +153,7 @@
   color: var(--color-object-emphasis-high);
 }
 
-.speech-engine-heading-text {
+:deep(.speech-engine-heading-text) {
   z-index: 1;
   font-size: @font-size2;
   color: var(--color-object-emphasis-medium);

@@ -71,6 +71,9 @@
               <label>振り分け</label>
             </div>
             <div class="input-container">
+              <p v-if="needsIrodoriModel" class="alert" data-variant="light" role="status">
+                {{ $t('settings.irodori.setupHint') }}
+              </p>
               <div v-if="voicevoxInformation" class="banner">
                 <div class="banner-header">N Air上でVOICEVOXの音声が選択できるようになりました</div>
                 <div class="banner-body">

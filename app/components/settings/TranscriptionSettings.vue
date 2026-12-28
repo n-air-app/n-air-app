@@ -34,11 +34,19 @@
         </div>
         <ObsListInput :value="audioSourceIdModel" @input="audioSourceIdModel = $event" />
         <div class="input-container">
-          <div class="input-label">
-            <label>{{ $t('settings.transcription.voskModel') }}</label>
+          <div class="input-label speech-model-heading">
+            <label>{{ $t('settings.transcription.speechModel') }}</label>
+            <div class="model-filter" role="group" :aria-label="$t('settings.transcription.modelFilter')">
+              <Tabs
+                :tabs="speechModelTabs"
+                :value="showAllSpeechModels ? 'all' : 'recommended'"
+                hide-content
+                @input="showAllSpeechModels = $event === 'all'"
+              />
+            </div>
           </div>
           <div class="select-button-wrapper">
-            <ObsListInput :value="voskModelModel" @input="voskModelModel = $event" />
+            <ObsListInput :value="speechModel" @input="speechModel = $event" />
             <button
               class="action-icon"
               data-size="md"
@@ -46,7 +54,7 @@
               data-radius="sm"
               data-color="secondary"
               v-tooltip="$t(downloadButtonText)"
-              @click="downloadVoskModel()"
+              @click="downloadModel()"
               v-if="isDownloadButtonEnabled"
             >
               <i class="icon-download-fill"></i>
@@ -58,7 +66,7 @@
               data-radius="sm"
               data-color="secondary"
               v-tooltip="$t(cancelButtonText)"
-              @click="cancelDownloadVoskModel()"
+              @click="cancelDownloadModel()"
               v-if="isCancelButtonEnabled"
             >
               <i class="icon-close"></i>
@@ -70,11 +78,26 @@
               data-radius="sm"
               data-color="secondary"
               v-tooltip="$t(deleteButtonText)"
-              @click="deleteVoskModel()"
+              @click="deleteModel()"
               v-if="isDeleteButtonEnabled"
             >
               <i class="icon-trash-fill"></i>
             </button>
+          </div>
+        </div>
+        <div class="input-container">
+          <div class="input-wrapper">
+            <div class="row">
+              <label class="name" for="transcription-prefer-gpu">{{ $t('settings.transcription.preferGpu') }}</label>
+              <input
+                id="transcription-prefer-gpu"
+                v-model="preferGpu"
+                type="checkbox"
+                class="toggle-button"
+                aria-describedby="transcription-prefer-gpu-help"
+              />
+            </div>
+            <p id="transcription-prefer-gpu-help" class="gpu-help">{{ $t('settings.transcription.preferGpuHelp') }}</p>
           </div>
         </div>
         <div class="input-container">
@@ -86,6 +109,7 @@
             <p class="disabled-reason" v-else>{{ disabledReason }}</p>
           </div>
         </div>
+        <p v-if="speechVersion" class="speech-version">speech.cpp ver {{ speechVersion }}</p>
       </div>
     </div>
     <div>
@@ -227,7 +251,48 @@ p.error {
   margin: 0;
 }
 
+.speech-model-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-sm);
+  align-items: center;
+  padding-bottom: var(--spacing-xs);
+
+  label {
+    margin-bottom: 0;
+  }
+
+  .model-filter {
+    margin-inline-start: auto;
+
+    :deep(.tabs) {
+      height: 28px;
+      padding: 0;
+    }
+
+    :deep(.tabs > button) {
+      flex-basis: auto;
+      padding-block: 0;
+      margin: 0;
+      white-space: nowrap;
+    }
+  }
+}
+
 .disabled-reason {
+  color: var(--color-object-emphasis-low);
+}
+
+.speech-version {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-object-emphasis-low);
+  text-align: end;
+}
+
+.gpu-help {
+  margin: var(--spacing-sm) 0 0;
+  font-size: var(--font-size-xs);
   color: var(--color-object-emphasis-low);
 }
 

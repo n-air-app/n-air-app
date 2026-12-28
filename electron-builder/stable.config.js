@@ -6,6 +6,7 @@ const path = require('path');
 const { extractFile } = require('@electron/asar');
 const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../native/obs-bridge/scripts/obs-bridge-package');
 const { preparePrebuiltPackage } = require('../native/obs-bridge/scripts/obs-bridge-prebuilt.cjs');
+const { copySpeechRuntime } = require('../scripts/setup-speech.cjs');
 const { signBridgePackage } = require('./sign-bridge-package');
 const { sign, SIGN_EXTS } = require('./sign-with-cache');
 
@@ -46,7 +47,10 @@ const config = {
     { from: 'nvoice', to: 'nvoice', filter: ['**/*', '!near/src'] },
     'LICENSE',
     'AGREEMENT.sjis',
-    'assets',
+    { from: 'assets', to: 'assets', filter: ['**/*', '!speech', '!speech/**'] },
+  ],
+  extraResources: [
+    { from: 'assets/speech/near.voice.gguf', to: 'speech-voices/near.voice.gguf' },
   ],
   detectUpdateChannel: false,
   // makensis 自身の圧縮を止める(SetCompress off)。中に入れるアプリ本体の 7z アーカイブは、
@@ -88,11 +92,11 @@ const config = {
     }
   },
   afterPack: async (context) => {
+    if (context.electronPlatformName !== 'win32' || context.arch !== 1) {
+      throw new Error('N Air packaging requires Windows x64');
+    }
+    const resources = path.join(context.appOutDir, 'resources');
     if (bridgePackage) {
-      if (context.electronPlatformName !== 'win32' || context.arch !== 1) {
-        throw new Error('Bridge packaging requires Windows x64');
-      }
-      const resources = path.join(context.appOutDir, 'resources');
       const signed = signedBridgePackages.get(context.packager);
       if (signBridge && !signed) throw new Error('Bridge signing did not prepare a distribution package');
       try {
@@ -109,6 +113,7 @@ const config = {
         signedBridgePackages.delete(context.packager);
       }
     }
+    await copySpeechRuntime(resources);
     const localesDir = path.join(context.appOutDir, 'locales');
     if (fs.existsSync(localesDir)) {
       const files = fs.readdirSync(localesDir);

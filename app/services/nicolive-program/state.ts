@@ -3,13 +3,16 @@ import { PersistentStatefulService } from 'services/core/persistent-stateful-ser
 
 import { mutation } from '../core/stateful-service';
 
-export const SynthesizerIds = ['webSpeech', 'nVoice', 'voicevox'] as const;
+import type { IrodoriSettings } from './speech/IrodoriSynthesizer';
+
+export const SynthesizerIds = ['webSpeech', 'nVoice', 'voicevox', 'irodori'] as const;
 export type SynthesizerId = (typeof SynthesizerIds)[number];
 export const SynthesizerSelectors = [...SynthesizerIds, 'ignore'] as const;
 export type SynthesizerSelector = (typeof SynthesizerSelectors)[number];
 
 type SpeechSynthesizerSettingsState = {
   enabled: boolean;
+  irodori?: Partial<IrodoriSettings>;
   // 他の設定は nicolive-comment-synthesizer.ts の ICommentSynthesizerState で定義。重複するのでここでは省略
 };
 

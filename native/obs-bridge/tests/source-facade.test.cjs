@@ -20,7 +20,7 @@ test('OSN source, filter and scene facades run synchronously against the real li
   let activeSession;
   try {
     const sourceDirectory = path.resolve(__dirname, '..', '..', '..', 'app', 'obs');
-    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'loudness-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host']) {
+    for (const name of ['bridge-session', 'native-transport', 'source-properties', 'source-audio', 'source-facade', 'video-facade', 'scene-facade', 'transition-facade', 'global-facade', 'audio-facade', 'loudness-facade', 'display-facade', 'settings-facade', 'output-facade', 'substream-facade', 'performance-facade', 'lifecycle-facade', 'compatibility-values', 'compatibility-helpers', 'compatibility-facade', 'compatibility-host']) {
       const filename = path.join(sourceDirectory, `${name}.ts`);
       const result = ts.transpileModule(readFileSync(filename, 'utf8'), {
         fileName: filename,
