@@ -9,6 +9,7 @@ import { FileManagerService } from 'services/file-manager';
 import { getKeys } from 'util/getKeys';
 
 import { ISceneCollectionsManifestEntry } from '.';
+import { convertPresetPath } from './nodes/sources-util';
 
 interface ISceneCollectionsManifest {
   activeId: string | null;
@@ -205,7 +206,8 @@ export class SceneCollectionsStateService extends StatefulService<ISceneCollecti
 
   getCollectionFilePath(id: string) {
     if (id === ScenePresetId) {
-      return path.join('scene-presets', 'basic.json');
+      // カレントディレクトリはインストール先とは限らないので、相対パスのまま渡さない
+      return convertPresetPath(path.join('scene-presets', 'basic.json'));
     }
     return path.join(this.collectionsDirectory, `${id}.json`);
   }
