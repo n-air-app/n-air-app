@@ -78,3 +78,16 @@ test('loadManifestFileでバックアップも読み取れない場合', async (
 
   expect(instance.LOAD_STATE).not.toHaveBeenCalled();
 });
+
+test('プリセットのパスはカレントディレクトリによらずインストール先を基準にする', () => {
+  setup();
+  const path = require('path');
+  const remote = require('@electron/remote');
+  // process.execPath が electron.exe ではないので、exe のあるフォルダーが基準になる
+  remote.app = { getAppPath: () => 'C:\\app', getPath: () => 'C:\\Program Files\\N Air\\N Air.exe' };
+  const { SceneCollectionsStateService, ScenePresetId } = require('./state');
+
+  expect(SceneCollectionsStateService.instance().getCollectionFilePath(ScenePresetId)).toBe(
+    path.join('C:\\Program Files\\N Air', 'scene-presets', 'basic.json'),
+  );
+});
