@@ -69,6 +69,8 @@ jobs:
               - 'bin/**/*.js'
               - 'bin/**/*.d.ts'
               - 'electron-builder/**'
+              # electron-builder/vcredist-min-version.test.js が読む
+              - 'installer.nsh'
               - 'jest.bin-config.js'
             installer:
               - 'package.json'

@@ -22,6 +22,12 @@ LangString failed_install 1041 "警告: Microsoft の最新の Visual C++ 再頒
 LangString require_restart 1041 "インストールを完了するには、コンピューターを再起動してください。"
 LangString failed_download 1041 "警告: Microsoft から最新の Visual C++ 再頒布可能パッケージをダウンロードできませんでした。"
 
+; 自動更新のときに、インストール済みの Visual C++ ランタイムをそのまま使ってよい下限 (14.x の x)
+; ランタイムは、同梱する DLL のビルドに使ったツールセット以上の版でなければならない。
+; 古いと、std::mutex のロックで落ちるなどの不具合が起きる (issue #1644)
+; 同梱する DLL との対応は electron-builder/vcredist-min-version.test.js で確認している
+!define VCREDIST_MIN_MINOR 50
+
 !macro customInstall
   ; --updated引数のチェック
   ${GetParameters} $R0
@@ -31,14 +37,17 @@ LangString failed_download 1041 "警告: Microsoft から最新の Visual C++ �
   ${IfNot} ${Errors}
     DetailPrint "Update mode: Checking Visual C++ Redistributable status..."
     ReadRegStr $2 HKLM "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Version"
+    ; 値がなければ空文字になり、数値の比較では 0 として扱われる
+    ReadRegDWORD $3 HKLM "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Minor"
     ${If} $2 != ""
+    ${AndIf} $3 >= ${VCREDIST_MIN_MINOR}
       DetailPrint "Visual C++ Redistributable is already installed (Version: $2). Skipping download and installation."
       Goto vcredist_skip
     ${EndIf}
   ${EndIf}
   
   ; vc_redistのインストール処理
-  DetailPrint "Visual C++ Redistributable not found. Downloading and installing..."
+  DetailPrint "Downloading and installing Visual C++ Redistributable..."
   NSISdl::download https://aka.ms/vc14/vc_redist.x64.exe "$INSTDIR\vc_redist.x64.exe"  
 
   ${If} ${FileExists} `$INSTDIR\vc_redist.x64.exe`
