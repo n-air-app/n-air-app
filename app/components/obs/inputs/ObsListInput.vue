@@ -9,11 +9,25 @@
       <label>{{ value.description }}</label>
     </div>
     <div class="input-wrapper">
+      <input
+        v-if="value.editable"
+        type="text"
+        :value="value.value"
+        :disabled="value.enabled === false"
+        :list="`${testingAnchor}/options`"
+        @input="onEditableInput"
+      />
+      <datalist v-if="value.editable" :id="`${testingAnchor}/options`">
+        <option v-for="option in selectableOptions" :key="String(option.value)" :value="String(option.value)">
+          {{ option.description }}
+        </option>
+      </datalist>
       <dropdown
+        v-else
         :data-test="testingAnchor"
         :value="currentValue"
         :disabled="value.enabled === false"
-        :options="value.options"
+        :options="selectableOptions"
         label="description"
         track-by="value"
         :placeholder="placeholder || $t('settings.listPlaceholder')"

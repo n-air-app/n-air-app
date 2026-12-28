@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "name": "ndi",
+  "repository": "https://github.com/DistroAV/DistroAV",
+  "revision": "120d4214039d28f8a2e013a74cc7064106b0a6b7",
+  "source": "repository",
+  "module": "obs-ndi",
+  "target": "obs_official_ndi",
+  "files": [
+    "LICENSE",
+    "src/plugin-main.cpp", "src/plugin-main.h", "src/plugin-support.h",
+    "src/obs-ndi-source.cpp", "src/obs-ndi-output.cpp", "src/obs-ndi-filter.cpp", "src/premultiplied-alpha-filter.cpp",
+    "lib/ndi/Processing.NDI.compat.h", "lib/ndi/Processing.NDI.deprecated.h",
+    "lib/ndi/Processing.NDI.DynamicLoad.h", "lib/ndi/Processing.NDI.Find.h",
+    "lib/ndi/Processing.NDI.FrameSync.h", "lib/ndi/Processing.NDI.Lib.cplusplus.h",
+    "lib/ndi/Processing.NDI.Lib.h", "lib/ndi/Processing.NDI.Recv.ex.h",
+    "lib/ndi/Processing.NDI.Recv.h", "lib/ndi/Processing.NDI.Routing.h",
+    "lib/ndi/Processing.NDI.Send.h", "lib/ndi/Processing.NDI.structs.h", "lib/ndi/Processing.NDI.utilities.h",
+    "data/locale/ca-ES.ini", "data/locale/de-DE.ini", "data/locale/en-US.ini",
+    "data/locale/es-ES.ini", "data/locale/fr-FR.ini", "data/locale/ko-KR.ini",
+    "data/locale/ro-RO.ini", "data/locale/ru-RU.ini", "data/locale/uk-UA.ini", "data/locale/zh-CN.ini"
+  ],
+  "units": [
+    "src/plugin-main.cpp",
+    "src/obs-ndi-source.cpp",
+    "src/obs-ndi-output.cpp",
+    "src/obs-ndi-filter.cpp",
+    "src/premultiplied-alpha-filter.cpp"
+  ]
+}

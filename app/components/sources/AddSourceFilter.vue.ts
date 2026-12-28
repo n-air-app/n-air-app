@@ -31,11 +31,13 @@ export default defineComponent({
     },
 
     done(): void {
+      const type = this.form.type.value;
+      if (!type) return;
       const name = this.form.name.value;
       this.error = this.validateName(name);
       if (this.error) return;
 
-      SourceFiltersService.instance().add(this.sourceId, this.form.type.value, name);
+      SourceFiltersService.instance().add(this.sourceId, type, name);
       SourceFiltersService.instance().showSourceFilters(this.sourceId, name);
     },
 
@@ -54,7 +56,8 @@ export default defineComponent({
     setTypeAsName(): void {
       const name = this.availableTypes.find(({ type }: { type: string }) => {
         return type === this.form.type.value;
-      })!.description;
+      })?.description;
+      if (!name) return;
       this.form.name.value = SourceFiltersService.instance().suggestName(this.sourceId, name);
     },
   },

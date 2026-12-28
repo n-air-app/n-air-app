@@ -14,7 +14,7 @@ jest.mock('@electron/remote', () => ({
   getCurrentWindow: () => mockElectronWindow,
   BrowserWindow: { fromId: () => mockElectronWindow },
 }));
-jest.mock('../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   NodeObs: {
     OBS_content_createDisplay: jest.fn(),
     OBS_content_createSourcePreviewDisplay: jest.fn(),
@@ -161,7 +161,7 @@ describe('VideoService OBSラッパー エラー格下げ', () => {
   }
 
   test('moveOBSDisplayが"Invalid key"エラーを投げてもwarnとして格下げされ伝播しない', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_moveDisplay.mockImplementation(() => {
@@ -178,7 +178,7 @@ describe('VideoService OBSラッパー エラー格下げ', () => {
   });
 
   test('destroyOBSDisplayが"Failed to find key"エラーを投げてもwarnとして格下げされ伝播しない', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_destroyDisplay.mockImplementation(() => {
@@ -195,7 +195,7 @@ describe('VideoService OBSラッパー エラー格下げ', () => {
   });
 
   test('setOBSDisplayShouldDrawUIが"Invalid key"エラーを投げてもwarnとして格下げされ伝播しない（一般化した正規表現の確認）', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_setShouldDrawUI.mockImplementation(() => {
@@ -208,7 +208,7 @@ describe('VideoService OBSラッパー エラー格下げ', () => {
   });
 
   test('既知でないエラーはmoveOBSDisplayから再スローされる', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_moveDisplay.mockImplementation(() => {
@@ -232,7 +232,7 @@ describe('VideoService OBSラッパー IPC切断検知（#1380）', () => {
   }
 
   test('moveOBSDisplayがIPC切断エラーを投げるとnotifyIpcLostが呼ばれ再スローされない', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance, obsIpcHealthService } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_moveDisplay.mockImplementation(() => {
@@ -244,7 +244,7 @@ describe('VideoService OBSラッパー IPC切断検知（#1380）', () => {
   });
 
   test('destroyOBSDisplayが"Lost IPC Connection"を投げるとnotifyIpcLostが呼ばれる', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance, obsIpcHealthService } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_destroyDisplay.mockImplementation(() => {
@@ -256,7 +256,7 @@ describe('VideoService OBSラッパー IPC切断検知（#1380）', () => {
   });
 
   test('getOBSDisplayPreviewOffsetがIPC切断エラーを投げるとfallback値が返る', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance, obsIpcHealthService } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_getDisplayPreviewOffset.mockImplementation(() => {
@@ -270,7 +270,7 @@ describe('VideoService OBSラッパー IPC切断検知（#1380）', () => {
   });
 
   test('setOBSDisplayDrawGuideLinesがIPC切断エラーを投げるとnotifyIpcLostが呼ばれる', () => {
-    const obsApi = require('../../obs-api');
+    const obsApi = require('obs/api');
     const { instance, obsIpcHealthService } = setupVideoService();
 
     obsApi.NodeObs.OBS_content_setDrawGuideLines.mockImplementation(() => {

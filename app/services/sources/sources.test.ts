@@ -49,11 +49,11 @@ jest.mock('util/sentry-report', () => ({
   },
 }));
 
-// OBS ネイティブモジュールのモック（sources.ts は '../../../obs-api' で import している）
+// OBS ネイティブモジュールのモック（sources.ts は 'obs/api' で import している）
 const mockCreate = jest.fn();
 const mockGetVideoDevices = jest.fn().mockReturnValue([]);
 const mockInputTypes = jest.fn().mockReturnValue([]);
-jest.mock('../../../obs-api', () => ({
+jest.mock('obs/api', () => ({
   InputFactory: {
     create: (...args: any[]) => mockCreate(...args),
     types: () => mockInputTypes(),
@@ -209,6 +209,22 @@ describe('createSource', () => {
   });
 });
 
+describe('getAvailableSourcesTypesList', () => {
+  test.each([
+    { filename: 'obs-plugin-load.log', data: '' },
+    { filename: 'obs-plugin-load.log', data: "LoadLibrary failed for 'C:/obs-plugins/64bit/nair-rtvc-source.dll': (null) (5)" },
+  ])('ボイスチェンジャーが使えない場合も追加可能なソースを返す: %p', (log) => {
+    setup();
+    mockInputTypes.mockReturnValue(['image_source', 'ffmpeg_source', 'text_gdiplus']);
+    mockGetLatestObsLog.mockReturnValue(log);
+    const { SourcesService } = require('./sources');
+    const types = SourcesService.instance().getAvailableSourcesTypesList();
+    expect(types.map((type: { value: string }) => type.value)).toEqual(expect.arrayContaining([
+      'image_source', 'ffmpeg_source', 'text_gdiplus', 'scene',
+    ]));
+  });
+});
+
 describe('removeSource', () => {
   function setupRemoveSourceInstance(sourceOverrides: any = {}) {
     setup();
@@ -331,7 +347,7 @@ describe('removeSource', () => {
 
   test('channel が設定されたソースで setOutputSource が throw しても REMOVE_SOURCE まで到達する', () => {
     const { instance } = setupRemoveSourceInstance({ channel: 1 });
-    const obs = require('../../../obs-api');
+    const obs = require('obs/api');
     obs.Global.setOutputSource.mockImplementation(() => {
       throw new Error('Failed to make IPC call, verify IPC status.');
     });
@@ -459,7 +475,40 @@ describe('fixSourceSettings', () => {
     instance.fixSourceSettings();
 
     expect(webcam.updateSettings).not.toHaveBeenCalled();
-    expect(webcam.getPropertiesFormData).toHaveBeenCalled();
+    expect(webcam.getPropertiesFormData).not.toHaveBeenCalled();
+    expect(mockGetVideoDevices).not.toHaveBeenCalled();
+  });
+
+  test('未設定カメラだけ補完し、設定済みカメラのプロパティは取得しない', () => {
+    setup();
+    mockGetVideoDevices.mockReturnValue([{ id: 'video_device_0', name: 'Webcam' }]);
+    const { SourcesService } = require('./sources');
+    const instance = SourcesService.instance();
+    const configured = createFakeWebcam('existing_device_id');
+    const missing = createFakeWebcam('');
+    const unset = createFakeWebcam(undefined);
+    instance.getSourcesByType = jest.fn().mockReturnValue([configured, missing, unset]);
+
+    instance.fixSourceSettings();
+
+    expect(mockGetVideoDevices).toHaveBeenCalledTimes(1);
+    expect(configured.updateSettings).not.toHaveBeenCalled();
+    expect(configured.getPropertiesFormData).not.toHaveBeenCalled();
+    for (const webcam of [missing, unset]) {
+      expect(webcam.updateSettings).toHaveBeenCalledWith({ video_device_id: 'video_device_0' });
+      expect(webcam.getPropertiesFormData).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('カメラがない場合はデバイスを列挙しない', () => {
+    setup();
+    const { SourcesService } = require('./sources');
+    const instance = SourcesService.instance();
+    instance.getSourcesByType = jest.fn().mockReturnValue([]);
+
+    instance.fixSourceSettings();
+
+    expect(mockGetVideoDevices).not.toHaveBeenCalled();
   });
 
   test('デバイスが1つも無い場合は何もしない', () => {

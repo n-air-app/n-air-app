@@ -1,3 +1,4 @@
+import { decodeBridgeReferences, encodeBridgeReferences } from 'obs/reference-rpc';
 import { toRaw } from 'vue';
 import { Module, Store } from 'vuex';
 
@@ -88,7 +89,7 @@ function registerMutation(
     value(...args: any[]) {
       const constructorArgs = this['_constructorArgs'];
       const store = StatefulService.getStore();
-      const rawArgs = args.map(deepToRaw);
+      const rawArgs = decodeBridgeReferences(deepToRaw(encodeBridgeReferences(args)));
       store.commit(mutationName, {
         args: rawArgs,
         constructorArgs,

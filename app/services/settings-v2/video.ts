@@ -1,9 +1,9 @@
 import debounce from 'lodash/debounce';
+import { EColorSpace, EFPSType, ERangeType, EScaleType, EVideoFormat, IVideo, IVideoInfo, Video, VideoFactory } from 'obs/api';
 import { Subject } from 'rxjs';
 import { getKeys } from 'util/getKeys';
 import { markObsOp } from 'util/sentry-obs-breadcrumb';
 
-import { EColorSpace, EFPSType, ERangeType, EScaleType, EVideoFormat, IVideo, IVideoInfo, Video, VideoFactory } from '../../../obs-api';
 import { mutation, StatefulService } from '../core/stateful-service';
 
 /**
@@ -266,7 +266,10 @@ export class VideoSettingsService extends StatefulService<IVideoSetting> {
     this.contexts[display] = VideoFactory.create();
     this.migrateSettings(display);
 
-    this.contexts[display]!.video = this.state[display]!;
+    // migrateSettings が適用・読み戻した設定は再適用しない（libobs の映像リセットを避ける）。
+    if (!isVideoInfoEqual(this.contexts[display]!.video, this.state[display])) {
+      this.contexts[display]!.video = this.state[display]!;
+    }
     this.contexts[display]!.legacySettings = this.state[display]!;
     Video.video = this.state.horizontal!;
     Video.legacySettings = this.state.horizontal!;

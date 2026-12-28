@@ -86,6 +86,7 @@ exports[`filterKeyDescriptions 1`] = `
                 ],
                 "values": [
                   "obs_x264",
+                  "x264",
                 ],
               },
               {

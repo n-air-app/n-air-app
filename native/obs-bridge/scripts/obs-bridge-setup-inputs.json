@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "json": {
+    "file": "json-3.10.3.hpp",
+    "url": "https://raw.githubusercontent.com/nlohmann/json/aa0e847e5b57a00696bdcb6a834b927231b81613/single_include/nlohmann/json.hpp",
+    "sha256": "bac28658a4c9410faa55960a70c1ac541e8a51bbaae57dc395e23ca5abd3159a",
+    "bytes": 982475
+  },
+  "node": {
+    "minimumVersion": "24.14.0",
+    "supportedMajors": [24, 26],
+    "sdkVersion": "24.22.1",
+    "distribution": "https://nodejs.org/dist"
+  }
+}

@@ -3,6 +3,8 @@ import { createSetupFunction } from 'util/test-setup';
 
 import type { TranscriptionSourceService as TranscriptionSourceServiceType } from './transcription-source';
 
+jest.mock('services/i18n', () => ({ $t: (key: string) => key }));
+
 const setup = createSetupFunction({
   state: {},
   injectee: {
@@ -52,6 +54,26 @@ function prepare(activeScene: unknown = null) {
 }
 
 describe('TranscriptionSourceService', () => {
+  it('creates file-backed text with manager settings and matching scene placement', () => {
+    const createSource = jest_fn().mockReturnValue({ sourceId: 'transcription' });
+    setup({ injectee: { SourcesService: { createSource } } });
+    const { TranscriptionSourceService } = require('./transcription-source');
+    const result = TranscriptionSourceService.instance().createTextTranscriptionSourceAndOption(
+      '文字起こし', { propertiesManagerSettings: { retained: true } }, 4,
+    );
+    expect(createSource).toHaveBeenCalledWith('文字起こし', 'text_gdiplus', expect.objectContaining({
+      read_from_file: true, file: '/fake/transcription.txt', chatlog: true,
+      chatlog_lines: 4, extents_cx: 1600, extents_cy: 384,
+      font: { face: 'Arial', style: '', size: 64, flags: 0 },
+    }), {
+      propertiesManager: 'text_transcription', propertiesManagerSettings: { retained: true },
+    });
+    expect(result.options.initialTransform).toEqual({
+      position: { x: 160, y: 656 }, scale: { x: 1, y: 1 },
+    });
+    expect(result.forceSkipProperties).toBe(true);
+  });
+
   describe('getTranscriptionItemsInActiveScene', () => {
     it('activeScene が null のとき空配列を返す（クラッシュしない）', () => {
       const instance = prepare(null);

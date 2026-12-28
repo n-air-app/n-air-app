@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "name": "motion",
+  "repository": "https://github.com/CatxFish/motion-effect",
+  "revision": "567c8a229babf82adaf4067a78a55a3155a854f2",
+  "source": "repository",
+  "module": "motion-transition",
+  "target": "obs_official_motion",
+  "units": [
+    "helper.c",
+    "motion-transition.c"
+  ],
+  "files": [
+    "LICENSE",
+    "data/locale/en-US.ini",
+    "data/locale/zh-TW.ini",
+    "helper.c",
+    "helper.h",
+    "motion-transition.c"
+  ]
+}

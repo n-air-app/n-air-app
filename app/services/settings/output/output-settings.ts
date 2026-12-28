@@ -1,3 +1,4 @@
+import { IObsListInput } from 'components/obs/inputs/ObsInput';
 import { Inject } from 'services/core/injector';
 import { Service } from 'services/core/service';
 import { ISettingsSubCategory, SettingsService } from 'services/settings';
@@ -130,6 +131,7 @@ const simpleEncoderToAnvancedEncoderMap: Dictionary<EObsAdvancedEncoder> = {
   [EObsSimpleEncoder.nvenc]: EObsAdvancedEncoder.ffmpeg_nvenc,
   [EObsSimpleEncoder.jim_nvenc]: EObsAdvancedEncoder.jim_nvenc,
   [EObsSimpleEncoder.amd]: EObsAdvancedEncoder.amd_amf_h264,
+  [EEncoderFamily.obs_nvenc_h264_tex]: EObsAdvancedEncoder.obs_nvenc_h264_tex,
 };
 
 /**
@@ -149,7 +151,7 @@ function simpleEncoderToAdvancedEncoder(encoder: EEncoderFamily) {
 }
 
 export function obsEncoderToEncoderFamily(
-  obsEncoder: EObsAdvancedEncoder | EObsSimpleEncoder,
+  obsEncoder: string,
 ): EEncoderFamily {
   switch (obsEncoder) {
     case EObsAdvancedEncoder.obs_x264:
@@ -158,19 +160,48 @@ export function obsEncoderToEncoderFamily(
       return EEncoderFamily.x264;
     case EObsSimpleEncoder.qsv:
     case EObsAdvancedEncoder.obs_qsv11:
+    case 'obs_qsv11_v2':
+    case 'obs_qsv11_av1':
+    case 'obs_qsv11_hevc':
+    case 'qsv_av1':
       return EEncoderFamily.qsv;
     case EObsSimpleEncoder.nvenc:
     case EObsAdvancedEncoder.ffmpeg_nvenc:
+    case 'ffmpeg_hevc_nvenc':
       return EEncoderFamily.nvenc;
     case EObsAdvancedEncoder.jim_nvenc:
+    case 'jim_hevc_nvenc':
+    case 'jim_av1_nvenc':
+    case 'nvenc_hevc':
+    case 'nvenc_av1':
       return EEncoderFamily.jim_nvenc;
     case EObsAdvancedEncoder.obs_nvenc_h264_tex:
       return EEncoderFamily.obs_nvenc_h264_tex;
     case EObsSimpleEncoder.amd:
     case EObsAdvancedEncoder.amd_amf_h264:
+    case 'h264_texture_amf':
+    case 'h265_texture_amf':
+    case 'av1_texture_amf':
+    case 'amd_hevc':
+    case 'amd_av1':
       return EEncoderFamily.amd;
     default:
       return EEncoderFamily.x264;
+  }
+}
+
+function presetFields(encoder: EEncoderFamily, simple: boolean): string[] {
+  switch (encoder) {
+    case EEncoderFamily.amd:
+      return simple ? ['AMDPreset'] : ['QualityPreset', 'preset'];
+    case EEncoderFamily.qsv:
+      return simple ? ['QSVPreset'] : ['target_usage'];
+    case EEncoderFamily.nvenc:
+    case EEncoderFamily.jim_nvenc:
+    case EEncoderFamily.obs_nvenc_h264_tex:
+      return simple ? ['NVENCPreset2', 'NVENCPreset'] : ['preset2', 'preset'];
+    default:
+      return simple ? ['Preset'] : ['preset'];
   }
 }
 
@@ -234,23 +265,10 @@ export class OutputSettingsService extends Service {
           'StreamEncoder',
         ) as EObsAdvancedEncoder),
     ) as EEncoderFamily;
-    let preset: string;
-
-    if (encoder === 'amd') {
-      // The settings for AMD also have a Preset field but it's not what we need
-      preset = [
-        this.settingsService.findValidListValue(output, 'Streaming', 'QualityPreset'),
-        this.settingsService.findValidListValue(output, 'Streaming', 'AMDPreset'),
-      ].find((item) => item !== undefined) ?? '';
-    } else {
-      preset = [
-        this.settingsService.findValidListValue(output, 'Streaming', 'preset'),
-        this.settingsService.findValidListValue(output, 'Streaming', 'Preset'),
-        this.settingsService.findValidListValue(output, 'Streaming', 'NVENCPreset'),
-        this.settingsService.findValidListValue(output, 'Streaming', 'QSVPreset'),
-        this.settingsService.findValidListValue(output, 'Streaming', 'target_usage'),
-      ].find((item) => item !== undefined) ?? '';
-    }
+    const simple = this.settingsService.findSettingValue(output, 'Untitled', 'Mode') === 'Simple';
+    const preset = presetFields(encoder, simple)
+      .map(key => this.settingsService.findValidListValue(output, 'Streaming', key))
+      .find(item => item !== undefined && item !== '') ?? '';
 
     const bitrate: number = (this.settingsService.findSettingValue(output, 'Streaming', 'bitrate') as number)
       || (this.settingsService.findSettingValue(output, 'Streaming', 'VBitrate') as number);
@@ -395,7 +413,7 @@ export class OutputSettingsService extends Service {
         this.settingsService.setSettingValue(
           'Output',
           'StreamEncoder',
-          simpleEncoderToAdvancedEncoder(settingsPatch.encoder),
+          settingsPatch.encoder,
         );
       }
     }
@@ -407,17 +425,21 @@ export class OutputSettingsService extends Service {
     }
 
     if (settingsPatch.preset) {
-      this.settingsService.setSettingValue(
-        'Output',
-        encoderFieldsMap[encoder].preset,
-        settingsPatch.preset,
-      );
+      // Refresh after changing Encoder: the new schema may expose preset2 or
+      // the legacy supplier field. Never create a key absent from the form.
+      const output = this.settingsService.getSettingsFormData('Output');
+      const key = presetFields(encoder, currentSettings.mode === 'Simple')
+        .find(field => {
+          const setting = this.settingsService.findSetting(output, 'Streaming', field) as IObsListInput<string> | undefined;
+          return setting?.options?.some(option => option.value === settingsPatch.preset);
+        });
+      if (key) this.settingsService.setSettingValue('Output', key, settingsPatch.preset);
     }
 
     if (settingsPatch.encoderOptions !== undefined && encoder === 'x264') {
       this.settingsService.setSettingValue(
         'Output',
-        encoderFieldsMap[encoder].encoderOptions,
+        currentSettings.mode === 'Simple' ? 'x264Settings' : encoderFieldsMap[encoder].encoderOptions,
         settingsPatch.encoderOptions,
       );
     }
@@ -456,7 +478,7 @@ export class OutputSettingsService extends Service {
       this.settingsService.setSettingValue(
         'Output',
         'RecEncoder',
-        simpleEncoderToAdvancedEncoder(settingsPatch.encoder),
+        mode === 'Simple' ? settingsPatch.encoder : simpleEncoderToAdvancedEncoder(settingsPatch.encoder),
       );
     }
 

@@ -3,11 +3,11 @@ import path from 'path';
 
 import * as remote from '@electron/remote';
 import { IObsListInput, TObsFormData, TObsValue } from 'components/obs/inputs/ObsInput';
-import * as fi from 'node-fontinfo';
-import { EFontStyle } from 'obs-studio-node';
+import { EFontStyle } from 'obs/compatibility-values';
 import { Inject } from 'services/core/injector';
 import { FontLibraryService } from 'services/font-library';
 import { $t } from 'services/i18n';
+import * as fi from 'util/font-info';
 
 import { PropertiesManager } from './properties-manager';
 

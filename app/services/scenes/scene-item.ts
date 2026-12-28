@@ -1,5 +1,6 @@
 import { TObsFormData } from 'components/obs/inputs/ObsInput';
 import merge from 'lodash/merge';
+import * as obs from 'obs/api';
 import { TDisplayType, VideoSettingsService } from 'services/settings-v2';
 import { ISource, SourcesService, TSourceType } from 'services/sources';
 import { VideoService } from 'services/video';
@@ -8,7 +9,6 @@ import { CenteringAxis, ScalableRectangle } from 'util/ScalableRectangle';
 import { assertObsObjectDefined } from 'util/sentry-obs-breadcrumb';
 import { toRaw } from 'vue';
 
-import * as obs from '../../../obs-api';
 import { Inject, mutation, ServiceHelper } from '../core';
 import Utils from '../utils';
 
@@ -16,7 +16,6 @@ import {
   IPartialSettings,
   IPartialTransform,
   ISceneItem,
-  ISceneItemInfo,
   ISceneItemSettings,
   ITransform,
   Scene,
@@ -25,7 +24,7 @@ import {
 import { SceneItemNode } from './scene-node';
 import { TSceneNodeType } from './scenes';
 
-export { EBlendingMethod, EBlendingMode, EScaleType } from '../../../obs-api';
+export { EBlendingMethod, EBlendingMode, EScaleType } from 'obs/api';
 
 /**
  * A SceneItem is a source that contains
@@ -179,7 +178,7 @@ export class SceneItem extends SceneItemNode {
         // value between 0 and 360.
         const effectiveRotation = ((newSettings.transform.rotation % 360) + 360) % 360;
 
-        this.getObsSceneItem().rotation = effectiveRotation;
+        obsSceneItem.rotation = effectiveRotation;
         changed.transform.rotation = effectiveRotation;
       }
     }
@@ -191,23 +190,23 @@ export class SceneItem extends SceneItemNode {
     }
 
     if (changed.visible !== undefined) {
-      this.getObsSceneItem().visible = newSettings.visible;
+      obsSceneItem.visible = newSettings.visible;
     }
 
     if (changed.scaleFilter !== undefined) {
-      this.getObsSceneItem().scaleFilter = newSettings.scaleFilter;
+      obsSceneItem.scaleFilter = newSettings.scaleFilter;
     }
 
     if (changed.blendingMode !== undefined) {
-      this.getObsSceneItem().blendingMode = newSettings.blendingMode;
+      obsSceneItem.blendingMode = newSettings.blendingMode;
     }
 
     if (changed.blendingMethod !== undefined) {
-      this.getObsSceneItem().blendingMethod = newSettings.blendingMethod;
+      obsSceneItem.blendingMethod = newSettings.blendingMethod;
     }
 
     if (changed.output !== undefined) {
-      this.getObsSceneItem().video = toRaw(newSettings.output) as obs.IVideo;
+      obsSceneItem.video = toRaw(newSettings.output) as obs.IVideo;
     }
 
     this.UPDATE({ sceneItemId: this.sceneItemId, ...changed });
@@ -261,35 +260,6 @@ export class SceneItem extends SceneItemNode {
       scaleFilter,
       blendingMode,
       blendingMethod,
-    });
-  }
-
-  loadItemAttributes(customSceneItem: ISceneItemInfo) {
-    const visible = customSceneItem.visible;
-    const position = { x: customSceneItem.x, y: customSceneItem.y };
-    const crop = customSceneItem.crop;
-
-    const display = 'horizontal';
-    const context = this.videoSettingsService.contexts.horizontal;
-    const obsSceneItem = this.getObsSceneItem();
-    if (context) obsSceneItem.video = context;
-
-    this.UPDATE({
-      sceneItemId: this.sceneItemId,
-      transform: {
-        scale: { x: customSceneItem.scaleX, y: customSceneItem.scaleY },
-        rotation: customSceneItem.rotation,
-        position,
-        crop,
-      },
-      visible,
-      locked: !!customSceneItem.locked,
-      scaleFilter: customSceneItem.scaleFilter,
-      blendingMode: customSceneItem.blendingMode,
-      blendingMethod: customSceneItem.blendingMethod,
-      display,
-      output: context ?? undefined,
-      position: obsSceneItem.position,
     });
   }
 

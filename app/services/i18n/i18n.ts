@@ -3,14 +3,13 @@ import * as path from 'path';
 
 import * as remote from '@electron/remote';
 import { IObsListInput, TObsFormData } from 'components/obs/inputs/ObsInput';
+import * as obs from 'obs/api';
 import { AppService } from 'services/app';
 import { Inject } from 'services/core/injector';
 import { PersistentStatefulService } from 'services/core/persistent-stateful-service';
 import { mutation } from 'services/core/stateful-service';
 import { FileManagerService } from 'services/file-manager';
 import { type VueI18n } from 'vue-i18n';
-
-import * as obs from '../../../obs-api';
 
 import { I18nServiceApi } from './i18n-api';
 

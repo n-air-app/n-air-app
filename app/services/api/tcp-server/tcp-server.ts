@@ -4,6 +4,7 @@ import { EventEmitter } from 'events';
 import os from 'os';
 
 import * as remote from '@electron/remote';
+import { encodeBridgeReferences } from 'obs/reference-rpc';
 import {
   E_JSON_RPC_ERROR,
   IJsonRpcEvent,
@@ -590,7 +591,9 @@ export class TcpServerService
 
     // unhandled exceptions completely destroy Rx.Observable subscription
     try {
-      client.socket.write(`${JSON.stringify(response)}\n`);
+      // 応答やイベントには OBS オブジェクト（シーンアイテムの output など）が含まれうる。
+      // そのまま JSON にするとセッションやバックエンドのパスなどの内部状態まで外部に出るので、参照に置き換える
+      client.socket.write(`${JSON.stringify(encodeBridgeReferences(response))}\n`);
     } catch (e) {
       // probably the client has been silently disconnected
       console.info('unable to send response', response, e);

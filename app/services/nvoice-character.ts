@@ -50,19 +50,13 @@ export class NVoiceCharacterService extends StatefulService<INVoiceCharacterSour
     });
     this.sourcesService.sourceUpdated.subscribe((sourceModel) => {
       if (sourceModel.propertiesManagerType === 'nvoice-character') {
-        if (sourceModel.propertiesManagerType === 'nvoice-character') {
-          if (!this.state.characterSources[sourceModel.sourceId]) {
-            const source = this.sourcesService.getSource(sourceModel.sourceId)!;
-            this.ADD_CHARACTER_SOURCE({
-              sourceId: sourceModel.sourceId,
-              type: source.getPropertiesManagerSettings().nVoiceCharacterType,
-            });
-          }
-        } else {
-          if (this.state.characterSources[sourceModel.sourceId]) {
-            this.REMOVE_CHARACTER_SOURCE(sourceModel.sourceId);
-          }
-        }
+        const source = this.sourcesService.getSource(sourceModel.sourceId)!;
+        this.ADD_CHARACTER_SOURCE({
+          sourceId: sourceModel.sourceId,
+          type: source.getPropertiesManagerSettings().nVoiceCharacterType,
+        });
+      } else if (this.state.characterSources[sourceModel.sourceId]) {
+        this.REMOVE_CHARACTER_SOURCE(sourceModel.sourceId);
       }
     });
     this.sourcesService.sourceRemoved.subscribe((sourceModel) => {
@@ -79,7 +73,6 @@ export class NVoiceCharacterService extends StatefulService<INVoiceCharacterSour
     for (const sourceId of Object.keys(this.state.characterSources)) {
       const source = this.sourcesService.getSource(sourceId)!;
       const type = source.getPropertiesManagerSettings().nVoiceCharacterType;
-      const url = this.getUrl(type, port);
       // URLを更新する
       (
         this.sourcesService.propertiesManagers[sourceId].manager as NVoiceCharacterManager

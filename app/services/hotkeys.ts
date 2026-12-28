@@ -1,9 +1,10 @@
 import { $t } from 'services/i18n';
-import { KeyListenerService } from 'services/key-listener';
+import { KeyListenerService, TKeyEventType } from 'services/key-listener';
 import { ScenesService } from 'services/scenes';
 import { isNoAudioPropertiesManagerType, SourcesService } from 'services/sources';
 import { StreamingService } from 'services/streaming';
 import { TransitionsService } from 'services/transitions';
+import { getKeyBindingIdentity } from 'util/key-binding-identity';
 
 import { Inject, mutation, ServiceHelper, StatefulService } from './core';
 import { CustomizationService } from './customization';
@@ -485,42 +486,40 @@ export class HotkeysService extends StatefulService<IHotkeysServiceState> {
   bindHotkeys() {
     this.unregisterAll();
 
-    // Node-libuiohook does not support binding multiple callbacks to
-    // a single key event, so we have to group them by binding
+    // The Windows addon registers one callback per key event,
+    // so group hotkey actions by binding.
 
-    const downBindingMap = new Map<string, Hotkey[]>();
-    const upBindingMap = new Map<string, Hotkey[]>();
+    const bindingMap = new Map<string, {
+      binding: IBinding;
+      eventType: TKeyEventType;
+      hotkeys: Hotkey[];
+    }>();
+    const eventTypes: TKeyEventType[] = ['registerKeydown', 'registerKeyup'];
 
     this.getHotkeys().forEach((hotkey) => {
       hotkey.bindings.forEach((binding) => {
-        const downHotkeys = downBindingMap.get(JSON.stringify(binding)) || [];
-        const upHotkeys = upBindingMap.get(JSON.stringify(binding)) || [];
-
-        if (hotkey.action.downHandler) downHotkeys.push(hotkey);
-        if (hotkey.action.upHandler) upHotkeys.push(hotkey);
-
-        downBindingMap.set(JSON.stringify(binding), downHotkeys);
-        upBindingMap.set(JSON.stringify(binding), upHotkeys);
+        eventTypes.forEach((eventType) => {
+          const identity = getKeyBindingIdentity(binding, eventType);
+          let group = bindingMap.get(identity);
+          if (!group) {
+            group = { binding, eventType, hotkeys: [] };
+            bindingMap.set(identity, group);
+          }
+          const handler = eventType === 'registerKeydown'
+            ? hotkey.action.downHandler : hotkey.action.upHandler;
+          if (handler) group.hotkeys.push(hotkey);
+        });
       });
     });
 
-    downBindingMap.forEach((hotkeys, bindingStr) => {
-      const binding = JSON.parse(bindingStr);
-
+    bindingMap.forEach(({ binding, eventType, hotkeys }) => {
       this.keyListenerService.register({
         ...binding,
-        eventType: 'registerKeydown',
-        callback: () => hotkeys.forEach((hotkey) => hotkey.action.downHandler!()),
-      });
-    });
-
-    upBindingMap.forEach((hotkeys, bindingStr) => {
-      const binding = JSON.parse(bindingStr);
-
-      this.keyListenerService.register({
-        ...binding,
-        eventType: 'registerKeyup',
-        callback: () => hotkeys.forEach((hotkey) => hotkey.action.upHandler!()),
+        eventType,
+        callback: () => hotkeys.forEach((hotkey) => {
+          if (eventType === 'registerKeydown') hotkey.action.downHandler!();
+          else hotkey.action.upHandler!();
+        }),
       });
     });
   }

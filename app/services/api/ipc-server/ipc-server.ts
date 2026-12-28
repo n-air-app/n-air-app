@@ -1,4 +1,5 @@
 import electron from 'electron';
+import { encodeBridgeReferences } from 'obs/reference-rpc';
 import { Subscription } from 'rxjs';
 import { InternalApiService } from 'services/api/internal-api';
 import { IJsonRpcEvent, IJsonRpcRequest, IJsonRpcResponse } from 'services/api/jsonrpc';
@@ -32,7 +33,7 @@ export class IpcServerService extends Service {
   listen() {
     this.requestHandler = (event: Electron.IpcRendererEvent, request: IJsonRpcRequest) => {
       const response: IJsonRpcResponse<any> = this.exec(request);
-      ipcRenderer.send('services-response', deepToRaw(response));
+      ipcRenderer.send('services-response', deepToRaw(encodeBridgeReferences(response)));
     };
     ipcRenderer.on('services-request', this.requestHandler);
     ipcRenderer.send('services-ready');
@@ -52,6 +53,6 @@ export class IpcServerService extends Service {
   }
 
   private sendEvent(event: IJsonRpcResponse<IJsonRpcEvent>) {
-    ipcRenderer.send('services-message', deepToRaw(event));
+    ipcRenderer.send('services-message', deepToRaw(encodeBridgeReferences(event)));
   }
 }

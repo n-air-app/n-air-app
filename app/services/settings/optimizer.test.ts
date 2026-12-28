@@ -214,6 +214,53 @@ test('SettingsKeyAccessor#optimizeInfo', () => {
 
 test.todo('Optimizer#getCurrentSettings');
 
+test.each(['jim_nvenc', 'nvenc'])('Optimizer persists and verifies NVENC settings: %s', (encoder) => {
+  let form: ISettingsSubCategory[] = [
+    { nameSubCategory: 'Untitled', parameters: [{ name: 'Mode', description: 'Mode', value: 'Simple' }] },
+    {
+      nameSubCategory: 'Streaming',
+      parameters: [
+        { name: 'StreamEncoder', description: 'Encoder', value: encoder },
+        { name: 'UseAdvanced', description: 'Advanced', value: true },
+        { name: 'NVENCPreset', description: 'Legacy preset', value: 'mq' },
+        { name: 'NVENCPreset2', description: 'Preset', value: '' },
+        { name: 'NVENCBFrames', description: 'B-frames', value: 2 },
+      ],
+    },
+  ];
+  const find = (data: ISettingsSubCategory[], sub: string, name: string) =>
+    data.find((group) => group.nameSubCategory === sub)?.parameters.find((item) => item.name === name);
+  const accessor = new SettingsKeyAccessor({
+    getSettingsFormData: () => structuredClone(form),
+    findSetting: find,
+    findSettingValue: (data, sub, name) => find(data, sub, name)?.value,
+    setSettings: (_category, data) => { form = structuredClone(data); },
+  });
+  const best: OptimizeSettings = {
+    outputMode: 'Simple',
+    encoder: encoder as EncoderFamily,
+    simpleUseAdvanced: true,
+    NVENCPreset2: 'p3',
+    NVENCBFrames: 0,
+  };
+  const optimizer = new Optimizer(accessor, best);
+  expect([...optimizer.getDifferenceFromCurrent(best)]).toContainEqual({ NVENCBFrames: 0 });
+  optimizer.optimize(best);
+  accessor.clearCache();
+  expect([...optimizer.getDifferenceFromCurrent(best)]).toEqual([]);
+  expect(find(form, 'Streaming', 'NVENCPreset2')?.value).toBe('p3');
+  expect(find(form, 'Streaming', 'NVENCBFrames')?.value).toBe(0);
+  expect(find(form, 'Streaming', 'NVENCPreset')?.value).toBe('mq');
+});
+
+test('official Simple x264 branch includes the CPU preset', () => {
+  const descriptions = [...iterateKeyDescriptions({
+    outputMode: 'Simple', encoder: EncoderFamily.simpleX264,
+    simpleUseAdvanced: true, encoderPreset: 'ultrafast',
+  }, AllKeyDescriptions)];
+  expect(descriptions.map((item) => item.setting)).toContain('Preset');
+});
+
 // Simple/Advanced 両方 x264 の状態から最適化して Simple の StreamEncoder が QSV になることを検証
 // setValues が Advanced 枝に降りて誤った設定先に書く二重降下バグの回帰防止
 test('Optimizer#optimize: Simple mode x264->qsv, Advanced side must not be touched', () => {

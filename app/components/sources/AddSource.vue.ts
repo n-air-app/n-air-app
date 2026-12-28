@@ -24,16 +24,26 @@ export default defineComponent({
     const sourceType = WindowsService.instance().getChildWindowQueryParams().sourceType as TSelectableSourceType;
     const sourceAddOptions = WindowsService.instance().getChildWindowQueryParams().sourceAddOptions as ISourceAddOptions;
     const nVoiceCharacterType: NVoiceCharacterType = sourceAddOptions.propertiesManagerSettings?.nVoiceCharacterType || 'near';
+    const nVoiceAvatarStyle = sourceAddOptions.propertiesManagerSettings?.nVoiceAvatarStyle || 'standing1';
+    const sourceTypes: Partial<Record<TSelectableSourceType, TSourceType>> = {
+      near: 'browser_source',
+      text_transcription: 'text_gdiplus',
+      ffmpeg_source_replay: 'ffmpeg_source',
+    };
 
     const sources = SourcesService.instance().getSources().filter((source) => {
       const comparison = {
-        type: sourceType as TSourceType,
-        propertiesManager: sourceAddOptions.propertiesManager!,
+        type: sourceTypes[sourceType] || sourceType as TSourceType,
+        propertiesManager: sourceType === 'text_transcription'
+          ? 'text_transcription' as const
+          : sourceType === 'ffmpeg_source_replay'
+            ? 'replay' as const
+            : sourceAddOptions.propertiesManager!,
       };
       return (
         source.isSameType(
           comparison.propertiesManager === 'nvoice-character'
-            ? { ...comparison, nVoiceCharacterType }
+            ? { ...comparison, nVoiceCharacterType, nVoiceAvatarStyle }
             : comparison,
         ) && source.sourceId !== ScenesService.instance().activeSceneId
       );
@@ -123,7 +133,11 @@ export default defineComponent({
         || sourceAddOptions.propertiesManager === 'nvoice-character'
       ) {
         const type: NVoiceCharacterType = sourceAddOptions.propertiesManagerSettings?.nVoiceCharacterType || 'near';
-        s = NVoiceCharacterService.instance().createNVoiceCharacterSource(type, this.name);
+        s = NVoiceCharacterService.instance().createNVoiceCharacterSource(
+          type,
+          this.name,
+          sourceAddOptions.propertiesManagerSettings?.nVoiceAvatarStyle,
+        );
       } else if (this.sourceType === 'text_transcription') {
         s = TranscriptionSourceService.instance().createTextTranscriptionSourceAndOption(
           this.name,

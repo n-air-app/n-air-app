@@ -1,12 +1,6 @@
-// This service handles listening to keypresses
-// with node-libuiohook.  This is a super simple
-// service, and really just serves to ensure that
-// the module is required properly and to define
-// a typed interface around it.
-
-import path from 'path';
-
-import * as remote from '@electron/remote';
+// Global key bindings use the Windows addon owned by the main process.
+import { getKeyBindingIdentity } from 'util/key-binding-identity';
+import { getWindowsNative, IWindowsKeyHook } from 'util/windows-native';
 
 import { Service } from './core/service';
 
@@ -24,23 +18,14 @@ export interface IKeyBinding {
   };
 }
 
-/**
- * Node libuiohook is a native addon for binding global hotkeys
- */
-interface INodeLibuiohook {
-  registerCallback(binding: IKeyBinding): boolean;
-  unregisterCallback(binding: IKeyBinding): void;
-  unregisterAllCallbacks(): void;
-}
-
 export class KeyListenerService extends Service {
-  private libuiohook: INodeLibuiohook;
+  private keyHook: IWindowsKeyHook;
 
   // key -> namepsace -> function
   bindings: Dictionary<Dictionary<IKeyBinding>> = {};
 
   init() {
-    this.libuiohook = remote.require(path.join(remote.app.getAppPath(), 'node_modules', 'node-libuiohook'));
+    this.keyHook = getWindowsNative();
   }
 
   unregisterAll(namespace = 'global') {
@@ -54,23 +39,24 @@ export class KeyListenerService extends Service {
   register(binding: IKeyBinding, namespace = 'global') {
     // An empty string is not valid
     if (!binding.key) return;
-    const keystr = this.getKeyString(binding);
+    const keystr = getKeyBindingIdentity(binding, binding.eventType);
 
     // If no other namespaces have bound this key, create a new key object
-    // and binding it with libuiohook.
+    // and bind it with the main-owned Windows addon.
     if (!this.bindings[keystr]) {
-      const success = this.libuiohook.registerCallback({
+      const namespaceBindings: Dictionary<IKeyBinding> = {};
+      const success = this.keyHook.registerCallback({
         ...binding,
         callback: () => {
-          Object.keys(this.bindings[keystr]).forEach((namespace) => {
-            this.bindings[keystr][namespace].callback?.();
+          Object.keys(namespaceBindings).forEach((namespace) => {
+            namespaceBindings[namespace]?.callback?.();
           });
         },
       });
 
       if (!success) return;
 
-      this.bindings[keystr] = {};
+      this.bindings[keystr] = namespaceBindings;
     }
 
     this.bindings[keystr][namespace] = binding;
@@ -79,23 +65,13 @@ export class KeyListenerService extends Service {
   }
 
   unregister(binding: IKeyBinding, namespace = 'global') {
-    const keystr = this.getKeyString(binding);
+    const keystr = getKeyBindingIdentity(binding, binding.eventType);
+    if (!this.bindings[keystr]) return;
     delete this.bindings[keystr][namespace];
 
-    // TODO: Node-libuiohook unbinding of individual keys does not work.
-    // When that is fixed, this can be uncommented for efficiency.
-
-    // if (Object.keys(this.bindings[keystr]).length === 0) {
-    //   delete this.bindings[keystr];
-    //   this.libuiohook.unregisterCallback(binding);
-    // }
-  }
-
-  // Returns a string used for fast lookup of this keybinding
-  private getKeyString(binding: IKeyBinding) {
-    return (
-      `${binding.key}-${binding.eventType}-${!!binding.modifiers.alt}-`
-      + `${!!binding.modifiers.ctrl}-${!!binding.modifiers.shift}-${!!binding.modifiers.meta}`
-    );
+    if (Object.keys(this.bindings[keystr]).length === 0) {
+      this.keyHook.unregisterCallback(binding);
+      delete this.bindings[keystr];
+    }
   }
 }

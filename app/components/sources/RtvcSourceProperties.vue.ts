@@ -4,6 +4,7 @@ import Dropdown from 'components/shared/Dropdown.vue';
 import Popper from 'components/shared/Popper.vue';
 import Slider from 'components/shared/Slider.vue';
 import SourceProperties from 'components/sources/SourceProperties.vue';
+import * as obs from 'obs/api';
 import { AudioService } from 'services/audio';
 import { $t } from 'services/i18n';
 import {
@@ -15,8 +16,6 @@ import {
 } from 'services/rtvcStateService';
 import { ScenesService } from 'services/scenes';
 import { defineComponent } from 'vue';
-
-import * as obs from '../../../obs-api';
 
 // for set param
 type SetParamKey =

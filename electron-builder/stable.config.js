@@ -1,7 +1,19 @@
 // @ts-check
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { extractFile } = require('@electron/asar');
+const { prepareBridgePackage, copyBridgePackage, assertPublicationReady } = require('../native/obs-bridge/scripts/obs-bridge-package');
+const { preparePrebuiltPackage } = require('../native/obs-bridge/scripts/obs-bridge-prebuilt.cjs');
+const { signBridgePackage } = require('./sign-bridge-package');
+const { sign, SIGN_EXTS } = require('./sign-with-cache');
+
+const backend = process.env.NAIR_OBS_BACKEND;
+if (backend && backend !== 'bridge') throw new Error('Only the official OBS bridge is supported');
+const bridgePackage = process.env.NAIR_OBS_BRIDGE_BUILD ? prepareBridgePackage() : preparePrebuiltPackage();
+const signedBridgePackages = new WeakMap();
+const signBridge = Boolean(process.env.CERTIFICATE_SUBJECT_NAME);
 
 /** @type {import('electron-builder').Configuration} */
 const config = {
@@ -11,6 +23,10 @@ const config = {
   files: [
     'bundles',
     'node_modules',
+    '!node_modules/obs-studio-node/**',
+    '!node_modules/crash-handler/**',
+    '!node_modules/color-picker/**',
+    '!node_modules/node-libuiohook/**',
     'vendor',
     'app/i18n',
     'updater/index.html',
@@ -20,7 +36,10 @@ const config = {
     'index.html',
     'main.js',
     'main-process/*.js',
-    'obs-api',
+    // Product runtime only; package verification and development tooling stay in scripts/.
+    'native/obs-bridge/runtime/bridge-runtime.cjs',
+    'native/obs-bridge/official/obs-official-config.cjs',
+    'native/obs-bridge/official/obs-official-inputs.json',
   ],
   extraFiles: [
     'scene-presets',
@@ -34,7 +53,62 @@ const config = {
   // 差分更新(differentialPackage、既定で有効)のために electron-builder が normal 圧縮に固定するので、
   // この設定では圧縮が止まらない。7z アーカイブに効くのは differentialPackage: false のとき(local.config.js 参照)
   compression: 'store',
+  beforePack: async (context) => {
+    assertPublicationReady(bridgePackage);
+    if (!signBridge) return;
+    const { packager, electronPlatformName, arch } = context;
+    if (process.platform !== 'win32' || electronPlatformName !== 'win32' || arch !== 1) {
+      throw new Error('Bridge signing requires Windows x64 packaging on Windows');
+    }
+    const win = /** @type {import('app-builder-lib').WinPackager} */ (packager);
+    const options = win.platformSpecificBuildOptions;
+    if (options.signAndEditExecutable === false || options.signExecutable === false
+      || options.azureSignOptions || options.signtoolOptions?.sign !== sign) {
+      throw new Error('Bridge signing requires the configured Windows release signer');
+    }
+    const manager = /** @type {import('app-builder-lib').WindowsSignToolManager} */ (
+      /** @type {unknown} */ (await win.signingManager.value)
+    );
+    const certificate = await manager.cscInfo.value;
+    if (!certificate || !('thumbprint' in certificate)) throw new Error('Bridge signing requires a certificate from the Windows store');
+    const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nair-bridge-sign-'));
+    const cleanup = () => fs.rmSync(temporary, { recursive: true, force: true });
+    win.info.disposeOnBuildFinish(async () => cleanup());
+    try {
+      const plan = await signBridgePackage(bridgePackage, temporary, {
+        signFile: file => win.signIf(file), thumbprint: certificate.thumbprint,
+      });
+      const metadata = { directory: 'obs-bridge', manifestSha256: plan.manifestSha256 };
+      // The effective config is read again when electron-builder writes app.asar.
+      win.config.extraMetadata.nairObsBridge = metadata;
+      signedBridgePackages.set(packager, { plan, cleanup });
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+  },
   afterPack: async (context) => {
+    if (bridgePackage) {
+      if (context.electronPlatformName !== 'win32' || context.arch !== 1) {
+        throw new Error('Bridge packaging requires Windows x64');
+      }
+      const resources = path.join(context.appOutDir, 'resources');
+      const signed = signedBridgePackages.get(context.packager);
+      if (signBridge && !signed) throw new Error('Bridge signing did not prepare a distribution package');
+      try {
+        if (signed) {
+          const metadata = JSON.parse(extractFile(path.join(resources, 'app.asar'), 'package.json').toString());
+          if (metadata.nairObsBackend !== 'bridge' || metadata.nairObsBridge?.directory !== 'obs-bridge'
+            || metadata.nairObsBridge.manifestSha256 !== signed.plan.manifestSha256) {
+            throw new Error('Bridge signing: app.asar references a different package manifest');
+          }
+        }
+        copyBridgePackage(signed?.plan ?? bridgePackage, resources);
+      } finally {
+        signed?.cleanup();
+        signedBridgePackages.delete(context.packager);
+      }
+    }
     const localesDir = path.join(context.appOutDir, 'locales');
     if (fs.existsSync(localesDir)) {
       const files = fs.readdirSync(localesDir);
@@ -84,14 +158,22 @@ const config = {
   },
 };
 
-if (process.env.CERTIFICATE_SUBJECT_NAME) {
+if (bridgePackage) {
+  config.extraMetadata.nairObsBackend = 'bridge';
+  config.extraMetadata.nairObsBridge = {
+    directory: 'obs-bridge',
+    manifestSha256: bridgePackage.manifestSha256,
+  };
+}
+
+if (signBridge) {
   // @ts-expect-error - signtoolOptions は型定義上 readonly だが、動的に設定する必要がある
   config.win.signtoolOptions.certificateSubjectName = process.env.CERTIFICATE_SUBJECT_NAME;
-  const { sign, SIGN_EXTS } = require('./sign-with-cache.js');
   // 中身が変わらない同梱ファイルの署名結果をキャッシュして、署名し直す時間を省く
   // @ts-expect-error - 同上
   config.win.signtoolOptions.sign = sign;
-  // Electron 同梱の ffmpeg.dll や obs-studio-node のプラグイン DLL などを署名するため、exe 以外も署名関数に渡してもらう。
+  // Electron 同梱の ffmpeg.dll や ASAR 外のネイティブファイルも署名関数に渡してもらう。
+  // resources/obs-bridge は走査対象外。beforePack で配布用コピーを署名済みにする。
   // 実際に署名するのは未署名のものだけ（絞り込みは sign-with-cache.js 側で行う）
   // @ts-expect-error - win は型定義上 readonly だが、動的に設定する必要がある
   config.win.signExts = SIGN_EXTS;

@@ -87,7 +87,12 @@ function wrapHook(
   return (implementation: HookImplementation) => {
     hook(async (context) => {
       if (createContext || !currentContext) currentContext = createExecutionContext(context.name);
-      await implementation(currentContext);
+      try {
+        await implementation(currentContext);
+      } catch (error) {
+        currentContext.failed = true;
+        throw error;
+      }
     });
   };
 }
@@ -221,21 +226,23 @@ export function saveTestStatsToFile(stats: Record<string, ITestStats>) {
 
 // workaround: Ignore the electron.exe processes that are running before the test starts
 let ignoreTaskPIDs: number[] = [];
+let tasksInitialized = false;
 async function getRawElectronTasks() {
   const tasks = await tasklist();
   return tasks.filter(
     (task: any) =>
       task.imageName === 'electron.exe' ||
-      task.imageName === 'crash-handler-process.exe' ||
-      // obs64.exe holds an open handle on node-obs/logs/*.txt until it exits;
+      // obs_backend.exe holds the private stderr log until it exits;
       // without waiting for it, cleanup can hit EBUSY on Windows.
-      task.imageName === 'obs64.exe',
+      task.imageName === 'obs_backend.exe',
   );
 }
 
 export async function initializeTasks() {
+  if (tasksInitialized) return;
   const tasks = await getRawElectronTasks();
   ignoreTaskPIDs = tasks.map((task: any) => task.pid);
+  tasksInitialized = true;
 }
 
 async function getElectronInstances() {
@@ -245,13 +252,28 @@ async function getElectronInstances() {
 
 export async function killElectronInstances() {
   const tasks = await getElectronInstances();
-  tasks.forEach((task: any) => kill(task.pid));
+  await Promise.all(tasks.map((task: any) => new Promise<void>((resolve, reject) => {
+    kill(task.pid, (error?: NodeJS.ErrnoException) => {
+      if (error && error.code !== 'ESRCH') {
+        try {
+          process.kill(task.pid, 0);
+        } catch (probeError) {
+          if ((probeError as NodeJS.ErrnoException).code === 'ESRCH') {
+            resolve();
+            return;
+          }
+        }
+        reject(error);
+      } else {
+        resolve();
+      }
+    });
+  })));
 }
 
-// Processes that keep an open handle on files under the cache dir (e.g.
-// node-obs/logs/*.txt, crash-handler.log) until they exit. Cleanup must wait
+// Processes that keep an open handle on private backend logs until they exit. Cleanup must wait
 // for these to fully exit, or fs.rmSync can fail with EBUSY on Windows.
-const LOCK_HOLDING_IMAGE_NAMES = ['crash-handler-process.exe', 'obs64.exe'];
+const LOCK_HOLDING_IMAGE_NAMES = ['obs_backend.exe'];
 
 function isLockHoldingTask(task: any) {
   return LOCK_HOLDING_IMAGE_NAMES.includes(task.imageName) && !ignoreTaskPIDs.includes(task.pid);

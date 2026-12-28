@@ -10,6 +10,16 @@ describe('isObsBackendIpcLostMessage', () => {
     expect(isObsBackendIpcLostMessage('Uncaught Error: Lost IPC Connection')).toBe(true);
   });
 
+  test.each([
+    'Backend session is closed', 'Backend owner is not connected',
+    'Backend disconnected', 'Transport is not connected',
+  ])('bridgeの切断も判定する: %s', message => {
+    expect(isObsBackendIpcLost(new Error(message))).toBe(true);
+    expect(isObsBackendIpcLost(new IpcRequestError('PerformanceService', 'getState', {
+      code: -32000, message,
+    }))).toBe(true);
+  });
+
   test('無関係な文字列は false', () => {
     expect(isObsBackendIpcLostMessage('some other error')).toBe(false);
   });

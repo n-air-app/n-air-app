@@ -1,5 +1,6 @@
 import * as remote from '@electron/remote';
 import electron from 'electron';
+import { decodeBridgeReferences, encodeBridgeReferences } from 'obs/reference-rpc';
 import { InternalApiService } from 'services/api/internal-api';
 import { IMutation } from 'services/api/jsonrpc';
 import Util from 'services/utils';
@@ -42,7 +43,7 @@ plugins.push((store: Store<any>) => {
         payload: mutation.payload,
       };
       internalApiService.handleMutation(mutationToSend);
-      ipcRenderer.send('vuex-mutation', mutationToSend);
+      ipcRenderer.send('vuex-mutation', encodeBridgeReferences(mutationToSend));
     }
   });
 
@@ -51,7 +52,7 @@ plugins.push((store: Store<any>) => {
     const win = remote.BrowserWindow.fromId(windowId);
     if (!win || win.isDestroyed()) return;
     try {
-      win.webContents.send('vuex-loadState', deepToRaw(store.state));
+      win.webContents.send('vuex-loadState', deepToRaw(encodeBridgeReferences(store.state)));
     } catch (e: unknown) {
       if (e instanceof Error && e.message?.includes('Render frame was disposed')) {
         return;
@@ -63,7 +64,7 @@ plugins.push((store: Store<any>) => {
   // Only child windows should ever receive this
   ipcRenderer.on('vuex-loadState', (event: Electron.Event, state: any) => {
     store.commit('BULK_LOAD_STATE', {
-      state,
+      state: decodeBridgeReferences(state),
       __vuexSyncIgnore: true,
     });
 
@@ -76,6 +77,7 @@ plugins.push((store: Store<any>) => {
   // All windows can receive this
   ipcRenderer.on('vuex-mutation', (event: Electron.Event, mutation: any) => {
     if (!storeCanReceiveMutations) return;
+    mutation = decodeBridgeReferences(mutation);
 
     // for main window commit mutation directly
     if (Util.isMainWindow()) {

@@ -1,5 +1,6 @@
 import * as remote from '@electron/remote';
 import electron from 'electron';
+import * as obs from 'obs/api';
 import { Subscription } from 'rxjs';
 import { IpcServerService } from 'services/api/ipc-server';
 import { TcpServerService } from 'services/api/tcp-server';
@@ -9,6 +10,7 @@ import { CrashReporterService } from 'services/crash-reporter';
 import { CustomizationService } from 'services/customization';
 import { FileManagerService } from 'services/file-manager';
 import { InformationsService } from 'services/informations';
+import { LoudnessService } from 'services/loudness';
 import { NicoliveClient } from 'services/nicolive-program/NicoliveClient';
 import { OnboardingService } from 'services/onboarding';
 import { PatchNotesService } from 'services/patch-notes';
@@ -24,8 +26,6 @@ import { UserService } from 'services/user';
 import Utils, { uuidv4 } from 'services/utils';
 import { WindowsService } from 'services/windows';
 import { sleep } from 'util/sleep';
-
-import * as obs from '../../../obs-api';
 
 interface IAppState {
   loading: boolean;
@@ -150,6 +150,7 @@ export class AppService extends StatefulService<IAppState> {
         this.crashReporterService.beginShutdown();
         this.START_SHUTDOWN();
 
+        await LoudnessService.instance().disable();
         this.transcriptionService.shutdown();
 
         if (this.windowsService.isChildWindowShown()) {

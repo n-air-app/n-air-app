@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/vue';
+import { NodeObs } from 'obs/api';
 import { BehaviorSubject, Observable } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
 import { Inject, mutation, PersistentStatefulService } from 'services/core';
@@ -6,14 +7,16 @@ import { $t } from 'services/i18n';
 import { ObsIpcHealthService } from 'services/obs-ipc-health';
 import { SettingsService } from 'services/settings';
 import { ISourceFilter, SourceFiltersService } from 'services/source-filters';
-import { NamedPipeClient } from 'services/substream/NamedPipeClient';
 
-import { collectPluginDiagnostics } from './loudness-diagnostics';
 import { nextGainStep, prevGainStep } from './loudness-gain';
 import { loudnessLevel, nextOffTarget } from './loudness-level';
 
+export function isLoudnessMeterSupported(): boolean {
+  return NodeObs.OBS_loudness_supported();
+}
+
 /**
- * nair-loudness.dll (n-air-app/loudness) と通信してラウドネスを取得する。
+ * 公式 OBS バックエンドで計測した配信ミックスのラウドネス。
  * EBU R 128 / ITU-R BS.1770 準拠。単位は LUFS (range のみ LU)。
  * 値が確定していない (計測開始直後・無音) 項目は null。
  */
@@ -32,11 +35,8 @@ interface ILoudnessState {
   showPanel: boolean;
 }
 
-const PIPE_NAME = '\\\\.\\pipe\\NAirLoudness';
 const POLL_INTERVAL_MS = 200;
-// NamedPipeClient の既定 (1秒) では、起動直後の重い処理で renderer や obs64 が止まっている間に切れてしまう
-const CALL_TIMEOUT_MS = 5000;
-// 失敗したら、この間隔で接続し直す (最後の値で繰り返す)
+// 失敗したら、この間隔で計測を再試行する (最後の値で繰り返す)
 const RETRY_DELAYS_MS = [1000, 2000, 5000, 10000, 30000];
 // この回数続けて失敗したら、使えないと表示して Sentry に送る。起動直後の一時的な失敗では表示も送信もしない
 const UNAVAILABLE_AFTER_FAILURES = 3;
@@ -48,32 +48,28 @@ const EMPTY_LOUDNESS: ILoudness = {
   range: null,
 };
 
-type RpcResult = { [name: string]: any };
+type LoudnessCommand = Parameters<typeof NodeObs.OBS_loudness_call>[0];
 
-/**
- * 失敗の種類。Sentry の issue を分けるのに使う。
- * timeout: 接続できたが応答がない / ENOENT など: 接続できない (パイプがない) /
- * error-response: プラグインがエラーを返した / closed: 応答の前に切断された
- */
+/** RPC エラーコードと、ネイティブトランスポートの失敗を分類する。 */
 function failureKind(e: unknown): string {
   if (e instanceof Error) {
     const code = (e as NodeJS.ErrnoException).code;
     if (typeof code === 'string') return code;
-    if (e.message === 'Request timed out') return 'timeout';
-    if (e.message === 'Connection closed') return 'closed';
+    if (e.message.startsWith('Backend request timed out')) return 'timeout';
+    if (e.message.startsWith('Backend disconnected')) return 'disconnected';
   }
   return 'other';
 }
 
-/** プラグインの呼び出しの失敗。どの関数で、どれだけ待って失敗したかを持つ */
-export class LoudnessCallError extends Error {
+/** 計測のどの操作が、どれだけ待って失敗したかを持つ。 */
+class LoudnessCallError extends Error {
   constructor(
     readonly fn: string,
     readonly kind: string,
     readonly elapsedMs: number,
     cause: unknown,
   ) {
-    super(`nair-loudness ${fn}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    super(`OBS loudness ${fn}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = 'LoudnessCallError';
   }
 }
@@ -87,8 +83,6 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     targetLufs: -15,
     showPanel: true,
   };
-
-  private client = new NamedPipeClient(PIPE_NAME);
 
   private loudnessSubject = new BehaviorSubject<ILoudness>(EMPTY_LOUDNESS);
   /** 配信トラックのラウドネス */
@@ -147,26 +141,29 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   }
 
   /**
-   * 計測を始める。パネルが表示されたときに呼ぶ (計測中なら何もしない。使えなかった場合は再接続を試す)。
+  * 計測を始める。パネルが表示されたときに呼ぶ (すでに有効なら何もしない)。
    * パネルが作り直されても (コンパクトモードの切り替えなど) 計測を続けるため、パネルが消えても止めない。
    * 止めるのはパネルを非表示に設定したときだけ
    */
   enable(): void {
+    if (this.running) return;
     this.running = true;
     this.firstEnabledAt ??= Date.now();
     this.lifecycle = this.lifecycle.then(() => this.start());
   }
 
   /** 計測を止める */
-  disable(): void {
-    if (!this.running) return;
-    this.running = false;
-    this.lifecycle = this.lifecycle.then(() => this.stop());
+  disable(): Promise<void> {
+    if (this.running) {
+      this.running = false;
+      this.lifecycle = this.lifecycle.then(() => this.stop());
+    }
+    return this.lifecycle;
   }
 
   /**
    * 配信に乗る音声トラック (0 始まり)。
-   * obs-studio-node の createAudioStreamingEncoder() と同じ規則:
+    * 公式 OBS ブリッジの配信出力と同じ規則:
    * シンプルモードは 0 固定、詳細モードは AdvOut.TrackIndex - 1。
    * native の設定読み出しを避けるため、SettingsService の state (保存時に更新される) から読む
    */
@@ -230,14 +227,14 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     this.clearRetry();
     if (!this.running || this.meterId !== null) return;
     try {
-      // 前回の接続で作ったメーターが残っていても、ここで掃除する
-      await this.call('destroyAll');
+      // 所有レンダラーを再読み込みした場合に残ったメーターもリセットする
+      this.call('destroyAll');
       await this.createMeter();
     } catch (e) {
       this.handleFailure(e);
       return;
     }
-    this.statusSubject.next('running');
+    if (this.statusSubject.getValue() !== 'unavailable') this.statusSubject.next('running');
     this.schedulePoll();
   }
 
@@ -249,7 +246,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
       this.pollTimer = null;
     }
     await this.destroyMeter();
-    this.client.close();
+    this.failures = 0;
+    this.firstFailureAt = null;
     this.loudnessSubject.next(EMPTY_LOUDNESS);
     this.offTargetSubject.next(false);
     if (this.statusSubject.getValue() !== 'unavailable') {
@@ -259,7 +257,7 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
 
   private async createMeter(): Promise<void> {
     const track = this.getStreamingTrack();
-    const res = await this.call('create', { type: 'track', track });
+    const res = this.call('create', track);
     this.meterId = res.meterId;
     this.meterTrack = track;
   }
@@ -270,9 +268,9 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     this.meterId = null;
     this.meterTrack = null;
     try {
-      await this.call('destroy', { meterId });
+      NodeObs.OBS_loudness_call('destroy', meterId);
     } catch {
-      // 切断済みならプラグイン側の再接続時に destroyAll で片付く
+      // 切断済みならバックエンド終了時に片付く
     }
   }
 
@@ -293,7 +291,7 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
         await this.destroyMeter();
         await this.createMeter();
       }
-      const res = await this.call('get', { meterId: this.meterId });
+      const res = this.call('get', this.meterId ?? undefined);
       const loudness: ILoudness = {
         momentary: res.momentary ?? null,
         shortTerm: res.shortTerm ?? null,
@@ -304,27 +302,32 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
       const level = loudnessLevel(loudness.shortTerm, this.targetLufs);
       this.offTargetSubject.next(nextOffTarget(this.offTargetSubject.getValue(), level));
     } catch (e) {
+      await this.destroyMeter();
       this.handleFailure(e);
       return;
     }
 
     // メーターを作れても値を取れないことがあるので、失敗の回数は値を取れてから戻す
+    if (this.statusSubject.getValue() !== 'running') this.statusSubject.next('running');
     if (this.failures > 0) this.handleRecovered();
     if (this.running) this.schedulePoll();
   }
 
-  private async call(fn: string, arg: RpcResult = {}): Promise<RpcResult> {
+  private call(fn: LoudnessCommand, arg?: number) {
     const startedAt = Date.now();
-    let res: RpcResult;
+    let res: ReturnType<typeof NodeObs.OBS_loudness_call>;
     try {
-      res = await this.client.callEx(fn, arg, CALL_TIMEOUT_MS);
+      res = arg === undefined ? NodeObs.OBS_loudness_call(fn) : NodeObs.OBS_loudness_call(fn, arg);
     } catch (e) {
       throw new LoudnessCallError(fn, failureKind(e), Date.now() - startedAt, e);
     }
-    if (res.error) {
-      throw new LoudnessCallError(fn, 'error-response', Date.now() - startedAt, new Error(String(res.error)));
+    if (fn === 'create' && !Number.isSafeInteger(res?.meterId)) {
+      throw new LoudnessCallError(fn, 'invalid_reply', Date.now() - startedAt, new Error('Invalid loudness meter ID'));
     }
-    return res;
+    if (fn === 'get' && !res) {
+      throw new LoudnessCallError(fn, 'invalid_reply', Date.now() - startedAt, new Error('Missing loudness snapshot'));
+    }
+    return res ?? {};
   }
 
   private clearRetry(): void {
@@ -334,13 +337,12 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
   }
 
   /**
-   * 失敗したら接続を捨てて、間隔を空けて接続し直す。
+  * 失敗したら間隔を空けて計測を再試行する。OBS セッション自体は再接続しない。
    * 起動直後は一時的に失敗しうるので、何回か続けて失敗してから使えないと表示する
    */
   private handleFailure(e: unknown): void {
     this.meterId = null;
     this.meterTrack = null;
-    this.client.close();
     this.loudnessSubject.next(EMPTY_LOUDNESS);
     this.offTargetSubject.next(false);
 
@@ -350,8 +352,8 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     if (this.failures <= UNAVAILABLE_AFTER_FAILURES) {
       console.warn(`LoudnessService: nair-loudness call failed (${this.failures})`, e);
     }
-    if (this.failures >= UNAVAILABLE_AFTER_FAILURES && this.statusSubject.getValue() !== 'unavailable') {
-      this.statusSubject.next('unavailable');
+    if (this.failures >= UNAVAILABLE_AFTER_FAILURES) {
+      if (this.statusSubject.getValue() !== 'unavailable') this.statusSubject.next('unavailable');
       this.reportUnavailable(e);
     }
 
@@ -381,34 +383,22 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
     });
   }
 
-  // nair-loudness.dll はアプリに同梱するため、続けて接続できないのは異常。調査用の情報を付けて Sentry に送る
   private reportUnavailable(e: unknown): void {
     if (this.unavailableReported) return;
-    // obs64 が落ちると、プラグインのパイプも一緒になくなる。そのことは ObsIpcHealthService が送るので、重ねて送らない
+    // バックエンドが落ちると計測もできなくなる。そのことは ObsIpcHealthService が送るので、重ねて送らない
     if (this.obsIpcHealthService.isLost) return;
     this.unavailableReported = true;
 
     const kind = e instanceof LoudnessCallError ? e.kind : failureKind(e);
     const fn = e instanceof LoudnessCallError ? e.fn : 'unknown';
     const now = Date.now();
-    const diagnostics = collectPluginDiagnostics();
-    const log = 'error' in diagnostics.obsLog ? null : diagnostics.obsLog;
-    const dll = 'error' in diagnostics.dll ? null : diagnostics.dll;
-    const vc = 'error' in diagnostics.vcRuntime ? null : diagnostics.vcRuntime;
-    const missingVc = vc ? Object.keys(vc).filter((name) => !vc[name]) : null;
-    console.warn('LoudnessService: nair-loudness is not available', e, diagnostics);
 
     Sentry.withScope((scope) => {
       scope.setFingerprint(['nair-loudness-unavailable', kind]);
       scope.setTags({
         'loudness.kind': kind,
         'loudness.fn': fn,
-        'loudness.dllExists': dll ? String(dll.exists) : 'unknown',
-        'loudness.pluginLoaded': log ? String(log.pluginLoaded) : 'unknown',
-        'loudness.moduleNotLoaded': log ? String(log.moduleNotLoaded) : 'unknown',
-        'loudness.pipeCreateFailed': log ? String(log.pipeCreateFailed) : 'unknown',
-        'loudness.vcRuntimeMissing': missingVc ? (missingVc.length ? missingVc.join(',') : 'none') : 'unknown',
-        ...(log?.loadError ? { 'loudness.loadError': log.loadError } : {}),
+        'loudness.backend': 'official-bridge',
       });
       scope.setExtras({
         failures: this.failures,
@@ -416,9 +406,6 @@ export class LoudnessService extends PersistentStatefulService<ILoudnessState> {
         sinceFirstFailureMs: this.firstFailureAt === null ? null : now - this.firstFailureAt,
         sinceFirstEnabledMs: this.firstEnabledAt === null ? null : now - this.firstEnabledAt,
         uptimeMs: Math.round(performance.now()),
-        dll: diagnostics.dll,
-        vcRuntime: diagnostics.vcRuntime,
-        obsLog: diagnostics.obsLog,
       });
       Sentry.captureException(e);
     });

@@ -31,6 +31,7 @@ test('Adding and removing some sources', async (t) => {
   for (const sourceType of sourceTypes) {
     const sourceName = `Example ${sourceType}`;
 
+    console.info('Source lifecycle test:', sourceType);
     await addSource(sourceType, sourceName);
     await focusMain();
 

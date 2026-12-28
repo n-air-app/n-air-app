@@ -27,7 +27,7 @@ jest.mock('services/user', () => ({ UserService: class {} }));
 jest.mock('services/windows', () => ({ WindowsService: class {} }));
 jest.mock('services/settings-v2', () => ({ VideoSettingsService: class {} }));
 jest.mock('services/utils', () => ({ default: { isDevMode: () => false } }));
-jest.mock('../../../obs-api', () => ({ NodeObs: {} }));
+jest.mock('obs/api', () => ({ NodeObs: {} }));
 jest.mock('components/obs/inputs/ObsInput', () => ({
   obsValuesToInputValues: jest.fn().mockReturnValue([]),
   inputValuesToObsValues: jest.fn().mockReturnValue([]),

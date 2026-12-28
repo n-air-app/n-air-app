@@ -1,3 +1,5 @@
+import childProcess from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 
@@ -9,8 +11,16 @@ import { NVoiceClient } from './NVoiceClient';
 describe('NVoiceClient', () => {
   const dir = getNVoicePath();
   let client: NVoiceClient;
+  let engine: childProcess.ChildProcess | undefined;
+  let spawnSpy: jest.SpiedFunction<typeof childProcess.spawn>;
 
   beforeEach(() => {
+    engine = undefined;
+    const spawn = childProcess.spawn;
+    spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation((...args) => {
+      engine = spawn(...args);
+      return engine;
+    });
     client = new NVoiceClient({
       baseDir: dir,
       onError: (err: Error) => {
@@ -20,9 +30,14 @@ describe('NVoiceClient', () => {
   });
 
   afterEach(async () => {
-    // エンジンプロセスが起動していれば終了を待つ
-    if (client.loaded()) {
-      (client as any).commandLineClient?.kill();
+    try {
+      if (engine && engine.exitCode === null && engine.signalCode === null) {
+        const closed = once(engine, 'close');
+        engine.kill();
+        await closed;
+      }
+    } finally {
+      spawnSpy.mockRestore();
     }
   });
 

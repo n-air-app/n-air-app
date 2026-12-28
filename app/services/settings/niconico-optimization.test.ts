@@ -99,6 +99,43 @@ test('mock outputSettings', () => {
 });
 
 describe('getBestSettingsForNiconico', () => {
+  test.each([
+    ['Simple', 'jim_nvenc', EncoderFamily.nvencNew],
+    ['Simple', 'nvenc', EncoderFamily.nvenc],
+    ['Advanced', 'ffmpeg_nvenc', EncoderFamily.nvenc],
+    ['Advanced', 'obs_qsv11_v2', EncoderFamily.qsv],
+    ['Advanced', 'h264_texture_amf', EncoderFamily.amd],
+  ])('selects official encoder from %s: %s', (mode, id, expected) => {
+    class OfficialAccessor extends MockSettingAccessor {
+      getSettingsFormData(categoryName: string): ISettingsSubCategory[] {
+        if (categoryName !== 'Output') return [];
+        return [
+          { nameSubCategory: 'Untitled', parameters: [{ name: 'Mode', description: 'Mode', value: mode }] },
+          {
+            nameSubCategory: 'Streaming',
+            parameters: [{
+              name: mode === 'Simple' ? 'StreamEncoder' : 'Encoder',
+              description: 'Encoder',
+              value: id,
+              options: [{ value: id, description: id }],
+            }],
+          },
+        ];
+      }
+    }
+    const result = getBestSettingsForNiconico(
+      { bitrate: 6000, height: 1080, fps: 30 },
+      new SettingsKeyAccessor(new OfficialAccessor()),
+    );
+    expect(result.encoder).toBe(expected);
+    expect(result.outputMode).toBe('Simple');
+    if (id.includes('nvenc')) {
+      expect(result).toMatchObject({ NVENCPreset2: 'p3', NVENCBFrames: 0, simpleUseAdvanced: true });
+    } else {
+      expect(result.NVENCBFrames).toBeUndefined();
+    }
+  });
+
   class MockSettingAccessorAmd extends MockSettingAccessor {
     getSettingsFormData(categoryName: string): ISettingsSubCategory[] {
       if (categoryName === 'Output') {
@@ -119,7 +156,7 @@ describe('getBestSettingsForNiconico', () => {
   };
   const x264Settings: Partial<OptimizeSettings> = {
     ...commonSettings,
-    encoder: EncoderFamily.x264,
+    encoder: EncoderFamily.simpleX264,
     encoderPreset: 'ultrafast',
   };
   const qsvSettings: Partial<OptimizeSettings> = {

@@ -6,7 +6,14 @@ import { click, focusChild, focusMain, getClient, isDisplayed, select } from './
 import { setInputValue } from './forms/form';
 
 async function clickSourceAction(selector: string) {
+  // Do not carry a hovered tooltip across child-window switches. Keep a real
+  // WebDriver click rather than bypassing hit testing with a DOM click.
+  await getClient().performActions([{
+    type: 'pointer', id: 'source-action-pointer', parameters: { pointerType: 'mouse' },
+    actions: [{ type: 'pointerMove', duration: 0, origin: 'viewport', x: 0, y: 0 }],
+  }]);
   const $el = getClient().$(`[data-test="SourceSelector"] ${selector}`);
+  await $el.waitForClickable({ timeout: 5000 });
   await $el.click();
 }
 

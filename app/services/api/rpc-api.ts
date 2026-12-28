@@ -1,3 +1,4 @@
+import { decodeBridgeReferences, encodeBridgeReferences } from 'obs/reference-rpc';
 import { Observable, Subject, Subscription } from 'rxjs';
 import {
   E_JSON_RPC_ERROR,
@@ -129,7 +130,7 @@ export abstract class RpcApi extends Service {
     /* eslint-disable */
     const payload =
       typeof resource[methodName] === 'function'
-        ? resource[methodName].apply(resource, args)
+        ? resource[methodName].apply(resource, decodeBridgeReferences(args))
         : resource[methodName];
     /* eslint-enable */
     const response = this.serializePayload(resource, payload, request);
@@ -253,6 +254,8 @@ export abstract class RpcApi extends Service {
         ...(!request.params.compactMode ? this.getResourceModel(responsePayload) : {}),
       });
     }
+
+    responsePayload = encodeBridgeReferences(responsePayload);
 
     // payload may contain arrays or objects that may have ServiceHelper objects inside
     // so we have to try to find these ServiceHelpers and serialize them too
