@@ -198,6 +198,7 @@ test('status=endedが流れてきたらunsubscribeし、refreshProgramも呼ぶ'
 
   // ended が来たら refreshProgramも呼ばれる
   expect(refreshProgram).toHaveBeenCalledTimes(1);
+  expect(refreshProgram).toHaveBeenCalledWith({ endedNotified: true });
   clientSubject.complete();
 });
 

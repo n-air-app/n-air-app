@@ -861,6 +861,25 @@ describe('refreshProgramStatusTimer', () => {
   });
 
   test.each([
+    { name: '終了通知後の404なら終了予定時刻より前でも終了扱いにする', httpStatus: 404, update: {}, expected: 'end' },
+    { name: '終了通知後なら一時的なサーバーエラーでも終了扱いにする', httpStatus: 503, update: {}, expected: 'end' },
+    { name: '終了通知後でも応答前に切り替えた別番組は終了扱いにしない', httpStatus: 404, update: { programID: 'lv2' }, expected: 'onAir' },
+  ])('$name', async ({ httpStatus, update, expected }) => {
+    setup({ state: { NicoliveProgramService: { status: 'onAir', startTime: 100, endTime: 150 } } });
+    const { instance } = setupInstance();
+    jest.spyOn(instance, 'correctedNowMs').mockReturnValue(120_000);
+    instance.client.fetchProgram = jest.fn().mockImplementation(async () => {
+      instance.state = { ...instance.state, ...update };
+      return { ok: false, value: { meta: { status: httpStatus } }, diag: { httpStatus } };
+    });
+
+    await expect(instance.refreshProgram({ endedNotified: true })).rejects.toMatchObject({
+      reason: String(httpStatus),
+    });
+    expect(instance.state.status).toBe(expected);
+  });
+
+  test.each([
     { name: '終了予定時刻に404なら番組を終了扱いにする', httpStatus: 404, update: {}, expected: 'end' },
     { name: '一時的なサーバーエラーでは終了扱いにしない', httpStatus: 503, update: {}, expected: 'onAir' },
     { name: '応答前に延長した番組は終了扱いにしない', httpStatus: 404, update: { endTime: 180 }, expected: 'onAir' },

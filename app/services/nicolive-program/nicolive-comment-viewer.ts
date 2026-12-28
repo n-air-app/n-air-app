@@ -452,7 +452,7 @@ export class NicoliveCommentViewerService extends StatefulService<INicoliveComme
                     // `/disconnect` の代わりのメッセージは出さない仕様なので問題ない
                     this.unsubscribe();
                     // 番組情報を更新する
-                    this.nicoliveProgramService.refreshProgram().catch((caught) => {
+                    this.nicoliveProgramService.refreshProgram({ endedNotified: true }).catch((caught) => {
                       if (caught instanceof NicoliveFailure) {
                         console.warn('refreshProgram failed:', caught);
                       } else {

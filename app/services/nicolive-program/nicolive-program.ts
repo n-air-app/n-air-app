@@ -450,7 +450,11 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
     }
   }
 
-  async refreshProgram(): Promise<void> {
+  /**
+   * @param options.endedNotified コメントサーバーから番組終了の通知を受けて呼ぶとき true にする。
+   *   終了は確定しているので、番組情報を取得できなくても終了予定時刻を待たずに終了扱いにする
+   */
+  async refreshProgram({ endedNotified = false }: { endedNotified?: boolean } = {}): Promise<void> {
     if (isFakeMode()) {
       await this.fetchProgram();
       return;
@@ -459,13 +463,16 @@ export class NicoliveProgramService extends StatefulService<INicoliveProgramStat
     const pastEndTime = status === 'onAir' && this.correctedNowMs() >= endTime * 1000;
     const programResponse = await this.client.fetchProgram(programID);
     if (!isOk(programResponse)) {
-      // 終了後に番組情報が404になることがある。取得中に切り替え・延長された番組には反映しない。
-      if (
-        programResponse.diag?.httpStatus === 404
+      // 終了後に番組情報が404になることがある。取得中に延長された番組には反映しない。
+      const endedOnSchedule = programResponse.diag?.httpStatus === 404
         && pastEndTime
         && this.state.status === 'onAir'
+        && this.state.endTime === endTime;
+      // 取得中に切り替えられた番組には反映しない。
+      if (
+        (endedNotified || endedOnSchedule)
+        && this.state.status !== 'end'
         && this.state.programID === programID
-        && this.state.endTime === endTime
       ) {
         this.setState({ status: 'end' });
       }
