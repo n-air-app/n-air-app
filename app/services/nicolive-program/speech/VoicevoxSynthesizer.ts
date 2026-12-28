@@ -6,6 +6,21 @@ import { ISpeechSynthesizer } from './ISpeechSynthesizer';
 
 export const VoicevoxURL = 'http://localhost:50021';
 
+/** 話者が選ばれていないときに使う話者 (ずんだもん あまあま) */
+export const DefaultVoicevoxId = '1';
+
+/**
+ * 保存されている id の話者を一覧から探す。未選択、または一覧にないときは既定の話者を返す。
+ * VOICEVOX の API が返す id は数値なので、文字列にそろえて比べる。
+ */
+export function findVoicevoxItemOrDefault<T extends { id: string }>(
+  items: T[],
+  id: string,
+): T | undefined {
+  const find = (target: string) => items.find((item) => String(item.id) === String(target));
+  return find(id) ?? find(DefaultVoicevoxId) ?? items[0];
+}
+
 export class VoicevoxSynthesizer implements ISpeechSynthesizer {
   private speakingPromise: Promise<void> | null = null;
   private speakingResolve: (() => void) | null = null;
@@ -38,7 +53,8 @@ export class VoicevoxSynthesizer implements ISpeechSynthesizer {
 
   async output(speech: Speech) {
     this.canceled = false;
-    const id = speech.voicevox?.id ?? '1';
+    // 話者を選ばずに VOICEVOX を有効にすると、id は空文字のまま保存されている
+    const id = speech.voicevox?.id || DefaultVoicevoxId;
     // POSTだがqueryで
     const r1 = await fetch(
       `${VoicevoxURL}/audio_query?speaker=${id}&text=${encodeURIComponent(speech.text)}`,

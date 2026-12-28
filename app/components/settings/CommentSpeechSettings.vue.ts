@@ -5,7 +5,7 @@ import DropdownIcon from 'components/shared/DropdownIcon.vue';
 import Slider from 'components/shared/Slider.vue';
 import TocSection from 'components/shared/TocSection.vue';
 import { NicoliveCommentSynthesizerService } from 'services/nicolive-program/nicolive-comment-synthesizer';
-import { VoicevoxURL } from 'services/nicolive-program/speech/VoicevoxSynthesizer';
+import { findVoicevoxItemOrDefault, VoicevoxURL } from 'services/nicolive-program/speech/VoicevoxSynthesizer';
 import {
   NicoliveProgramStateService,
   SynthesizerSelector,
@@ -241,15 +241,18 @@ export default defineComponent({
         }
         if (!list.length) return;
         this.voicevoxItems = list;
-        this.voicevoxNormalItem = this.getVoicevoxItem(
+        this.voicevoxNormalItem = findVoicevoxItemOrDefault(
+          list,
           NicoliveCommentSynthesizerService.instance().voicevoxNormal.id,
-        );
-        this.voicevoxSystemItem = this.getVoicevoxItem(
+        )!;
+        this.voicevoxSystemItem = findVoicevoxItemOrDefault(
+          list,
           NicoliveCommentSynthesizerService.instance().voicevoxSystem.id,
-        );
-        this.voicevoxOperatorItem = this.getVoicevoxItem(
+        )!;
+        this.voicevoxOperatorItem = findVoicevoxItemOrDefault(
+          list,
           NicoliveCommentSynthesizerService.instance().voicevoxOperator.id,
-        );
+        )!;
 
         this.isLoadingVoicevox = false;
       } catch (e) {
